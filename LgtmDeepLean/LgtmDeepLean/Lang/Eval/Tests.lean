@@ -989,6 +989,146 @@ private theorem indexOfZero.lt_length {vs : List Value} {i : Int}
     omega
   · simp at heq
 
+/-! A filter is a call per element as a search is, and the same call: the element is the one
+argument, `ArgsHaveType` holds it to the closure's parameter, the body is evaluated in the
+environment the closure captured, and a `bool` is the one thing asked of what comes back.
+
+One rule where a search has two, and the premise over every element where a search's stops at the
+first match: each element is either kept or dropped, so there is nothing a filter leaves unasked and
+no short circuit to carry.
+
+`p` is the Lean predicate the rule computes with — `EListSortBy`'s `cmp` one argument in — so an
+example names it and then proves the calls agree with it at every element.  What can go wrong is a
+search's two: a second operand that is not a function, and a call answering with something other
+than a `bool`. -/
+
+/-- Whether a value is the `int` zero: the Lean side of the predicate the examples below filter by,
+which is what a rule asking for a `Value → Bool` has to be given. -/
+private def isZero : Value → Bool
+  | .int 0 => true
+  | _ => false
+
+-- An empty list filters to an empty list: no element for the predicate to be applied to, so both
+-- premises are vacuous and the predicate is never entered.
+example : Eval {} ∅ [lgtm| filter [: int] (fun (x : int) => x == 0)] (.list []) :=
+  .EListFilter (vs := []) (p := isZero) _ _ (.ENil _) (.ELam _ _) (by simp) (by simp)
+
+-- An element the predicate accepts is kept and one it turns down is dropped, so unlike a mapping
+-- this is a form whose result may be shorter than the list it was given.
+example : Eval {} ∅ [lgtm| filter [0, 1 : int] (fun (x : int) => x == 0)] (.list [.int 0]) :=
+  .EListFilter (vs := [.int 0, .int 1]) (p := isZero) _ _
+    (.ECons _ _ (.EIntLit 0) (.ECons _ _ (.EIntLit 1) (.ENil _))) (.ELam _ _)
+    (by rintro u hu
+        simp at hu
+        rcases hu with rfl | rfl <;> exact .cons "x" (by constructor) .nil)
+    (by rintro u hu
+        simp at hu
+        rcases hu with rfl | rfl <;>
+          exact .EEquals _ _ (.EVarRef "x" rfl) (.EIntLit 0) (by simp [Value.beq?, isZero]))
+
+-- A predicate no element satisfies is the empty list, which is a value like any other: a filter
+-- that keeps nothing is not stuck, the same way a search that finds nothing is not.
+example : Eval {} ∅ [lgtm| filter [1 : int] (fun (x : int) => x == 0)] (.list []) :=
+  .EListFilter (vs := [.int 1]) (p := isZero) _ _ (.ECons _ _ (.EIntLit 1) (.ENil _)) (.ELam _ _)
+    (by rintro u hu
+        simp at hu
+        subst hu
+        exact .cons "x" (.int 1) .nil)
+    (by rintro u hu
+        simp at hu
+        subst hu
+        exact .EEquals _ _ (.EVarRef "x" rfl) (.EIntLit 0) (by simp [Value.beq?, isZero]))
+
+-- A second operand that is not a function leaves this stuck, exactly as it leaves a mapping and a
+-- search stuck: there is no closure to call.
+example (v : Value) : ¬Eval {} ∅ [lgtm| filter[ : int]1] v := by
+  intro h
+  cases h with
+  | EListFilter _ _ _ hf _ _ => cases hf
+
+-- A predicate that does not answer with a `bool` is the other thing that can go wrong, and there
+-- is no `p` for which the call could have agreed: the element can be neither kept nor dropped.
+-- That is exactly what holding the predicate's result type to `bool` rules out.
+example (v : Value) : ¬Eval {} ∅ [lgtm| filter [1 : int] (fun (x : int) => 0)] v := by
+  intro h
+  obtain ⟨vs, p, cb, cg, ps, body, hl, hf, hev, -⟩ := h.listFilter_inv
+  obtain rfl : vs = [.int 1] := by
+    cases hl with
+    | ECons _ _ h₁ h₂ =>
+      cases h₁ with
+      | EIntLit _ =>
+        cases h₂ with
+        | ENil _ => rfl
+  cases hf with
+  | ELam _ _ => cases hev (.int 1) (by simp)
+
+/-- The zeros `xs` holds: the shortest declaration the form is in, and the one place a list comes
+back shorter than it went in. -/
+@[lgtm] private def onlyZeros as "only-zeros" (xs : list int) : list int :=
+  filter xs (fun (x : int) => x == 0)
+
+#guard (onlyZeros.check {} []).isOk
+
+-- The closure the predicate evaluates to captures the call's environment, the way a mapping's and a
+-- search's do, so the answers are computed over the parameter of the `fun` rather than over `xs`.
+example : FuncDecl.Apply onlyZeros {} [] [.list [.int 1, .int 0]] (.list [.int 0]) :=
+  .EApply _ (.cons "xs" (hasType_intList (is := [1, 0])) .nil)
+    (.EListFilter (vs := [.int 1, .int 0]) (p := isZero) _ _ (.EVarRef "xs" rfl) (.ELam _ _)
+      (by rintro u hu
+          simp at hu
+          rcases hu with rfl | rfl <;> exact .cons "x" (by constructor) .nil)
+      (by rintro u hu
+          simp at hu
+          rcases hu with rfl | rfl <;>
+            exact .EEquals _ _ (.EVarRef "x" rfl) (.EIntLit 0) (by simp [Value.beq?, isZero])))
+
+-- Soundness covers the form, and what comes back is the type that went in: the elements are the
+-- list's own, so the predicate's `bool` appears nowhere in the result's type.
+example (vs : List Value) (v : Value) (h : FuncDecl.Apply onlyZeros {} [] [.list vs] v) :
+    v.HasType {} (.list .int) :=
+  h.hasType Globals.wellTyped_nil (by simp [onlyZeros, List.lookup])
+
+-- So declaring a search's result type does not check, where `findIndex` with the same operands
+-- would need exactly that.
+#guard !(({ onlyZeros with resultType := [lgtm_ty| option int] } : FuncDecl).check {} []).isOk
+
+-- Only a list can be filtered, and only by a predicate of one of its elements answering with a
+-- `bool`: a body filtering an `int` parameter is turned down, and so is one whose predicate takes
+-- two elements or answers with one.
+example : ¬({ onlyZeros with body := [lgtm| filter n f] } : FuncDecl).WellTyped {} [] := by
+  simp [onlyZeros, List.lookup]
+
+example :
+    ¬({ onlyZeros with
+          body := [lgtm| filter xs (fun (a : int) (b : int) => a == b)] } :
+        FuncDecl).WellTyped {} [] := by
+  simp [onlyZeros, List.lookup]
+
+example :
+    ¬({ onlyZeros with body := [lgtm| filter xs (fun (x : int) => x)] } :
+        FuncDecl).WellTyped {} [] := by
+  simp [onlyZeros, List.lookup]
+
+/-- What a filter means, for every list rather than for one: every element that comes back is one
+the list held.
+
+The fact a proof about a filtered list carries on with, and the counterpart of
+`bumpAll.length_of_eval` — a mapping says how many elements come back and nothing about which, where
+this says which and nothing about how many.  Inverting the rule leaves the result as `List.filter`
+of the list, and `List.mem_filter` is what reads membership off it without ever mentioning the
+predicate. -/
+private theorem onlyZeros.mem_of_eval {vs vs' : List Value} {w : Value}
+    (h : Eval {} ⟨[("xs", .list vs)], []⟩
+      [lgtm| filter xs (fun (x : int) => x == 0)] (.list vs')) (hw : w ∈ vs') : w ∈ vs := by
+  obtain ⟨vs'', p, -, -, -, -, hl, -, -, heq⟩ := h.listFilter_inv
+  obtain rfl : vs'' = vs := by
+    cases hl with
+    | EVarRef _ hlx =>
+      simp [Env.lookup, List.lookup] at hlx
+      exact hlx.symm
+  rw [Value.list.inj heq] at hw
+  exact (List.mem_filter.mp hw).1
+
 /-! An index evaluates the list and the position and hands back the option of what the list holds
 there.  One rule, the way a get on a hashmap has one: `Value.index?` is a function of the two, so a
 proof is left with the list, the position and what that said about them rather than with a case to

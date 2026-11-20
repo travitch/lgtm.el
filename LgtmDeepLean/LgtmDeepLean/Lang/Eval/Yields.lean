@@ -296,6 +296,16 @@ clause and the `Yields` clause bundled into it, the way the `Stuck.not_*` family
 caller proves both from the same facts about the element, so splitting them in two would mean
 deriving those facts twice. -/
 
+/-- A filter, whose hypothesis is one call per element: `p` is the Lean predicate the result is
+filtered by, and what holds it to the DSL function is the call at every element of the list. -/
+public theorem listFilter {td : TypeDecls} {env : Env} {e f : Expression} {vs : List Value}
+    {p : Value → Bool} {cb : Bindings} {cg : Globals} {ps : Context} {body : Expression}
+    (he : Yields td env e (.list vs)) (hf : Yields td env f (.closure cb cg ps body))
+    (hcall : ∀ u ∈ vs,
+      ArgsHaveType td ps [u] ∧ Yields td (Env.extend ⟨cb, cg⟩ ps [u]) body (.bool (p u))) :
+    Yields td env (.listFilter e f) (.list (vs.filter p)) :=
+  Eval.EListFilter _ _ he hf (fun u hu => (hcall u hu).1) (fun u hu => (hcall u hu).2)
+
 public theorem listMap {td : TypeDecls} {env : Env} {e f : Expression} {vs vs' : List Value}
     {cb : Bindings} {cg : Globals} {ps : Context} {body : Expression}
     (he : Yields td env e (.list vs)) (hf : Yields td env f (.closure cb cg ps body))

@@ -837,6 +837,96 @@ private def ctx : Context :=
           (.lam [("a", .int), ("b", .int)] (.le (.varRef "a") (.varRef "b")))).check types ctx
         (.list .bool)).isOk
 
+-- A filter holds its predicate to a search's: one parameter at the element type and a `bool` back.
+-- What comes out is the list's own type, as the two sorts' is, since the elements that come back are
+-- the ones that went in.
+#guard
+  (Expression.listFilter (.varRef "xs")
+          (.lam [("x", .int)] (.equals (.varRef "x") (.intLit 0)))).infer
+      types ctx ==
+    some (.list .int)
+
+#guard
+  (Expression.listFilter (.lnil (.struct "Point"))
+          (.lam [("p", .struct "Point")] (.lt (.structGet (.varRef "p") "x") (.intLit 0)))).infer
+      types ctx ==
+    some (.list (.struct "Point"))
+
+-- One parameter, where a comparison takes two, and a `bool` back, where a projection's key may be
+-- anything with an ordering: the two conditions a search imposes, imposed here.
+#guard
+  (Expression.listFilter (.varRef "xs") (.lam [("a", .int), ("b", .int)] (.boolLit true))).infer
+      types ctx ==
+    none
+
+#guard (Expression.listFilter (.varRef "xs") (.lam [] (.boolLit true))).infer types ctx == none
+
+#guard
+  (Expression.listFilter (.varRef "xs") (.lam [("x", .string)] (.boolLit true))).infer types ctx ==
+    none
+
+#guard
+  (Expression.listFilter (.varRef "xs") (.lam [("x", .int)] (.varRef "x"))).infer types ctx == none
+
+#guard (Expression.listFilter (.varRef "xs") (.varRef "n")).infer types ctx == none
+
+#guard
+  (Expression.listFilter (.varRef "m") (.lam [("x", .int)] (.boolLit true))).infer types ctx == none
+
+#guard
+  (Expression.listFilter (.varRef "n") (.lam [("x", .int)] (.boolLit true))).infer types ctx == none
+
+#guard
+  (Expression.listFilter (.varRef "nope") (.lam [("x", .int)] (.boolLit true))).infer types ctx ==
+    none
+
+-- And nothing is asked of the element type, for the reason a search asks nothing of it: the elements
+-- go into the predicate and nowhere else, so a list of the types no ordering reaches can be
+-- filtered — which is what `sortOn` turns down and `sortBy` does not.
+#guard
+  (Expression.listFilter (.lnil (.fn [.int] .int))
+          (.lam [("g", .fn [.int] .int)] (.boolLit true))).infer
+      types ctx ==
+    some (.list (.fn [.int] .int))
+
+#guard
+  (Expression.listFilter (.lnil (.hashmap .string .int))
+          (.lam [("m'", .hashmap .string .int)] (.boolLit true))).infer
+      types ctx ==
+    some (.list (.hashmap .string .int))
+
+-- It reads a list and produces one, so it chains with every other list form in both directions.
+#guard
+  (Expression.listFilter (.hashmapToList (.varRef "m"))
+          (.lam [("p", .tuple [.string, .int])]
+            (.equals (.tupleGet (.varRef "p") 1) (.intLit 0)))).infer
+      types ctx ==
+    some (.list (.tuple [.string, .int]))
+
+#guard
+  (Expression.listLength
+          (.listFilter (.varRef "xs")
+            (.lam [("x", .int)] (.equals (.varRef "x") (.intLit 0))))).infer
+      types ctx ==
+    some .int
+
+#guard
+  (Expression.listFilter
+          (.listFilter (.varRef "xs") (.lam [("x", .int)] (.lt (.varRef "x") (.intLit 0))))
+          (.lam [("x", .int)] (.equals (.varRef "x") (.intLit 0)))).infer
+      types ctx ==
+    some (.list .int)
+
+#guard
+  ((Expression.listFilter (.varRef "xs")
+        (.lam [("x", .int)] (.equals (.varRef "x") (.intLit 0)))).check types ctx
+      (.list .int)).isOk
+
+#guard
+  !((Expression.listFilter (.varRef "xs")
+          (.lam [("x", .int)] (.equals (.varRef "x") (.intLit 0)))).check types ctx
+        (.option .int)).isOk
+
 -- A search holds its predicate to one parameter at the element type and a `bool` back, and what
 -- comes out mentions neither: an `option int` whatever the list held, which is the one list type
 -- that is neither a list nor an `int`.
@@ -3656,6 +3746,24 @@ private def message (r : Except String Unit) : String :=
       ((Expression.listFindIndex (.varRef "xs") (.lam [("x", .int)] (.varRef "x"))).check types ctx
         (.option .int)) ==
     "a predicate must answer whether an element matches, but this one returns int \
+      rather than a bool"
+
+-- A filter reports a search's two conditions in a search's words, down to the arity naming the
+-- element type once, since it is the same predicate asked the same two things.
+#guard
+  message
+      ((Expression.listFilter (.varRef "xs") (.lam [("x", .string)] (.boolLit true))).check types
+        ctx (.list .int)) ==
+    "`filter` over a list of int needs a predicate taking one int parameter, \
+      but this one takes (string)"
+
+-- What the result says differs from a search's by a word, and that word is the whole difference
+-- between the two forms: an element is *kept* here, where a search asks whether it matches.
+#guard
+  message
+      ((Expression.listFilter (.varRef "xs") (.lam [("x", .int)] (.varRef "x"))).check types ctx
+        (.list .int)) ==
+    "a predicate must answer whether an element is kept, but this one returns int \
       rather than a bool"
 
 -- An index names the two things it asks for separately, since neither is read off the other: the

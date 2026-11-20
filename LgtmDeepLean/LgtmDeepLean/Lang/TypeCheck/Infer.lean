@@ -582,6 +582,25 @@ comes out of a nest of forms names the innermost expression that nothing could b
       .ok (.option t)
     | .ok t => .error s!"a list index needs a list, but what is indexed here has type {t}"
     | .error m => .error m
+  | .listFilter l f =>
+    match l.inferE td ctx with
+    | .ok (.list t) =>
+      match f.inferE td ctx with
+      | .ok (.fn ps r) =>
+        if ps != [t] then
+          .error
+            s!"`filter` over a list of {t} needs a predicate taking one {t} parameter, \
+            but this one takes ({Ty.renderGroup ps})"
+        else
+          if r == .bool then .ok (.list t)
+          else
+            .error
+              s!"a predicate must answer whether an element is kept, but this one \
+              returns {r} rather than a bool"
+      | .ok ft => .error s!"`filter` needs a predicate, but its second operand has type {ft}"
+      | .error m => .error m
+    | .ok t => .error s!"`filter` needs a list, but its first operand has type {t}"
+    | .error m => .error m
   | .listMap l f =>
     match l.inferE td ctx with
     | .ok (.list t) =>
@@ -1051,9 +1070,10 @@ the whole of the difference between the two rules.  A projection's result is a *
 existential here and `Ty.orderable` is asked of it; a comparison's result is the answer itself, so it
 is pinned to `.bool` and no type is asked anything.
 
-That makes this the one list form imposing no condition on a type.  A comparison over a list of
-functions or of hashmaps is as well typed as one over a list of `int`s — the elements go into the
-function and nowhere else, where a key goes into `Value.cmp?`. -/
+That makes this the first of the three list forms imposing no condition on a type — `listFilter`
+and `listFindIndex` are the others, and for the same reason.  A comparison over a list of functions
+or of hashmaps is as well typed as one over a list of `int`s: the elements go into the function and
+nowhere else, where a key goes into `Value.cmp?`. -/
 @[simp, grind =]
 public theorem Expression.infer_listSortBy_eq_some {td : TypeDecls} {ctx : Context}
     {l f : Expression} {t : Ty} :
@@ -1069,10 +1089,11 @@ one parameter at that list's element type returning a `bool` — and then it is 
 
 `listSortBy`'s rule with the function taking one element where that takes two, and a result type that
 mentions neither the list's nor the function's.  A predicate is asked the same `.bool` a comparison is
-and nothing is asked of any type, so this is the second list form imposing no condition on one; what
-sets it apart is what comes back.  An index is a position in the list rather than anything the list
-held, so the element type goes into the parameter and no further — the way `listLength` discards it —
-and the option is there because a list may hold nothing the predicate accepts.
+and nothing is asked of any type, so this is another list form imposing no condition on one — which
+it shares with `listFilter`, whose predicate is this one, and what sets those two apart is what comes
+back.  An index is a position in the list rather than anything the list held, so the element type
+goes into the parameter and no further — the way `listLength` discards it — and the option is there
+because a list may hold nothing the predicate accepts.
 
 That makes this the one list form whose type is neither a list nor an `int`: `listLength` counts
 elements and always has an answer, where a search for one may have none. -/
@@ -1083,6 +1104,28 @@ public theorem Expression.infer_listFindIndex_eq_some {td : TypeDecls} {ctx : Co
       ∃ t',
         l.infer td ctx = some (.list t') ∧
           f.infer td ctx = some (.fn [t'] .bool) ∧ t = .option .int := by
+  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
+  split <;> simp_all <;> grind
+
+/-- A `listFilter` is typeable when its first operand is a list and its second is a function of one
+parameter at that list's element type returning a `bool` — and then it has the list's own type.
+
+`listFindIndex`'s premises exactly: the same predicate, asked the same `.bool`, with nothing asked of
+any type.  What differs is what comes back.  A search hands back a position, so the element type goes
+nowhere; a filter hands back the elements it kept, so the operand's type is also the result's — the
+way `listReverse` and the two sorts pass it through, and what makes this the one form that shares
+`listFindIndex`'s rule and `listSortBy`'s result.
+
+How many elements come back is what no rule can say, which is where this parts company with
+`listMap`: a mapping is one element per element, where this one's length is however many the
+predicate accepted.  That is `listFlatMap`'s freedom reached without a list to flatten. -/
+@[simp, grind =]
+public theorem Expression.infer_listFilter_eq_some {td : TypeDecls} {ctx : Context}
+    {l f : Expression} {t : Ty} :
+    (Expression.listFilter l f).infer td ctx = some t ↔
+      ∃ t',
+        l.infer td ctx = some (.list t') ∧
+          f.infer td ctx = some (.fn [t'] .bool) ∧ t = .list t' := by
   simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
   split <;> simp_all <;> grind
 

@@ -284,6 +284,40 @@ is no `Ty.comparable` for its typing rule to impose and nothing for it to give u
   | listIndexNotList : Eval td env l v → ¬v.IsList → Stuck td env (.listIndex l i)
   | listIndexIndex : Stuck td env i → Stuck td env (.listIndex l i)
   | listIndexIndexNotInt : Eval td env i v → ¬v.IsInt → Stuck td env (.listIndex l i)
+  /-- A filter is stuck in either operand, on an operand of the wrong shape, in one of the calls it
+makes — an element that does not fit the closure's parameter, a function of the wrong arity among
+them, or a call whose body is stuck — or on a call that answered with something other than a `bool`.
+
+That last rule is `listFindIndex`'s and `listSortBy`'s too, since all three hold their function to a
+`bool`.  The calls are made about every element, so `w ∈ vs` is all the last three rules need: each
+element is either kept or dropped, so unlike a search there is none a filter does not reach.
+
+A list the predicate accepts nothing in is not among the failures.  That is the empty list, which is
+a value like any other. -/
+  | listFilterOperand : Stuck td env e → Stuck td env (.listFilter e f)
+  | listFilterNotList : Eval td env e v → ¬v.IsList → Stuck td env (.listFilter e f)
+  | listFilterFn : Stuck td env f → Stuck td env (.listFilter e f)
+  | listFilterFnNotClosure : Eval td env f v → ¬v.IsClosure → Stuck td env (.listFilter e f)
+  |
+  listFilterArg :
+    Eval td env e (.list vs) →
+      Eval td env f (.closure cbindings cglobals ps body) →
+      w ∈ vs → ¬ArgsHaveType td ps [w] → Stuck td env (.listFilter e f)
+  |
+  listFilterCall :
+    Eval td env e (.list vs) →
+      Eval td env f (.closure cbindings cglobals ps body) →
+      w ∈ vs →
+      ArgsHaveType td ps [w] →
+      Stuck td (Env.extend ⟨cbindings, cglobals⟩ ps [w]) body → Stuck td env (.listFilter e f)
+  |
+  listFilterCallNotBool :
+    Eval td env e (.list vs) →
+      Eval td env f (.closure cbindings cglobals ps body) →
+      w ∈ vs →
+      ArgsHaveType td ps [w] →
+      Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [w]) body w' →
+      ¬w'.IsBool → Stuck td env (.listFilter e f)
   /-- A mapping is stuck in either operand, on an operand of the wrong shape, or in one of the calls
 it makes: an element that does not fit the closure's parameter — a function of the wrong arity among
 them — or a call whose body is stuck.
@@ -815,6 +849,27 @@ public theorem Eval.not_stuck {td : TypeDecls} {env : Env} {e : Expression} {v :
     | listIndexNotList hev hn => obtain rfl := Eval.unique hl hev; exact hn ⟨_, rfl⟩
     | listIndexIndex h => exact ihi h
     | listIndexIndexNotInt hev hn => obtain rfl := Eval.unique hi hev; exact hn ⟨_, rfl⟩
+  | EListFilter e f he hf hat hev ihe ihf ihev =>
+    rintro hs
+    cases hs with
+    | listFilterOperand h => exact ihe h
+    | listFilterNotList hev' hn => obtain rfl := Eval.unique he hev'; exact hn ⟨_, rfl⟩
+    | listFilterFn h => exact ihf h
+    | listFilterFnNotClosure hev' hn =>
+      obtain rfl := Eval.unique hf hev'; exact hn ⟨_, _, _, _, rfl⟩
+    | listFilterArg hel hfl hmem hnat =>
+      obtain rfl := Value.list.inj (Eval.unique he hel)
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
+      exact hnat (hat _ hmem)
+    | listFilterCall hel hfl hmem _ h =>
+      obtain rfl := Value.list.inj (Eval.unique he hel)
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
+      exact ihev _ hmem h
+    | listFilterCallNotBool hel hfl hmem _ hev' hn =>
+      obtain rfl := Value.list.inj (Eval.unique he hel)
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
+      obtain rfl := Eval.unique (hev _ hmem) hev'
+      exact hn ⟨_, rfl⟩
   | EListMap e f he hf hlen hat hev ihe ihf ihev =>
     rintro hs
     cases hs with
@@ -1419,6 +1474,32 @@ public theorem Stuck.not_listFindIndex {td : TypeDecls} {env : Env} {e f : Expre
     exact (hcall _ _ _ _ _ hel hfl _ (by simp)).2.1 h
   | listFindIndexCallNotBool hel hfl _ _ _ hev hn =>
     exact hn ((hcall _ _ _ _ _ hel hfl _ (by simp)).2.2 _ hev)
+
+/-- A filter is a search's hypotheses unchanged — the same predicate, asked for the same `bool` at
+every element.
+
+What differs is that here the hypothesis is no stronger than the rules: a search's calls are made
+only about the elements it reaches, so asking about all of them gives away something, while a filter
+asks about every element anyway. -/
+public theorem Stuck.not_listFilter {td : TypeDecls} {env : Env} {e f : Expression}
+    (he : ¬Stuck td env e) (hf : ¬Stuck td env f)
+    (hlist : ∀ v, Eval td env e v → v.IsList)
+    (hclosure : ∀ v, Eval td env f v → v.IsClosure)
+    (hcall : ∀ (vs : List Value) (cb : Bindings) (cg : Globals) (ps : Context) (body : Expression),
+      Eval td env e (.list vs) → Eval td env f (.closure cb cg ps body) → ∀ w ∈ vs,
+        ArgsHaveType td ps [w] ∧ ¬Stuck td (Env.extend ⟨cb, cg⟩ ps [w]) body ∧
+          ∀ u, Eval td (Env.extend ⟨cb, cg⟩ ps [w]) body u → u.IsBool) :
+    ¬Stuck td env (.listFilter e f) := by
+  rintro hs
+  cases hs with
+  | listFilterOperand h => exact he h
+  | listFilterNotList hev hn => exact hn (hlist _ hev)
+  | listFilterFn h => exact hf h
+  | listFilterFnNotClosure hev hn => exact hn (hclosure _ hev)
+  | listFilterArg hel hfl hmem hnat => exact hnat (hcall _ _ _ _ _ hel hfl _ hmem).1
+  | listFilterCall hel hfl hmem _ h => exact (hcall _ _ _ _ _ hel hfl _ hmem).2.1 h
+  | listFilterCallNotBool hel hfl hmem _ hev hn =>
+    exact hn ((hcall _ _ _ _ _ hel hfl _ hmem).2.2 _ hev)
 
 /-- A sort by a comparison is a search's hypotheses with the calls taking two elements rather than
 one: the comparison is asked about a pair, so `hcall` is over two elements of the list. -/

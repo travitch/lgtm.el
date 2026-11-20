@@ -146,11 +146,12 @@ hypotheses and nothing else.  Three groups cost more:
 * `EListFindIndexSome` against itself needs more than the subderivations: two searches may stop at
   different elements, and ruling that out is `List.length_eq_of_append_cons_eq` over the observation
   that the earlier element would then have to answer both `true` and `false`;
-* `EListSortBy` is the one case that needs a fact about the function the rule computes with.  The
-  rule holds an arbitrary `cmp : Value → Value → Bool` to the DSL function only at pairs drawn from
-  the list, so two derivations produce `Value.sortWith` of two comparisons that agree only there.
-  `Value.sortWith_congr` — and `List.mergeSort_congr` under it, which Lean core does not have — is
-  what closes that gap. -/
+* `EListFilter` and `EListSortBy` are the two cases that need a fact about the function the rule
+  computes with, since each holds an arbitrary Lean function to the DSL one only where the form asks
+  about it.  Two filters therefore produce `List.filter` of two predicates agreeing on the elements
+  of the list, which `List.filter_congr` closes; two sorts produce `Value.sortWith` of two
+  comparisons agreeing on pairs drawn from it, which takes `Value.sortWith_congr` — and
+  `List.mergeSort_congr` under that, which Lean core does not have. -/
 public theorem Eval.unique {td : TypeDecls} {env : Env} {e : Expression} {v w : Value}
     (h₁ : Eval td env e v) (h₂ : Eval td env e w) : v = w := by
   induction h₁ generalizing w with
@@ -334,6 +335,13 @@ public theorem Eval.unique {td : TypeDecls} {env : Env} {e : Expression} {v w : 
       obtain rfl := Value.list.inj (ihl hl')
       obtain rfl := Value.int.inj (ihi hi')
       rfl
+  | EListFilter e f he hf hat hev ihe ihf ihev =>
+    cases h₂ with
+    | EListFilter _ _ he' hf' _ hev' =>
+      obtain rfl := Value.list.inj (ihe he')
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (ihf hf')
+      exact congrArg Value.list
+        (List.filter_congr fun u hu => Value.bool.inj (ihev u hu (hev' u hu)))
   | EListMap e f he hf hlen hat hev ihe ihf ihev =>
     cases h₂ with
     | EListMap _ _ he' hf' hlen' _ hev' =>

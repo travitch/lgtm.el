@@ -2025,8 +2025,8 @@ negates one of these: `¬v.IsBool` is what leaves a conditional stuck on a condi
 `EIteTrue` nor `EIteFalse` accepts. -/
 
 /-- `v` is a `bool`: what a conditional asks of its condition, `boolAnd` and `boolOr` of their
-operands, `listSortBy` of what its comparison answered, and `listFindIndex` of what its predicate
-answered. -/
+operands, `listSortBy` of what its comparison answered, and `listFilter` and `listFindIndex` of what
+their predicates answered. -/
 @[expose] public def Value.IsBool (v : Value) : Prop := ∃ b, v = .bool b
 
 /-- `v` is an `int`: what `plus`, `minus`, `min` and `max` ask of their operands, and `listIndex` of

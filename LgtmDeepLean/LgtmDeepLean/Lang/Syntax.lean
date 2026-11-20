@@ -64,7 +64,7 @@ so a module calling another's declarations no longer needs to import it twice.
 The keywords inside a DSL term — `bool`, `int`, `string`, `list`, `option`, `except`, `hashmap`,
 `tuple`,
 `true`, `false`, `some`, `none`, `ok`, `error`, `min`, `max`, `reverse`, `length`, `map`, `flatMap`,
-`findIndex`,
+`filter`, `findIndex`,
 `sortOn`, `sortBy`,
 `toList`,
 `unreachable`, `var`,
@@ -429,20 +429,21 @@ is the minimum plus one.
 A list literal carries its element type, because `lnil` does: `[1, 2 : int]` is
 `.lcons (.intLit 1) (.lcons (.intLit 2) (.lnil .int))`, and the empty list is `[: int]`.
 
-The seven prefix list operations are `reverse xs`, `length xs`, `map xs f`, `flatMap xs f`,
-`findIndex xs f`, `sortOn xs f` and
+The eight prefix list operations are `reverse xs`, `length xs`, `map xs f`, `flatMap xs f`,
+`filter xs f`, `findIndex xs f`, `sortOn xs f` and
 `sortBy xs f`, all prefix
-keywords binding as tightly as application.  They differ in what comes back out: a reversal and the
-two sorts are lists of the same type, a mapping is a list of whatever its function returns, a flat
-mapping is the lists its function returns run together, a length is an `int` whatever the elements
-were, and a search is an `option int` — the position of the first element its predicate accepts,
-and nothing where it accepts none.  A sort takes a function as a mapping does and still
-produces a list of the type it was given, because what the function returns is how the elements are
-ordered rather than what they become: a key apiece under `sortOn`, and the comparison itself under
-`sortBy`.  `map` is also a hashmap's operation, and which of the two a term is is decided by the
-type inferred for what is mapped over — see the note on the two forms below.
+keywords binding as tightly as application.  They differ in what comes back out: a reversal, a
+filter and the two sorts are lists of the same type, a mapping is a list of whatever its function
+returns, a flat mapping is the lists its function returns run together, a length is an `int`
+whatever the elements were, and a search is an `option int` — the position of the first element its
+predicate accepts, and nothing where it accepts none.  A filter and a sort take a function as a
+mapping does and still produce a list of the type they were given, because what the function returns
+is which elements come back or how they are ordered rather than what they become: kept or dropped
+under `filter`, a key apiece under `sortOn`, and the comparison itself under `sortBy`.  `map` is also
+a hashmap's operation, and which of the two a term is is decided by the type inferred for what is
+mapped over — see the note on the two forms below.
 
-The eighth is `xs[i]`, an index, which is not a prefix keyword but the brackets a hashmap lookup is
+The ninth is `xs[i]`, an index, which is not a prefix keyword but the brackets a hashmap lookup is
 written in: it hands back an `option` of the element type, `none` where the list has no element at
 that position, and which of the two readings the brackets have is decided by the type inferred for
 what is indexed.
@@ -706,9 +707,10 @@ list of lists.  That it must return a list at all is the type checker's business
 parser's, and it is the whole of what separates this from `map`: the same function under the other
 keyword would give a `list (list string)`.
 
-So this is the one list form whose result is not as long as its operand.  A call returning `[: int]`
-drops the element it was given and one returning several puts several in its place, which is why
-there is a form for it rather than a `map` with something after it.
+So this is one of the two list forms whose result is not as long as its operand, and the only one
+that can be *longer*: a call returning `[: int]` drops the element it was given and one returning
+several puts several in its place, where a `filter` can only drop.  That is why there is a form for
+it rather than a `map` with something after it.
 
 It is a keyword of its own rather than a third reading of `map`, since what `map` is read by is what
 it maps *over* — a list or a hashmap — where this is the other thing to do with the results of
@@ -720,6 +722,24 @@ no parentheses while a function written out does: `flatMap xs (fun (x : int) => 
 `flatMap` is a keyword, so it is not available as a variable name inside a DSL term; `var "flatMap"`
 is the escape hatch, the same one `map` and `sortOn` leave. -/
 syntax :max &"flatMap" lgtmExpr:max lgtmExpr:max : lgtmExpr
+
+/-- `filter xs f` is the elements of `xs` that `f` accepts, in the order they were in.
+
+The predicate takes one parameter at the element type and answers with a `bool`, so it is of type
+`(int) -> bool` over a `list int` — `findIndex`'s predicate exactly, which is the type checker's
+business rather than the parser's.  What comes back is a `list int` still: the elements are the ones
+that went in, so the type is passed through as `sortOn`'s and `sortBy`'s are, where a search hands
+back a position instead.
+
+How many of them come back is the one thing nothing says, which is what separates this from `map`:
+a mapping replaces each element, where this one keeps or drops it.
+
+The two operands bind as tightly as `findIndex`'s, so `filter xs f` and `filter p.items g(1)` need
+no parentheses while a predicate written out does: `filter xs (fun (x : int) => x == 0)`.
+
+`filter` is a keyword, so it is not available as a variable name inside a DSL term; `var "filter"`
+is the escape hatch, the same one `findIndex` and `map` leave. -/
+syntax :max &"filter" lgtmExpr:max lgtmExpr:max : lgtmExpr
 
 /-- `findIndex xs f` is the position of the first element of `xs` that `f` accepts, as an
 `option int`: `some(i)` for the first element `f` answered `true` for, and `none : int` when it
@@ -1300,6 +1320,8 @@ meta partial def elabLgtmExprCore (ctx : Context) (stx : TSyntax `lgtmExpr) :
       | _ => return .listMap l f
   | `(lgtmExpr| flatMap $l $f) =>
       return .listFlatMap (← elabLgtmExpr ctx l) (← elabLgtmExpr ctx f)
+  | `(lgtmExpr| filter $l $f) =>
+      return .listFilter (← elabLgtmExpr ctx l) (← elabLgtmExpr ctx f)
   | `(lgtmExpr| findIndex $l $f) =>
       return .listFindIndex (← elabLgtmExpr ctx l) (← elabLgtmExpr ctx f)
   | `(lgtmExpr| sortOn $l $f) =>

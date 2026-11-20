@@ -285,6 +285,11 @@ both cases and nothing can be missing. -/
 
   Returns none if the index is out of range and returns some(elt) otherwise. -/
   | listIndex : Expression → Expression → Expression
+  /-- Filter the list by a predicate.
+
+  > filter (lst : list α) (p : α → bool)
+  -/
+  | listFilter : Expression → Expression → Expression
   /-- Map a function over lists.
 
 For a list `l` of type `list a`, and a function `f` of type `(a) -> b`, `map l f` produces a `list b`.

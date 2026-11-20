@@ -2237,6 +2237,70 @@ example :
 example : [lgtm| var"flatMap"] = Expression.varRef "flatMap" :=
   rfl
 
+-- `filter` reads its two operands the way `flatMap` reads its two, and unlike it is read by
+-- everything that reads a list: what comes back is a list of the type that went in.
+example : [lgtm| filter xs f] = Expression.listFilter (.varRef "xs") (.varRef "f") :=
+  rfl
+
+example :
+    [lgtm| filter p.items f] =
+      Expression.listFilter (.structGet (.varRef "p") "items") (.varRef "f") :=
+  rfl
+
+example :
+    [lgtm| filter g(1)f] =
+      Expression.listFilter (.app (.varRef "g") [.intLit 1]) (.varRef "f") :=
+  rfl
+
+example :
+    [lgtm| filter[1, 2 : int]f] =
+      Expression.listFilter (.lcons (.intLit 1) (.lcons (.intLit 2) (.lnil .int)))
+        (.varRef "f") :=
+  rfl
+
+example : [lgtm| filter[ : int]f] = Expression.listFilter (.lnil .int) (.varRef "f") :=
+  rfl
+
+-- Its predicate is a search's, parameter for parameter and answer for answer, so the keyword is the
+-- whole of what tells the two forms apart: a named `f` shows neither which it is.
+example :
+    [lgtm| filter xs (fun (x : int) => x == 0)] =
+      Expression.listFilter (.varRef "xs")
+        (.lam [("x", .int)] (.equals (.varRef "x") (.intLit 0))) :=
+  rfl
+
+-- It reads whatever produces a list and produces one itself, so it chains both ways where a search
+-- hands the next form an option.
+example :
+    [lgtm| filter(reverse xs)f] =
+      Expression.listFilter (.listReverse (.varRef "xs")) (.varRef "f") :=
+  rfl
+
+example :
+    [lgtm| filter(toList m)f] =
+      Expression.listFilter (.hashmapToList (.varRef "m")) (.varRef "f") :=
+  rfl
+
+example :
+    [lgtm| length(filter xs f)] =
+      Expression.listLength (.listFilter (.varRef "xs") (.varRef "f")) :=
+  rfl
+
+example :
+    [lgtm| map(filter xs f)g] =
+      Expression.listMap (.listFilter (.varRef "xs") (.varRef "f")) (.varRef "g") :=
+  rfl
+
+example :
+    [lgtm| filter(filter xs f)g] =
+      Expression.listFilter (.listFilter (.varRef "xs") (.varRef "f")) (.varRef "g") :=
+  rfl
+
+-- `filter` is a keyword, so it is no variable name inside a DSL term, and `var` is the escape
+-- hatch.
+example : [lgtm| var"filter"] = Expression.varRef "filter" :=
+  rfl
+
 -- `findIndex` reads its two operands the way `flatMap` reads its two, and is read by nothing
 -- either: a list is the one thing there is to search.
 example : [lgtm| findIndex xs f] = Expression.listFindIndex (.varRef "xs") (.varRef "f") :=

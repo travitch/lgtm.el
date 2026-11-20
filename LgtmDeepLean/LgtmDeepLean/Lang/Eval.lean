@@ -288,6 +288,29 @@ wrong here, and that is what typing rules out. -/
   EListIndex (l i : Expression) :
     Eval td env l (.list vs) →
       Eval td env i (.int n) → Eval td env (.listIndex l i) (.option (Value.index? vs n))
+  /-- A filter evaluates the list and the predicate, calls the predicate once per element, and hands
+back the elements it accepted in the order they were in.
+
+`p` is `EListSortBy`'s `cmp` one argument in, and the rule turns on it for the same reason:
+`List.filter` needs a `Value → Bool` and a DSL function is not one, so the rule asks for a Lean
+function and then holds it to the DSL one — `Eval ... body (.bool (p u))` at every element is what
+says the two agree.  A predicate that gets stuck on some element is a filter with no such `p` to be
+had, and so no value.
+
+Every element is spoken for, unlike `EListFindIndexSome`, whose premise stops at the first match:
+each element is either kept or dropped, so there is nothing a filter can leave unasked and no short
+circuit to carry.
+
+What comes back is the elements that went in, which is what `EListReverse` and the two sorts also
+hand back; how many of them there are is the one thing nothing here pins down, and that is where
+this parts company with `EListMap`. -/
+  |
+  EListFilter (e f : Expression) :
+    Eval td env e (.list vs) →
+      Eval td env f (.closure cbindings cglobals ps body) →
+      (∀ u ∈ vs, ArgsHaveType td ps [u]) →
+      (∀ u ∈ vs, Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [u]) body (.bool (p u))) →
+      Eval td env (.listFilter e f) (.list (vs.filter p))
   /-- Map `f` over `e` (of type List α).
 
 The length equality clause is a guarantee that the result list is always
@@ -736,6 +759,24 @@ the equation it stands in. -/
   cases h with
   | EListLength _ he => exact ⟨_, he, rfl⟩
 
+/-- A filter inverted: the list, the predicate's answer at every element, and the value as the
+filtering of the one by the other.
+
+`p` is existential, the way `Eval.listSortBy_inv`'s `cmp` is — the rule holds an arbitrary Lean
+function to the DSL one only at the elements of the list, so no inversion can hand back more than
+*some* such function.  What this hands back beside it is the calls, which is what that one cannot:
+a filter asks about every element, so the answers are there to be read, and `List.mem_filter` over
+them is how a proof says which elements came back.
+
+`ArgsHaveType` premises are dropped as they are everywhere here. -/
+@[grind →] public theorem Eval.listFilter_inv {td : TypeDecls} {env : Env} {e f : Expression}
+    {v : Value} (h : Eval td env (.listFilter e f) v) :
+    ∃ vs p cb cg ps body, Eval td env e (.list vs) ∧ Eval td env f (.closure cb cg ps body) ∧
+      (∀ u ∈ vs, Eval td (Env.extend ⟨cb, cg⟩ ps [u]) body (.bool (p u))) ∧
+        v = .list (vs.filter p) := by
+  cases h with
+  | EListFilter _ _ he hf _ hev => exact ⟨_, _, _, _, _, _, he, hf, hev, rfl⟩
+
 @[grind →] public theorem Eval.listMap_inv {td : TypeDecls} {env : Env} {e f : Expression} {v : Value}
     (h : Eval td env (.listMap e f) v) :
     ∃ vs vs' cb cg ps body, Eval td env e (.list vs) ∧ Eval td env f (.closure cb cg ps body) ∧
@@ -838,8 +879,8 @@ constructor rather than passing one through. -/
   | .optionNone _ | .optionSome _ | .listIndex .. | .listFindIndex .. | .hashmapGet .. =>
     some .option
   | .exceptOk .. | .exceptError .. => some .except
-  | .lnil _ | .lcons .. | .listMap .. | .listFlatMap .. | .listReverse _ | .listSortOn .. |
-      .listSortBy .. | .hashmapToList _ => some .list
+  | .lnil _ | .lcons .. | .listFilter .. | .listMap .. | .listFlatMap .. | .listReverse _ |
+      .listSortOn .. | .listSortBy .. | .hashmapToList _ => some .list
   | .hashmapEmpty .. | .hashmapPut .. | .hashmapMap .. => some .hashmap
   | .tupleNew _ => some .tuple
   | .structNew .. | .structUpdate .. => some .struct
@@ -1093,6 +1134,14 @@ public theorem Eval.hasType {td : TypeDecls} {env : Env} {ctx : Context} {e : Ex
       cases hidx : Value.index? _ _ with
       | none => exact .optionNone
       | some w => exact .optionSome (hall w (Value.mem_of_index? hidx))
+  | EListFilter e f _ _ _ _ ihl _
+    _ =>
+    obtain ⟨t', hl, -, rfl⟩ := Expression.infer_listFilter_eq_some.mp ht
+    -- The predicate contributes nothing to the type: its answers decide which elements come back,
+    -- and the ones that do are the list's own.  So this is `EListSortBy`'s case with a filtering in
+    -- place of a reordering, and `List.mem_filter` in place of `Value.hasType_sortWith`.
+    cases ihl henv hl with
+    | list hall => exact .list fun v hv => hall v (List.mem_filter.mp hv).1
   | @EListMap _ _ _ _ _ _ vs' e f _ _ hlen hat _ _ ihf
     ihev =>
     obtain ⟨t', r, -, hf, rfl⟩ := Expression.infer_listMap_eq_some.mp ht
