@@ -343,6 +343,47 @@ example :
         (.lcons (.boolLit true) (.lnil .bool)) :=
   rfl
 
+-- `not` is a prefix keyword at `max` rather than an operator, so it reads one operand and no more:
+-- it binds tighter than every form that could be its operand without parentheses.
+example : [lgtm| not b] = Expression.boolNot (.varRef "b") :=
+  rfl
+
+example :
+    [lgtm| not b && c] = Expression.boolAnd (.boolNot (.varRef "b")) (.varRef "c") :=
+  rfl
+
+example :
+    [lgtm| not (b && c)] = Expression.boolNot (.boolAnd (.varRef "b") (.varRef "c")) :=
+  rfl
+
+example : [lgtm| not x == y] = Expression.equals (.boolNot (.varRef "x")) (.varRef "y") :=
+  rfl
+
+-- Its operand is at `max` too, so a call, a field read or another `not` needs no parentheses.
+example : [lgtm| not f(x)] = Expression.boolNot (.app (.varRef "f") [.varRef "x"]) :=
+  rfl
+
+example : [lgtm| not p.flag] = Expression.boolNot (.structGet (.varRef "p") "flag") :=
+  rfl
+
+example : [lgtm| not not b] = Expression.boolNot (.boolNot (.varRef "b")) :=
+  rfl
+
+-- And what it produces is a `bool` like any other, so every form that reads one reads it.
+example :
+    [lgtm| if not b then (1) else (2)] =
+      Expression.ite (.boolNot (.varRef "b")) (.intLit 1) (.intLit 2) :=
+  rfl
+
+example :
+    [lgtm| filter bs (fun(b : bool) => not b)] =
+      Expression.listFilter (.varRef "bs") (.lam [("b", .bool)] (.boolNot (.varRef "b"))) :=
+  rfl
+
+-- `not` is a keyword, so `var` is what reaches a variable of that name.
+example : [lgtm| var "not"] = Expression.varRef "not" :=
+  rfl
+
 -- A list literal is right-nested `lcons` onto the `lnil` its annotation gives.
 example : [lgtm| [ : int]] = Expression.lnil .int :=
   rfl

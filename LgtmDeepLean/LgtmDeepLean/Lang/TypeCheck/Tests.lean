@@ -1390,6 +1390,24 @@ which is what one is for. -/
 #guard
   (Expression.plus (.boolAnd (.varRef "flag") (.boolLit true)) (.intLit 1)).infer types ctx == none
 
+-- A negation is the same rule over one operand: a `bool` in and a `bool` out, and nothing else will
+-- do on the way in.
+#guard (Expression.boolNot (.varRef "flag")).infer types ctx == some .bool
+
+#guard (Expression.boolNot (.boolLit true)).infer {} [] == some .bool
+
+#guard (Expression.boolNot (.intLit 1)).infer types ctx == none
+
+#guard (Expression.boolNot (.varRef "s")).infer types ctx == none
+
+#guard (Expression.boolNot (.varRef "nope")).infer types ctx == none
+
+#guard (Expression.boolNot (.boolNot (.equals (.varRef "n") (.intLit 1)))).infer types ctx ==
+  some .bool
+
+#guard
+  (Expression.boolAnd (.boolNot (.varRef "flag")) (.varRef "flag")).infer types ctx == some .bool
+
 /-! ### Equality
 
 Which types a comparison may be used at, which is `Ty.comparable`, and then what `equals` does with

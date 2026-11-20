@@ -63,7 +63,8 @@ so a module calling another's declarations no longer needs to import it twice.
 
 The keywords inside a DSL term — `bool`, `int`, `string`, `list`, `option`, `except`, `hashmap`,
 `tuple`,
-`true`, `false`, `some`, `none`, `ok`, `error`, `min`, `max`, `reverse`, `length`, `map`, `flatMap`,
+`true`, `false`, `some`, `none`, `ok`, `error`, `min`, `max`, `not`, `reverse`, `length`, `map`,
+`flatMap`,
 `filter`, `findIndex`,
 `sortOn`, `sortBy`,
 `toList`,
@@ -516,6 +517,18 @@ is not a list, which is what makes `length xs == 0` a comparison of two `int`s.
 `length` is a keyword, so it is not available as a variable name inside a DSL term; `var "length"`
 is the escape hatch, the same one `reverse` and `toList` leave. -/
 syntax :max &"length" lgtmExpr:max : lgtmExpr
+
+/-- `not b` is `true` when `b` is `false` and `false` when it is `true`.
+
+A prefix keyword binding as tightly as `length`, rather than an operator at a level of its own like
+`&&` and `||`: it reads one operand and no more, so `not b && c` is `(not b) && c` and
+`not (b && c)` takes parentheses.  That is the tightest a negation can be and the grouping every
+other language writing the three together gives them.
+
+Its operand must be a `bool` and so is what comes out, which is the type checker's business rather
+than the parser's.  `not` is a keyword, so it is not available as a variable name inside a DSL term;
+`var "not"` is the escape hatch, the same one `reverse` and `length` leave. -/
+syntax :max &"not" lgtmExpr:max : lgtmExpr
 
 /-- `min a b` is the smaller of two `int`s and `max a b` the larger.
 
@@ -1246,6 +1259,7 @@ meta partial def elabLgtmExprCore (ctx : Context) (stx : TSyntax `lgtmExpr) :
   | `(lgtmExpr| max $a $b) => return .max (← elabLgtmExpr ctx a) (← elabLgtmExpr ctx b)
   | `(lgtmExpr| reverse $e) => return .listReverse (← elabLgtmExpr ctx e)
   | `(lgtmExpr| length $e) => return .listLength (← elabLgtmExpr ctx e)
+  | `(lgtmExpr| not $e) => return .boolNot (← elabLgtmExpr ctx e)
   | `(lgtmExpr| [$es,* : $t]) => do
       let t ← elabLgtmTy t
       let es ← elabList es.getElems

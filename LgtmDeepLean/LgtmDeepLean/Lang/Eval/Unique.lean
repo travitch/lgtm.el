@@ -189,6 +189,9 @@ public theorem Eval.unique {td : TypeDecls} {env : Env} {e : Expression} {v w : 
     cases h₂ with
     | EBoolOrTrue _ _ hl' => exact absurd (ihl hl') (by simp)
     | EBoolOrFalse _ _ _ hr' => exact ihr hr'
+  | EBoolNot e he ihe =>
+    cases h₂ with
+    | EBoolNot _ he' => exact congrArg (fun b => Value.bool !b) (Value.bool.inj (ihe he'))
   | EEquals l r hl hr hbeq ihl ihr =>
     cases h₂ with
     | EEquals _ _ hl' hr' hbeq' =>

@@ -114,6 +114,11 @@ left settles it, so the right operand is reached only from a `false`. -/
   |
   boolOrRightNotBool :
     Eval td env l (.bool false) → Eval td env r v → ¬v.IsBool → Stuck td env (.boolOr l r)
+  /-- A negation is stuck in its operand or on an operand that is not a `bool`, and that is all two
+rules over one operand can be.  No short circuit to read as a failure, unlike the two above: there
+is no second operand for a value to make unreachable. -/
+  | boolNotOperand : Stuck td env e → Stuck td env (.boolNot e)
+  | boolNotNotBool : Eval td env e v → ¬v.IsBool → Stuck td env (.boolNot e)
   /-- A comparison is stuck in either operand — both are always evaluated, so neither rule mentions
 the other operand — or on a pair of values `Value.beq?` has no answer for.  That is a closure on
 either side, or two values that disagree about the type they carry, and `Ty.comparable` is the type
@@ -664,6 +669,11 @@ public theorem Eval.not_stuck {td : TypeDecls} {env : Env} {e : Expression} {v :
     | boolOrLeftNotBool hev hn => obtain rfl := Eval.unique hl hev; exact hn ⟨_, rfl⟩
     | boolOrRight _ h => exact ihr h
     | boolOrRightNotBool _ hev hn => obtain rfl := Eval.unique hr hev; exact hn ⟨_, rfl⟩
+  | EBoolNot e he ihe =>
+    rintro hs
+    cases hs with
+    | boolNotOperand h => exact ihe h
+    | boolNotNotBool hev hn => obtain rfl := Eval.unique he hev; exact hn ⟨_, rfl⟩
   | EEquals l r hl hr hbeq ihl ihr =>
     rintro hs
     cases hs with
@@ -1291,6 +1301,16 @@ public theorem Stuck.not_min {td : TypeDecls} {env : Env} {e₁ e₂ : Expressio
   | minLeftNotInt hev hn => exact hn (hi₁ _ hev)
   | minRight h => exact h₂ h
   | minRightNotInt hev hn => exact hn (hi₂ _ hev)
+
+/-- A negation is not stuck where its operand is not stuck and produces `bool`s, and that is all
+either of its two rules can be — `Stuck.not_listLength`'s shape over `bool` rather than `list`. -/
+public theorem Stuck.not_boolNot {td : TypeDecls} {env : Env} {e : Expression}
+    (he : ¬Stuck td env e) (hb : ∀ v, Eval td env e v → v.IsBool) :
+    ¬Stuck td env (.boolNot e) := by
+  rintro hs
+  cases hs with
+  | boolNotOperand h => exact he h
+  | boolNotNotBool hev hn => exact hn (hb _ hev)
 
 /-- A match on an option whose empty case is an `unreachable` is not stuck where its scrutinee is not
 stuck, produces options, and leaves the other case not stuck under whatever it bound.

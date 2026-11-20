@@ -66,6 +66,14 @@ wrong here, and exactly what typing rules out. -/
   |
   EBoolOrFalse (l r : Expression) :
     Eval td env l (.bool false) → Eval td env r (.bool b) → Eval td env (.boolOr l r) (.bool b)
+  /-- A negation evaluates its operand and hands back the other `bool`.
+
+One rule rather than the two `boolAnd` and `boolOr` have, and over a `Bool` rather than split into
+`true` and `false` cases: there is no second operand for a value to make unnecessary, so nothing is
+short-circuited and no case of the operand's value is special.  An operand that comes out anything
+but a `bool` leaves this stuck, which is the only thing that can go wrong here. -/
+  |
+  EBoolNot (e : Expression) : Eval td env e (.bool b) → Eval td env (.boolNot e) (.bool (!b))
   /-- A comparison evaluates both of its operands and hands back what comparing the two values said.
 
 The comparison itself is `Value.beq?`, which is a function on values and mentions nothing about
@@ -641,6 +649,14 @@ produced beside what the operation made of them. -/
   cases h with
   | EMin _ _ h₁ h₂ => exact ⟨_, _, h₁, h₂, rfl⟩
 
+/-- A negation hands back the `Bool` its operand produced beside its own answer, the way the
+arithmetic above hands back the `Int`s.  `boolAnd` and `boolOr` have none of these: each has two
+rules, and which one fired is what the operands' values say rather than the form. -/
+@[grind →] public theorem Eval.boolNot_inv {td : TypeDecls} {env : Env} {e : Expression} {v : Value}
+    (h : Eval td env (.boolNot e) v) : ∃ b, Eval td env e (.bool b) ∧ v = .bool (!b) := by
+  cases h with
+  | EBoolNot _ he => exact ⟨_, he, rfl⟩
+
 @[grind →] public theorem Eval.structGet_inv {td : TypeDecls} {env : Env} {e : Expression} {f : FieldName}
     {v : Value} (h : Eval td env (.structGet e f) v) :
     ∃ name fvs, Eval td env e (.struct name fvs) ∧ fvs.lookup f = some v := by
@@ -873,7 +889,7 @@ A `lt` and a `le` and an `equals` are `bool` whatever they compared, a `listInde
 constructor rather than passing one through. -/
 @[expose] public def Expression.shape : Expression → Option Value.Shape
   | .lam .. => some .closure
-  | .boolLit _ | .boolAnd .. | .boolOr .. | .equals .. | .lt .. | .le .. => some .bool
+  | .boolLit _ | .boolAnd .. | .boolOr .. | .boolNot _ | .equals .. | .lt .. | .le .. => some .bool
   | .intLit _ | .plus .. | .minus .. | .min .. | .max .. | .listLength _ => some .int
   | .stringLit _ => some .string
   | .optionNone _ | .optionSome _ | .listIndex .. | .listFindIndex .. | .hashmapGet .. =>

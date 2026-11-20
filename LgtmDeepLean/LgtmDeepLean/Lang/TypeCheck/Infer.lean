@@ -446,6 +446,9 @@ comes out of a nest of forms names the innermost expression that nothing could b
     (l.inferE td ctx).expect .bool "the left operand of `||`"
     (r.inferE td ctx).expect .bool "the right operand of `||`"
     .ok .bool
+  | .boolNot e => do
+    (e.inferE td ctx).expect .bool "the operand of `not`"
+    .ok .bool
   | .equals l r => do
     let t ← l.inferE td ctx
     (r.inferE td ctx).expect t "the right operand of `==`"
@@ -1257,6 +1260,17 @@ public theorem Expression.infer_boolOr_eq_some {td : TypeDecls} {ctx : Context} 
     {t : Ty} :
     (Expression.boolOr l r).infer td ctx = some t ↔
       l.infer td ctx = some .bool ∧ r.infer td ctx = some .bool ∧ t = .bool := by
+  simp [Expression.infer, Expression.inferE]
+  grind
+
+/-- A `boolNot` is typeable exactly when its operand is a `bool`, and then it is a `bool`.
+
+`boolAnd`'s rule over one operand rather than two.  The one condition it imposes is also the only
+place it can fail, since the type it produces is the type it asked for. -/
+@[simp, grind =]
+public theorem Expression.infer_boolNot_eq_some {td : TypeDecls} {ctx : Context} {e : Expression}
+    {t : Ty} :
+    (Expression.boolNot e).infer td ctx = some t ↔ e.infer td ctx = some .bool ∧ t = .bool := by
   simp [Expression.infer, Expression.inferE]
   grind
 

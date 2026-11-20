@@ -164,6 +164,13 @@ as it is the same for both. -/
 
 -/
   | boolOr : Expression → Expression → Expression
+  /-- Negation of a boolean.
+
+> not $expression
+
+The one unary form over `bool`, so there is no short circuit to speak of: the operand is what the
+answer is read off, and it is always evaluated. -/
+  | boolNot : Expression → Expression
   /-- Test if two values are equal via deep structural comparison.
 
 The two operands must be of the same type.

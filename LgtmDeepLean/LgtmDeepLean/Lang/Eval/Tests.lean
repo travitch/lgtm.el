@@ -1759,6 +1759,64 @@ example (v : Value) : ¬Eval {} ∅ [lgtm| missing() && true] v := by
       cases hf with
       | EVarRef _ hlf => simp [Env.lookup] at hlf
 
+/-! A negation is the one unary form over `bool`, and it is the two above with nothing short-circuited:
+one rule rather than two, since there is no second operand for a value to make unnecessary, and no
+case of the operand's value is special.  What can go wrong is what their left operand can — an
+operand that is not a `bool` leaves this stuck. -/
+
+example : Eval {} ∅ [lgtm| not true] (.bool false) :=
+  .EBoolNot _ (.EBoolLit true)
+
+example : Eval {} ∅ [lgtm| not false] (.bool true) :=
+  .EBoolNot _ (.EBoolLit false)
+
+-- And to nothing else: the operand settles the answer outright, so the other value is one no rule
+-- produces.
+example : ¬Eval {} ∅ [lgtm| not true] (.bool true) := by
+  intro h
+  obtain ⟨b, hb, hv⟩ := h.boolNot_inv
+  cases hb
+  simp at hv
+
+example (v : Value) : ¬Eval {} ∅ [lgtm| not 1] v := by
+  intro h
+  cases h with
+  | EBoolNot _ he => cases he
+
+/-- The negation of `b`: the shortest declaration a negation is in. -/
+@[lgtm] private def negate(b : bool) : bool := not b
+
+#guard (negate.check {} []).isOk
+
+example : FuncDecl.Apply negate {} [] [.bool true] (.bool false) :=
+  .EApply _ (.cons "b" (.bool true) .nil) (.EBoolNot (b := true) _ (.EVarRef "b" rfl))
+
+example : FuncDecl.Apply negate {} [] [.bool false] (.bool true) :=
+  .EApply _ (.cons "b" (.bool false) .nil) (.EBoolNot (b := false) _ (.EVarRef "b" rfl))
+
+-- Soundness covers the form through the same catch-all case of `Eval.hasType` the two above go
+-- through: a `bool` comes back whatever the operand came out.
+example (v : Value) (b : Bool) (h : FuncDecl.Apply negate {} [] [.bool b] v) :
+    v.HasType {} .bool :=
+  h.hasType Globals.wellTyped_nil (by simp [negate, List.lookup])
+
+example (v : Value) : ¬FuncDecl.Apply negate {} [] [.int 0] v := by
+  rintro ⟨-, hargs, -⟩
+  cases hargs with
+  | cons _ hv _ => cases hv
+
+/-- What a negation means, for every operand rather than for one: Lean's own `!` of the value.  One
+case where `both.eq_and` has two, which is the whole of what having one rule buys. -/
+private theorem negate.eq_not {b : Bool} {res : Value}
+    (h : FuncDecl.Apply negate {} [] [.bool b] res) : res = .bool (!b) := by
+  obtain ⟨-, -, hbody⟩ := h
+  obtain ⟨c, hc, rfl⟩ := hbody.boolNot_inv
+  cases hc with
+  | EVarRef _
+    hlb =>
+    simp [negate, FuncDecl.callEnv, Env.extend, Globals.env, Env.lookup] at hlb
+    grind
+
 /-! ## Globals
 
 Everything above ran with an empty table, so every name a body mentioned was one of its own
