@@ -153,6 +153,11 @@ The MANAGER is required to get information about comments. -/
     | some(r) => r;
   new SelectedComment { version = selection.version, thread = selection.thread, comment = nextCommentRef }
 
+@[lgtm] def CommentManager.topLevelUnpublishedComments (manager : struct CommentManager) : list (struct Comment) :=
+  let threads := CommentThreads.toThreadsOrdered(manager.topLevelThreads, manager);
+  let allComments := flatMap threads (fun (thread : struct CommentThread) => CommentThread.linearize(manager.topLevelThreads, manager, thread));
+  filter allComments (fun (c : struct Comment) => not Comment.isPersistedToServer(c))
+
 def Model.CommentThreads.funcDecls : List FuncDecl :=
   [ CommentThreads.isEmpty
   , CommentThreads.commentCount
@@ -165,6 +170,7 @@ def Model.CommentThreads.funcDecls : List FuncDecl :=
   , CommentThreads.nextCommentInThread
   , CommentThreads.previousCommentInThread
   , CommentThread.linearize
+  , CommentManager.topLevelUnpublishedComments
   ]
 
 end
