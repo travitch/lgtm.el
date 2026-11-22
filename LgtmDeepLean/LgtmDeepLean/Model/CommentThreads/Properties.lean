@@ -37,8 +37,8 @@ to be proved. -/
 @[expose] public section
 
 /-- The body `nextCommentInThread` and `previousCommentInThread` share, with the index they read the
-answer at left open: one computes `min (i + 1) (length - 1)` there and the other `max 0 (i - 1)`,
-and nothing else about the two differs.
+answer at left open: one computes `Comparable.min(i + 1, List.length(…) - 1)` there and the other
+`Comparable.max(0, i - 1)`, and nothing else about the two differs.
 
 What holds this to them is that `CommentThreads.commentInThread.apply_exists` is applied to each at
 `rfl`, so a change to either body that is not a change to that index stops compiling at the call

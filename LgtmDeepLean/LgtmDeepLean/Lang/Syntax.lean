@@ -63,7 +63,7 @@ so a module calling another's declarations no longer needs to import it twice.
 
 The keywords inside a DSL term — `bool`, `int`, `string`, `list`, `option`, `except`, `hashmap`,
 `tuple`,
-`true`, `false`, `some`, `none`, `ok`, `error`, `min`, `max`, `not`,
+`true`, `false`, `some`, `none`, `ok`, `error`, `not`,
 `unreachable`, `var`,
 `struct`, `new`, and
 `as` — are declared
@@ -76,13 +76,15 @@ nothing either: the commands below lead with `@[lgtm]`, which is one token of it
 `forward` form spells both of its words with `&`, so a file importing this module may still name
 something `lgtm`.
 
-The list and hashmap operations are written as calls of names of their own — `List.map(xs, f)`,
-`List.length(xs)`, `Map.map(m, f)`, `Map.toList(m)` — and those names are no keywords at all: a
+The list, hashmap and `int` operations are written as calls of names of their own —
+`List.map(xs, f)`, `List.length(xs)`, `Map.map(m, f)`, `Map.toList(m)`, `Comparable.min(a, b)`,
+`Comparable.max(a, b)` — and those names are no keywords at all: a
 keyword spelled as an identifier is one the identifier wins, so each of them is the call form over a
 dotted identifier and the name is read where names are resolved rather than where tokens are parsed
-(see the note on them below).  What they cost is narrower than what a keyword costs, and it is not
+(see the notes on them below).  What they cost is narrower than what a keyword costs, and it is not
 the name but the *call* of it: `List.map` alone is an identifier like any other, and a declaration
-that has taken the name is reachable as `var "List.map"(xs)`.
+that has taken the name is reachable as `var "List.map"(xs)`.  `not` is what is left of the prefix
+keywords the operations used to be written as, and the only one.
 
 `let`, `with`, `match`, `inductive`, `if`, `then` and `else` are written as plain symbols rather
 than with `&`, because Lean reserves all of them already: declaring them here takes nothing away that
@@ -427,9 +429,9 @@ conjunction of a comparison rather than a comparison against a conjunction.
 The three comparisons share one level and none of them associates, so `a == b == c` and `a < b <= c`
 are parse errors rather than one of the two readings each could have had.
 
-`min x y` and `max x y` are the other two `int` operations, prefix keywords rather than operators
-because neither has a symbol to be written with.  They bind as tightly as application, so
-`min x y + 1` is the minimum plus one.
+`Comparable.min(x, y)` and `Comparable.max(x, y)` are the other two `int` operations, written as
+calls of names of their own because neither has a symbol to be written with.  Being calls they bind
+as tightly as one, so `Comparable.min(x, y) + 1` is the minimum plus one.
 
 A list literal carries its element type, because `lnil` does: `[1, 2 : int]` is
 `.lcons (.intLit 1) (.lcons (.intLit 2) (.lnil .int))`, and the empty list is `[: int]`.
@@ -506,7 +508,7 @@ syntax :max str : lgtmExpr
 
 /-- `true` and `false` are the two `bool` literals.  They are keywords rather than identifiers, so
 neither is available as a variable name inside a DSL term; `var "true"` is the escape hatch, the same
-one `min` and `new` leave. -/
+one `not` and `new` leave. -/
 syntax :max &"true" : lgtmExpr
 
 syntax :max &"false" : lgtmExpr
@@ -525,30 +527,14 @@ syntax :max "[" lgtmExpr,* " : " lgtmTy "]" : lgtmExpr
 A prefix keyword binding as tightly as application, rather than an operator at a level of its own
 like `&&` and `||`: it reads one operand and no more, so `not b && c` is `(not b) && c` and
 `not (b && c)` takes parentheses.  That is the tightest a negation can be and the grouping every
-other language writing the three together gives them.
+other language writing the three together gives them.  It is also the last operation written as a
+prefix keyword: the list's, the hashmap's and the `int`'s are calls of names of their own, and a
+negation stayed a keyword because one operand needs nothing said about where it ends.
 
 Its operand must be a `bool` and so is what comes out, which is the type checker's business rather
 than the parser's.  `not` is a keyword, so it is not available as a variable name inside a DSL term;
-`var "not"` is the escape hatch, the same one `min` and `max` leave. -/
+`var "not"` is the escape hatch, the same one `true` and `new` leave. -/
 syntax :max &"not" lgtmExpr:max : lgtmExpr
-
-/-- `min a b` is the smaller of two `int`s and `max a b` the larger.
-
-Prefix keywords taking two operands rather than operators like `+` and `-`: there is no symbol
-either is written with, and they are the last binary forms the IR writes as keywords — the list's
-and the hashmap's operations are calls.  Both operands bind as tightly as `not`'s one, so
-`min x y + 1` is the minimum plus one and `min (x + 1) y` takes parentheses to reach past the first
-operand.
-
-Both operands must be `int`s and what comes out is an `int`, which is the type checker's business
-rather than the parser's.  Unlike `<` and `<=` neither is polymorphic: a comparison produces a
-`bool` whatever it compared, where these hand back one of their operands.
-
-`min` and `max` are keywords, so neither is available as a variable name inside a DSL term;
-`var "min"` is the escape hatch, the same one `not` and `new` leave. -/
-syntax :max &"min" lgtmExpr:max lgtmExpr:max : lgtmExpr
-
-syntax :max &"max" lgtmExpr:max lgtmExpr:max : lgtmExpr
 
 syntax :max lgtmExpr:max noWs "(" lgtmExpr,* ")" : lgtmExpr
 
@@ -689,7 +675,8 @@ what the deduction used to work out.
 And the names cost nothing, where a keyword costs its name: `filter`, `length`, `reverse`, `sortOn`,
 `sortBy`, `findIndex` and `flatMap` are ordinary DSL variable names again, which as keywords they
 were not — `var "filter"` used to be the only way to reach one.  `map` and `toList` came back the
-same way when the hashmap's two operations were written as calls in their turn.
+same way when the hashmap's two operations were written as calls in their turn, and `min` and `max`
+when the `int`'s two did.
 
 There is no form of the grammar for any of the eight, which is what it costs for them to read as
 calls: `List.map(xs, f)` is the call form above over the dotted identifier `List.map`, since a
@@ -798,6 +785,30 @@ map carries them.  Its operand has to be a map, which is the type checker's busi
 parser's: `Map.toList(m[k])` converts an option and does not check.  What comes back is an ordinary
 list, so the list's eight read it — `List.sortOn(Map.toList(m), f)` is how the bindings of a map are
 put in an order of one's own. -/
+
+/-! ### The `int` operations
+
+The two are `Comparable.min(a, b)` and `Comparable.max(a, b)`, written as calls of names of their
+own — where each used to be a prefix keyword: `min a b`, `max a b`.  A keyword is what they were
+because neither has a symbol to be written with, the way `+` and `-` do, and a call is what that
+makes them now: the operations of the language that no operator spells are spelled alike, whether
+the thing operated on is a list, a hashmap or an `int`.  `not` is the one exception, and one operand
+is why — there is nothing to keep apart.
+
+What the change gives back is `min` and `max` as DSL variable names, which as keywords they were
+not: `var "min"` used to be the only way to reach one.  There is no form of the grammar for either
+of the two, for the reason there is none for the list's eight: `Comparable.min(a, b)` is the call
+form above over the dotted identifier `Comparable.min`, so the two names are told from a call of
+anything else where a name is read rather than where one is parsed, in `namedOpOf?` and the call's
+case of `elabLgtmExprCore`.  What that costs is a *call* of a declaration named `Comparable.min`,
+which `var "Comparable.min"(a, b)` is the escape hatch for; `Comparable.min` with nothing after it
+is the field `min` read off a variable `Comparable`.
+
+`Comparable.min(a, b)` is the smaller of two `int`s and `Comparable.max(a, b)` the larger.  Both
+operands must be `int`s and what comes out is an `int`, which is the type checker's business rather
+than the parser's.  Unlike `<` and `<=` neither is polymorphic — hence `Comparable.` rather than a
+type's name: a comparison produces a `bool` whatever it compared, where these hand back one of their
+operands and so can only hand back the one type they were given. -/
 
 /-- One binding of a hashmap update: the key, in brackets, and what to bind it to. -/
 public syntax lgtmKeyBinding := "[" lgtmExpr "]" " = " lgtmExpr
@@ -1139,16 +1150,16 @@ private meta def checkCallArity (ref : Syntax) (f : Expression) (arity : Nat) : 
     reportAt ref
       s!"'{name}' takes {d.parameters.length} argument(s), but {arity} are given here"
 
-/-- The operation the name `name` is, if it is one of the ten written as a call of a name of its own
-— the list's eight under `List.` and the hashmap's two under `Map.`: what it builds from one
-operand, or what it builds from two.
+/-- The operation the name `name` is, if it is one of the twelve written as a call of a name of its
+own — the list's eight under `List.`, the hashmap's two under `Map.` and the `int`'s two under
+`Comparable.`: what it builds from one operand, or what it builds from two.
 
 `List.map(xs, f)` is the call form over the dotted identifier `List.map`, since a keyword spelled as
-an identifier is one the identifier wins — so this is where the ten are told from a call of
+an identifier is one the identifier wins — so this is where the twelve are told from a call of
 anything else, and the name is the whole of what tells them.  What that costs is a *call* of a
 declaration named `List.map`, which `var "List.map"(xs, f)` is the escape hatch for.  The name on its
 own is an identifier like any other: `List.map` with nothing after it is the field `map` read off a
-variable `List`, exactly as it was before the ten were written this way. -/
+variable `List`, exactly as it was before the twelve were written this way. -/
 private meta def namedOpOf? (name : String) :
     Option ((Expression → Expression) ⊕ (Expression → Expression → Expression)) :=
   match name with
@@ -1162,6 +1173,8 @@ private meta def namedOpOf? (name : String) :
   | "List.sortBy" => some (.inr .listSortBy)
   | "Map.map" => some (.inr .hashmapMap)
   | "Map.toList" => some (.inl .hashmapToList)
+  | "Comparable.min" => some (.inr .min)
+  | "Comparable.max" => some (.inr .max)
   | _ => none
 
 /-- Record on the name that binds it the type a binder stands at.
@@ -1252,17 +1265,15 @@ meta partial def elabLgtmExprCore (ctx : Context) (stx : TSyntax `lgtmExpr) :
   | `(lgtmExpr| $a <= $b) => return .le (← elabLgtmExpr ctx a) (← elabLgtmExpr ctx b)
   | `(lgtmExpr| $a && $b) => return .boolAnd (← elabLgtmExpr ctx a) (← elabLgtmExpr ctx b)
   | `(lgtmExpr| $a || $b) => return .boolOr (← elabLgtmExpr ctx a) (← elabLgtmExpr ctx b)
-  | `(lgtmExpr| min $a $b) => return .min (← elabLgtmExpr ctx a) (← elabLgtmExpr ctx b)
-  | `(lgtmExpr| max $a $b) => return .max (← elabLgtmExpr ctx a) (← elabLgtmExpr ctx b)
   | `(lgtmExpr| not $e) => return .boolNot (← elabLgtmExpr ctx e)
   | `(lgtmExpr| [$es,* : $t]) => do
       let t ← elabLgtmTy t
       let es ← elabList es.getElems
       return es.foldr (init := .lnil t) .lcons
   | `(lgtmExpr| $f($args,*)) => do
-      -- `List.map(xs, g)`, `Map.map(m, g)` and the eight other list and hashmap operations are
-      -- calls as far as the parser is concerned, over names it reads as identifiers, so which of
-      -- the two a call is is settled here and by the name alone.
+      -- `List.map(xs, g)`, `Map.map(m, g)`, `Comparable.min(a, b)` and the nine other list,
+      -- hashmap and `int` operations are calls as far as the parser is concerned, over names it
+      -- reads as identifiers, so which of the two a call is is settled here and by the name alone.
       if let `(lgtmExpr| $n:ident) := f then
         if let some op := namedOpOf? n.getId.toString then
           match op, args.getElems with

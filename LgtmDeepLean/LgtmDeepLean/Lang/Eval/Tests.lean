@@ -3065,38 +3065,39 @@ private def belowPoints : FuncDecl :=
 
 /-! ### The ordering read as a value
 
-`min` and `max` are the other two things to do with an ordering: a comparison answers `bool` for
+`Comparable.min(a, b)` and `Comparable.max(a, b)` are the other two things to do with an ordering: a
+comparison answers `bool` for
 whatever it compared, where these hand back one of the operands and so are given the one type they
 can be — `int`, and `Int`'s own `min` and `max` are what they come out as. -/
 
 -- Both operands are evaluated and the smaller or the larger of the two is the value, whichever side
 -- it was written on.
-example : Eval {} ∅ [lgtm| min 1 2] (.int 1) :=
+example : Eval {} ∅ [lgtm| Comparable.min(1, 2)] (.int 1) :=
   .EMin _ _ (.EIntLit 1) (.EIntLit 2)
 
-example : Eval {} ∅ [lgtm| min 2 1] (.int 1) :=
+example : Eval {} ∅ [lgtm| Comparable.min(2, 1)] (.int 1) :=
   .EMin _ _ (.EIntLit 2) (.EIntLit 1)
 
-example : Eval {} ∅ [lgtm| max 1 2] (.int 2) :=
+example : Eval {} ∅ [lgtm| Comparable.max(1, 2)] (.int 2) :=
   .EMax _ _ (.EIntLit 1) (.EIntLit 2)
 
-example : Eval {} ∅ [lgtm| max 2 1] (.int 2) :=
+example : Eval {} ∅ [lgtm| Comparable.max(2, 1)] (.int 2) :=
   .EMax _ _ (.EIntLit 2) (.EIntLit 1)
 
 -- Two equal operands are the one pair the two forms agree on, which is the opposite of how `<` and
 -- `<=` differ there.
-example : Eval {} ∅ [lgtm| min 1 1] (.int 1) :=
+example : Eval {} ∅ [lgtm| Comparable.min(1, 1)] (.int 1) :=
   .EMin _ _ (.EIntLit 1) (.EIntLit 1)
 
-example : Eval {} ∅ [lgtm| max 1 1] (.int 1) :=
+example : Eval {} ∅ [lgtm| Comparable.max(1, 1)] (.int 1) :=
   .EMax _ _ (.EIntLit 1) (.EIntLit 1)
 
 -- The operands are expressions like any others, so what is compared is what they evaluated to.
-example : Eval {} ∅ [lgtm| min (1 + 1) (5 - 2)] (.int 2) :=
+example : Eval {} ∅ [lgtm| Comparable.min(1 + 1, 5 - 2)] (.int 2) :=
   .EMin _ _ (.EPlus (n₁ := 1) (n₂ := 1) _ _ (.EIntLit 1) (.EIntLit 1))
     (.EMinus (n₁ := 5) (n₂ := 2) _ _ (.EIntLit 5) (.EIntLit 2))
 
-example : Eval {} ∅ [lgtm| max (min 1 2) 3] (.int 3) :=
+example : Eval {} ∅ [lgtm| Comparable.max(Comparable.min(1, 2), 3)] (.int 3) :=
   .EMax _ _ (.EMin _ _ (.EIntLit 1) (.EIntLit 2)) (.EIntLit 3)
 
 -- Nothing but an `int` is accepted on either side, so a `string` operand is stuck where a `<` of
@@ -3104,18 +3105,19 @@ example : Eval {} ∅ [lgtm| max (min 1 2) 3] (.int 3) :=
 example : Eval {} ∅ [lgtm| "a" < "b"] (.bool true) :=
   .ELt _ _ (.EStringLit "a") (.EStringLit "b") rfl
 
-example (v : Value) : ¬Eval {} ∅ [lgtm| min "a" "b"] v := by
+example (v : Value) : ¬Eval {} ∅ [lgtm| Comparable.min("a", "b")] v := by
   intro h
   cases h with
   | EMin _ _ h₁ _ => cases h₁
 
-example (v : Value) : ¬Eval {} ∅ [lgtm| max 1 "b"] v := by
+example (v : Value) : ¬Eval {} ∅ [lgtm| Comparable.max(1, "b")] v := by
   intro h
   cases h with
   | EMax _ _ _ h₂ => cases h₂
 
 /-- Clamp `x` up to `lo` and down to `hi`. -/
-@[lgtm] private def clamp(x : int)(lo : int)(hi : int) : int := min (max x lo) hi
+@[lgtm] private def clamp(x : int)(lo : int)(hi : int) : int :=
+  Comparable.min(Comparable.max(x, lo), hi)
 
 #guard (clamp.check {} []).isOk
 

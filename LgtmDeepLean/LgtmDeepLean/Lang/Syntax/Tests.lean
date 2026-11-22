@@ -96,42 +96,88 @@ example : [lgtm| x + y - 1] = Expression.minus (.plus (.varRef "x") (.varRef "y"
 example : [lgtm| x + (y - 1)] = Expression.plus (.varRef "x") (.minus (.varRef "y") (.intLit 1)) :=
   rfl
 
--- `min` and `max` are prefix keywords taking two operands, each as tight as `not`'s one, so
--- neither reads past an operand of its own and both nest without parentheses.
-example : [lgtm| min x y] = Expression.min (.varRef "x") (.varRef "y") :=
+-- The two `int` operations are calls of names of their own, `Comparable.min(a, b)` and
+-- `Comparable.max(a, b)`, so a comma is what ends an operand and either nests without parentheses.
+example : [lgtm| Comparable.min(x, y)] = Expression.min (.varRef "x") (.varRef "y") :=
   rfl
 
-example : [lgtm| max x y] = Expression.max (.varRef "x") (.varRef "y") :=
-  rfl
-
-example : [lgtm| min 1 f(2)] = Expression.min (.intLit 1) (.app (.varRef "f") [.intLit 2]) :=
-  rfl
-
-example : [lgtm| max List.length(xs) 0] = Expression.max (.listLength (.varRef "xs")) (.intLit 0) :=
-  rfl
-
-example : [lgtm| min x max y z] = Expression.min (.varRef "x") (.max (.varRef "y") (.varRef "z")) :=
-  rfl
-
--- Binding tighter than `+` is what puts the arithmetic outside rather than in an operand, and
--- parentheses are what reach back in.
-example : [lgtm| min x y + 1] = Expression.plus (.min (.varRef "x") (.varRef "y")) (.intLit 1) :=
-  rfl
-
-example : [lgtm| max (x + 1) y] = Expression.max (.plus (.varRef "x") (.intLit 1)) (.varRef "y") :=
+example : [lgtm| Comparable.max(x, y)] = Expression.max (.varRef "x") (.varRef "y") :=
   rfl
 
 example :
-    [lgtm| min x y <= max x y] =
+    [lgtm| Comparable.min(1, f(2))] =
+      Expression.min (.intLit 1) (.app (.varRef "f") [.intLit 2]) :=
+  rfl
+
+example :
+    [lgtm| Comparable.max(List.length(xs), 0)] =
+      Expression.max (.listLength (.varRef "xs")) (.intLit 0) :=
+  rfl
+
+example :
+    [lgtm| Comparable.min(x, Comparable.max(y, z))] =
+      Expression.min (.varRef "x") (.max (.varRef "y") (.varRef "z")) :=
+  rfl
+
+-- Binding as tightly as a call is what puts the arithmetic outside rather than in an operand, and
+-- an operand reaching past a `+` needs no parentheses of its own any more.
+example :
+    [lgtm| Comparable.min(x, y) + 1] =
+      Expression.plus (.min (.varRef "x") (.varRef "y")) (.intLit 1) :=
+  rfl
+
+example :
+    [lgtm| Comparable.max(x + 1, y)] =
+      Expression.max (.plus (.varRef "x") (.intLit 1)) (.varRef "y") :=
+  rfl
+
+example :
+    [lgtm| Comparable.min(x, y) <= Comparable.max(x, y)] =
       Expression.le (.min (.varRef "x") (.varRef "y")) (.max (.varRef "x") (.varRef "y")) :=
   rfl
 
--- A variable of either name takes the escape hatch, the way `not` and `new` do.
+-- Neither name is a keyword any more, so `var` reaches a variable of either and is not needed to.
 example : [lgtm| var"min"] = Expression.varRef "min" :=
   rfl
 
 example : [lgtm| var"max"] = Expression.varRef "max" :=
   rfl
+
+example : [lgtm| min] = Expression.varRef "min" :=
+  rfl
+
+example : [lgtm| max + 1] = Expression.plus (.varRef "max") (.intLit 1) :=
+  rfl
+
+-- What the two cost instead is a call of a name of their own.  The name on its own is a dotted
+-- identifier like any other — a field read, since nothing declares `Comparable.min` — and `var` is
+-- what reaches a declaration that has taken the name.
+example : [lgtm| Comparable.min] = Expression.structGet (.varRef "Comparable") "min" :=
+  rfl
+
+example : [lgtm| var"Comparable.min"(a, b)] =
+    Expression.app (.varRef "Comparable.min") [.varRef "a", .varRef "b"] :=
+  rfl
+
+-- How many operands each takes is the elaborator's business rather than the parser's, as it is for
+-- the list's eight and the hashmap's two.
+/-- error: 'Comparable.min' takes 2 argument(s), but 1 are given here -/
+#guard_msgs (error) in
+@[lgtm] def chkMinArity(x : int) : int :=
+  Comparable.min(x)
+
+/-- error: 'Comparable.max' takes 2 argument(s), but 3 are given here -/
+#guard_msgs (error) in
+@[lgtm] def chkMaxArity(x : int) : int :=
+  Comparable.max(x, x, x)
+
+/-- `x` held between `lo` and `hi`: the shortest declaration the two operations both appear in. -/
+@[lgtm] def clampTo as"clamp-to"(x : int)(lo : int)(hi : int) : int :=
+  Comparable.min(Comparable.max(x, lo), hi)
+
+#guard (clampTo.check {} []).isOk
+
+#guard !(({ clampTo with resultType := [lgtm_ty| string] } : FuncDecl).check {} []).isOk
 
 -- `::` binds looser than `+`, so the arithmetic happens to the element rather than the list.
 example : [lgtm| x :: xs] = Expression.lcons (.varRef "x") (.varRef "xs") :=

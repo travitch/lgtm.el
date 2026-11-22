@@ -66,7 +66,7 @@ The MANAGER is required to get information about comments. -/
     match List.findIndex(orderedThreads, fun (thread : struct CommentThread) => thread.value == selection.thread.value) with
       | none => (none : struct SelectedComment)
       | some(currentIndex) =>
-        let nextIndex := min (currentIndex + 1) (List.length(orderedThreads) - 1);
+        let nextIndex := Comparable.min(currentIndex + 1, List.length(orderedThreads) - 1);
         let nextThread := expectThreadAt(nextIndex);
         some (new SelectedComment { version = version, thread = nextThread, comment = nextThread.value })
   ) else (
@@ -128,7 +128,7 @@ The MANAGER is required to get information about comments. -/
   let currentlySelectedIndex := match List.findIndex(linearizedCommentRefs, matchesSelectedRef) with
     | none => (unreachable "The selected comment must exist in the linearized thread" : int)
     | some(idx) => idx;
-  let nextIndex := min (currentlySelectedIndex + 1) (List.length(linearizedCommentRefs) - 1);
+  let nextIndex := Comparable.min(currentlySelectedIndex + 1, List.length(linearizedCommentRefs) - 1);
   let nextCommentRef := match linearizedCommentRefs[nextIndex] with
     | none => (unreachable "The next comment index must exist in the linearized comment list" : struct CommentRef)
     | some(r) => r;
@@ -147,7 +147,7 @@ The MANAGER is required to get information about comments. -/
   let currentlySelectedIndex := match List.findIndex(linearizedCommentRefs, matchesSelectedRef) with
     | none => (unreachable "The selected comment must exist in the linearized thread" : int)
     | some(idx) => idx;
-  let nextIndex := max 0 (currentlySelectedIndex - 1);
+  let nextIndex := Comparable.max(0, currentlySelectedIndex - 1);
   let nextCommentRef := match linearizedCommentRefs[nextIndex] with
     | none => (unreachable "The next comment index must exist in the linearized comment list" : struct CommentRef)
     | some(r) => r;
