@@ -50,10 +50,10 @@ would say the read is of a list rather than of a hashmap. -/
 private def CommentThreads.commentInThread.body (nextIndex : Expression) : Expression :=
   [lgtm| let selectedThread := selection.thread;
     let linearizedComments := CommentThread.linearize(threads, manager, selectedThread);
-    let linearizedCommentRefs := map linearizedComments (fun (c : struct Comment) => c.ref);
+    let linearizedCommentRefs := List.map(linearizedComments, fun (c : struct Comment) => c.ref);
     let currentlySelectedRef := selection.comment;
     let matchesSelectedRef := fun (ref : struct CommentRef) => ref == currentlySelectedRef;
-    let currentlySelectedIndex := match findIndex linearizedCommentRefs matchesSelectedRef with
+    let currentlySelectedIndex := match List.findIndex(linearizedCommentRefs, matchesSelectedRef) with
       | none => (unreachable "The selected comment must exist in the linearized thread" : int)
       | some(idx) => idx;
     let nextIndex := ~(nextIndex);

@@ -82,7 +82,7 @@ example (v : Value) : ¬FuncDecl.Apply cons {} [] [.int 1, .int 2] v := by
     | cons _ hv _ => cases hv
 
 /-- Reverse `xs` with `x` on the front. -/
-@[lgtm] private def revCons as"rev-cons"(x : int)(xs : list int) : list int := reverse(x :: xs)
+@[lgtm] private def revCons as"rev-cons"(x : int)(xs : list int) : list int := List.reverse(x :: xs)
 
 /-- A list of `int`s is homogeneous at `.list .int`, whatever its length. -/
 private theorem hasType_intList {is : List Int} :
@@ -105,11 +105,12 @@ example (v : Value) (h : FuncDecl.Apply revCons {} [] [.int 1, .list [.int 2, .i
   h.hasType Globals.wellTyped_nil (by simp [revCons, List.lookup])
 
 -- Only a list can be reversed, so a body reversing one of the `int` parameters does not check.
-example : ¬({ revCons with body := [lgtm| reverse x] } : FuncDecl).WellTyped {} [] := by
+example : ¬({ revCons with body := [lgtm| List.reverse(x)] } : FuncDecl).WellTyped {} [] := by
   simp [revCons, List.lookup]
 
 /-- Reverse `xs` twice, which gives `xs` back. -/
-@[lgtm] private def reverseTwice as"reverse-twice"(xs : list int) : list int := reverse(reverse xs)
+@[lgtm] private def reverseTwice as"reverse-twice"(xs : list int) : list int :=
+  List.reverse(List.reverse(xs))
 
 /-- Reversing twice is the identity.
 
@@ -130,7 +131,7 @@ private theorem reverseTwice.eq_self {vs : List Value} {res : Value}
         grind
 
 /-- The length of `xs` with `x` on the front. -/
-@[lgtm] private def lengthCons as"length-cons"(x : int)(xs : list int) : int := length(x :: xs)
+@[lgtm] private def lengthCons as"length-cons"(x : int)(xs : list int) : int := List.length(x :: xs)
 
 -- `EListLength` counts the list `ECons` has just built, so the element pushed on the front is
 -- counted along with the ones that were already there.
@@ -147,14 +148,15 @@ example (v : Value) (h : FuncDecl.Apply lengthCons {} [] [.int 1, .list [.int 2,
 
 -- Only a list has a length, so a body taking the length of one of the `int` parameters does not
 -- check — and neither does one whose result is declared to be the list it counted.
-example : ¬({ lengthCons with body := [lgtm| length x] } : FuncDecl).WellTyped {} [] := by
+example : ¬({ lengthCons with body := [lgtm| List.length(x)] } : FuncDecl).WellTyped {} [] := by
   simp [lengthCons, List.lookup]
 
 example : ¬({ lengthCons with resultType := [lgtm_ty| list int] } : FuncDecl).WellTyped {} [] := by
   simp [lengthCons, List.lookup]
 
 /-- The length of `xs` reversed. -/
-@[lgtm] private def lengthOfReverse as"length-of-reverse"(xs : list int) : int := length(reverse xs)
+@[lgtm] private def lengthOfReverse as"length-of-reverse"(xs : list int) : int :=
+  List.length(List.reverse(xs))
 
 /-- Reversing a list does not change its length.
 
@@ -185,12 +187,12 @@ a function at all, and a function the element does not fit. -/
 
 -- An empty list maps to an empty list: there is no element for the function to be applied to, so
 -- both premises over the elements are vacuous and the function is never entered.
-example : Eval {} ∅ [lgtm| map [: int] (fun (x : int) => x + 1)] (.list []) :=
+example : Eval {} ∅ [lgtm| List.map([: int], fun (x : int) => x + 1)] (.list []) :=
   .EListMap (vs' := []) _ _ (.ENil _) (.ELam _ _) rfl (by simp) (by simp)
 
 -- One element is one call, and what it produced takes that element's place: the result is as long as
 -- the list it came from, which is the whole of what a mapping says about the shape of either.
-example : Eval {} ∅ [lgtm| map [1 : int] (fun (x : int) => x + 1)] (.list [.int 2]) :=
+example : Eval {} ∅ [lgtm| List.map([1 : int], fun (x : int) => x + 1)] (.list [.int 2]) :=
   .EListMap (vs' := [.int 2]) _ _ (.ECons _ _ (.EIntLit 1) (.ENil _)) (.ELam _ _) rfl
     (by rintro p hp
         simp at hp
@@ -204,7 +206,7 @@ example : Eval {} ∅ [lgtm| map [1 : int] (fun (x : int) => x + 1)] (.list [.in
 -- The function's result is what the elements become, so a mapping can produce a list of a type
 -- nothing in the list it was given had — which is the one thing a list's mapping does that a
 -- hashmap's cannot do to its keys.
-example : Eval {} ∅ [lgtm| map [1 : int] (fun (x : int) => "a")] (.list [.string "a"]) :=
+example : Eval {} ∅ [lgtm| List.map([1 : int], fun (x : int) => "a")] (.list [.string "a"]) :=
   .EListMap (vs' := [.string "a"]) _ _ (.ECons _ _ (.EIntLit 1) (.ENil _)) (.ELam _ _) rfl
     (by rintro p hp
         simp at hp
@@ -217,7 +219,7 @@ example : Eval {} ∅ [lgtm| map [1 : int] (fun (x : int) => "a")] (.list [.stri
 
 -- A second operand that is not a function leaves this stuck, which is one of the two things that
 -- can go wrong here and is exactly what typing rules out.
-example (v : Value) : ¬Eval {} ∅ [lgtm| map[ : int]1] v := by
+example (v : Value) : ¬Eval {} ∅ [lgtm| List.map([ : int], 1)] v := by
   intro h
   cases h with
   | EListMap _ _ _ hf _ _ _ => cases hf
@@ -225,7 +227,7 @@ example (v : Value) : ¬Eval {} ∅ [lgtm| map[ : int]1] v := by
 /-- Every element of `xs` with one added to it: the shortest declaration the form is in, and the one
 place a list is read element by element rather than whole. -/
 @[lgtm] private def bumpAll as "bump-all" (xs : list int) : list int :=
-  map xs (fun (x : int) => x + 1)
+  List.map(xs, fun (x : int) => x + 1)
 
 #guard (bumpAll.check {} []).isOk
 
@@ -261,7 +263,7 @@ example (vs : List Value) (v : Value) (h : FuncDecl.Apply bumpAll {} [] [.list v
 -- argument, so `ArgsHaveType` turns down a function expecting a `string` exactly as a call with the
 -- wrong argument type is turned down.
 example (v : Value) :
-    ¬ Eval {} ⟨[("xs", .list [.int 1])], []⟩ [lgtm| map xs (fun (x : string) => x)] v := by
+    ¬ Eval {} ⟨[("xs", .list [.int 1])], []⟩ [lgtm| List.map(xs, fun (x : string) => x)] v := by
   intro h
   cases h with
   | @EListMap _ _ _ _ _ _ vs' _ _ hl hf hlen hat _ =>
@@ -292,7 +294,7 @@ set of keys.  Inverting the rule leaves exactly that equality: the elements are 
 produced, and the length is what no call was made about. -/
 private theorem bumpAll.length_of_eval {vs vs' : List Value}
     (h : Eval {} ⟨[("xs", .list vs)], []⟩
-      [lgtm| map xs (fun (x : int) => x + 1)] (.list vs')) :
+      [lgtm| List.map(xs, fun (x : int) => x + 1)] (.list vs')) :
     vs.length = vs'.length := by
   cases h with
   | EListMap _ _ hl _ hlen _ _ =>
@@ -314,13 +316,13 @@ function, and a function the element does not fit. -/
 
 -- An empty list flat maps to an empty list: there is no element for the function to be applied to,
 -- so both premises over the elements are vacuous and the function is never entered.
-example : Eval {} ∅ [lgtm| flatMap [: int] (fun (x : int) => [x, x : int])] (.list []) :=
+example : Eval {} ∅ [lgtm| List.flatMap([: int], fun (x : int) => [x, x : int])] (.list []) :=
   .EListFlatMap (vss := []) _ _ (.ENil _) (.ELam _ _) rfl (by simp) (by simp)
 
 -- One element is one call, and the list that call produced takes that element's place: two elements
 -- out of one is the thing no mapping can do, since a mapping's result is as long as its operand.
 example :
-    Eval {} ∅ [lgtm| flatMap [1 : int] (fun (x : int) => [x, x : int])]
+    Eval {} ∅ [lgtm| List.flatMap([1 : int], fun (x : int) => [x, x : int])]
       (.list [.int 1, .int 1]) :=
   .EListFlatMap (vss := [[.int 1, .int 1]]) _ _ (.ECons _ _ (.EIntLit 1) (.ENil _)) (.ELam _ _) rfl
     (by rintro p hp
@@ -334,7 +336,7 @@ example :
 
 -- And the other direction: a call returning the empty list drops the element it was given, so a
 -- non-empty list flat maps to an empty one.
-example : Eval {} ∅ [lgtm| flatMap [1 : int] (fun (x : int) => [: int])] (.list []) :=
+example : Eval {} ∅ [lgtm| List.flatMap([1 : int], fun (x : int) => [: int])] (.list []) :=
   .EListFlatMap (vss := [[]]) _ _ (.ECons _ _ (.EIntLit 1) (.ENil _)) (.ELam _ _) rfl
     (by rintro p hp
         simp at hp
@@ -346,7 +348,7 @@ example : Eval {} ∅ [lgtm| flatMap [1 : int] (fun (x : int) => [: int])] (.lis
         exact .ENil _)
 
 -- A second operand that is not a function leaves this stuck, exactly as it leaves a mapping stuck.
-example (v : Value) : ¬Eval {} ∅ [lgtm| flatMap[ : int]1] v := by
+example (v : Value) : ¬Eval {} ∅ [lgtm| List.flatMap([ : int], 1)] v := by
   intro h
   cases h with
   | EListFlatMap _ _ _ hf _ _ _ => cases hf
@@ -354,7 +356,7 @@ example (v : Value) : ¬Eval {} ∅ [lgtm| flatMap[ : int]1] v := by
 /-- Every element of `xs` twice over: the shortest declaration the form is in, and the one place a
 list comes back longer than it went in. -/
 @[lgtm] private def dupAll as "dup-all" (xs : list int) : list int :=
-  flatMap xs (fun (x : int) => [x, x : int])
+  List.flatMap(xs, fun (x : int) => [x, x : int])
 
 #guard (dupAll.check {} []).isOk
 
@@ -391,7 +393,7 @@ about *this* function and comes out of what its calls produced.  Inverting the r
 lengths of the calls' lists to be added up, which is what `List.length_flatten` does. -/
 private theorem dupAll.length_of_eval {vs vs' : List Value}
     (h : Eval {} ⟨[("xs", .list vs)], []⟩
-      [lgtm| flatMap xs (fun (x : int) => [x, x : int])] (.list vs')) :
+      [lgtm| List.flatMap(xs, fun (x : int) => [x, x : int])] (.list vs')) :
     vs'.length = 2 * vs.length := by
   cases h with
   | @EListFlatMap _ _ _ _ _ _ vss _ _ hl hf hlen _ hev =>
@@ -436,16 +438,17 @@ ordering has no answer about. -/
 
 -- An empty list sorts to an empty list: there is no element for the projection to be applied to, so
 -- every premise over the elements is vacuous and the function is never entered.
-example : Eval {} ∅ [lgtm| sortOn [ : int] (fun (x : int) => x)] (.list []) := by
-  have h : Eval {} ∅ [lgtm| sortOn [ : int] (fun (x : int) => x)]
+example : Eval {} ∅ [lgtm| List.sortOn([ : int], fun (x : int) => x)] (.list []) := by
+  have h : Eval {} ∅ [lgtm| List.sortOn([ : int], fun (x : int) => x)]
       (.list ((Value.sortByKey (([] : List Value).zip [])).map Prod.fst)) :=
     .EListSortOn (ks := []) _ _ (.ENil _) (.ELam _ _) rfl (by simp) (by simp) (by simp)
   simpa [Value.sortByKey] using h
 
 -- Projecting an element onto itself orders the list by its own elements, so one already in order
 -- comes back as it was.
-example : Eval {} ∅ [lgtm| sortOn [1, 2 : int] (fun (x : int) => x)] (.list [.int 1, .int 2]) := by
-  have h : Eval {} ∅ [lgtm| sortOn [1, 2 : int] (fun (x : int) => x)]
+example :
+    Eval {} ∅ [lgtm| List.sortOn([1, 2 : int], fun (x : int) => x)] (.list [.int 1, .int 2]) := by
+  have h : Eval {} ∅ [lgtm| List.sortOn([1, 2 : int], fun (x : int) => x)]
       (.list ((Value.sortByKey ([Value.int 1, .int 2].zip [Value.int 1, .int 2])).map Prod.fst)) := by
     refine .EListSortOn (ks := [.int 1, .int 2]) _ _
       (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))) (.ELam _ _) rfl ?_ ?_ ?_
@@ -462,8 +465,10 @@ example : Eval {} ∅ [lgtm| sortOn [1, 2 : int] (fun (x : int) => x)] (.list [.
 
 -- A key that runs the other way puts the list the other way round, and the elements come back whole:
 -- it is the keys that were compared, and they are dropped once the order is settled.
-example : Eval {} ∅ [lgtm| sortOn [1, 2 : int] (fun (x : int) => 0 - x)] (.list [.int 2, .int 1]) := by
-  have h : Eval {} ∅ [lgtm| sortOn [1, 2 : int] (fun (x : int) => 0 - x)]
+example :
+    Eval {} ∅ [lgtm| List.sortOn([1, 2 : int], fun (x : int) => 0 - x)]
+      (.list [.int 2, .int 1]) := by
+  have h : Eval {} ∅ [lgtm| List.sortOn([1, 2 : int], fun (x : int) => 0 - x)]
       (.list
         ((Value.sortByKey ([Value.int 1, .int 2].zip [Value.int (0 - 1), .int (0 - 2)])).map
           Prod.fst)) := by
@@ -485,8 +490,9 @@ example : Eval {} ∅ [lgtm| sortOn [1, 2 : int] (fun (x : int) => 0 - x)] (.lis
 -- A projection that answers the same key for every element leaves the list alone, which is what
 -- being stable comes to: equal keys decide nothing, so the order they came in is the order they
 -- come back in.
-example : Eval {} ∅ [lgtm| sortOn [2, 1 : int] (fun (x : int) => 0)] (.list [.int 2, .int 1]) := by
-  have h : Eval {} ∅ [lgtm| sortOn [2, 1 : int] (fun (x : int) => 0)]
+example :
+    Eval {} ∅ [lgtm| List.sortOn([2, 1 : int], fun (x : int) => 0)] (.list [.int 2, .int 1]) := by
+  have h : Eval {} ∅ [lgtm| List.sortOn([2, 1 : int], fun (x : int) => 0)]
       (.list ((Value.sortByKey ([Value.int 2, .int 1].zip [Value.int 0, .int 0])).map Prod.fst)) := by
     refine .EListSortOn (ks := [.int 0, .int 0]) _ _
       (.ECons _ _ (.EIntLit 2) (.ECons _ _ (.EIntLit 1) (.ENil _))) (.ELam _ _) rfl ?_ ?_ ?_
@@ -504,7 +510,7 @@ example : Eval {} ∅ [lgtm| sortOn [2, 1 : int] (fun (x : int) => 0)] (.list [.
   simpa [Value.sortByKey] using h
 
 -- A second operand that is not a function leaves this stuck, exactly as it leaves a mapping stuck.
-example (v : Value) : ¬Eval {} ∅ [lgtm| sortOn[ : int]1] v := by
+example (v : Value) : ¬Eval {} ∅ [lgtm| List.sortOn([ : int], 1)] v := by
   intro h
   cases h with
   | EListSortOn _ _ _ hf _ _ _ _ => cases hf
@@ -513,7 +519,7 @@ example (v : Value) : ¬Eval {} ∅ [lgtm| sortOn[ : int]1] v := by
 -- `bool` is a value `Value.beq?` answers for and `Value.cmp?` does not, so a projection returning
 -- one leaves the sort stuck — which is exactly what `Ty.orderable` on the projection's result type
 -- rules out.
-example (v : Value) : ¬Eval {} ∅ [lgtm| sortOn [1 : int] (fun (x : int) => true)] v := by
+example (v : Value) : ¬Eval {} ∅ [lgtm| List.sortOn([1 : int], fun (x : int) => true)] v := by
   intro h
   cases h with
   | @EListSortOn _ _ _ _ _ _ ks _ _ hl hf hlen _ hev hcmp =>
@@ -540,7 +546,7 @@ example (v : Value) : ¬Eval {} ∅ [lgtm| sortOn [1 : int] (fun (x : int) => tr
 /-- `xs` largest first: the shortest declaration the form is in, and the one place a list is
 reordered by something read off its elements rather than by where they were. -/
 @[lgtm] private def sortDesc as "sort-desc" (xs : list int) : list int :=
-  sortOn xs (fun (x : int) => 0 - x)
+  List.sortOn(xs, fun (x : int) => 0 - x)
 
 #guard (sortDesc.check {} []).isOk
 
@@ -578,21 +584,21 @@ example (vs : List Value) (v : Value) (h : FuncDecl.Apply sortDesc {} [] [.list 
 /-- `sortDesc` with a `string` key, which is where a sort's two types part company: the key is what
 the order was decided by, and the elements come back at the type they went in at. -/
 private def sortByLabel : FuncDecl :=
-  { sortDesc with body := [lgtm| sortOn xs (fun (x : int) => "a")] }
+  { sortDesc with body := [lgtm| List.sortOn(xs, fun (x : int) => "a")] }
 
 #guard (sortByLabel.check {} []).isOk
 
 -- So declaring the key's type as the result type does not check, where the same body under
--- `map` would need exactly that.
+-- `List.map` would need exactly that.
 #guard !(({ sortByLabel with resultType := [lgtm_ty| list string] } : FuncDecl).check {} []).isOk
 
 -- Only a list can be sorted, and only by a key with an ordering: a body sorting by a `bool` is
--- turned down where the same body under `map` would be accepted.
-example : ¬({ sortDesc with body := [lgtm| sortOn n f] } : FuncDecl).WellTyped {} [] := by
+-- turned down where the same body under `List.map` would be accepted.
+example : ¬({ sortDesc with body := [lgtm| List.sortOn(n, f)] } : FuncDecl).WellTyped {} [] := by
   simp [sortDesc, List.lookup]
 
 example :
-    ¬({ sortDesc with body := [lgtm| sortOn xs (fun (x : int) => true)] } : FuncDecl).WellTyped {}
+    ¬({ sortDesc with body := [lgtm| List.sortOn(xs, fun (x : int) => true)] } : FuncDecl).WellTyped {}
         [] := by
   simp [sortDesc, List.lookup]
 
@@ -603,7 +609,8 @@ The counterpart of `bumpAll.length_of_eval`, and for the same reason — a lengt
 in place of a set of keys — except that here it is not a premise of the rule: the result is the
 pairs sorted, and `Value.length_sortByKey` is what says a sort rearranges them and nothing else. -/
 private theorem sortDesc.length_of_eval {vs vs' : List Value}
-    (h : Eval {} ⟨[("xs", .list vs)], []⟩ [lgtm| sortOn xs (fun (x : int) => 0 - x)] (.list vs')) :
+    (h : Eval {} ⟨[("xs", .list vs)], []⟩ [lgtm| List.sortOn(xs, fun (x : int) => 0 - x)]
+      (.list vs')) :
     vs.length = vs'.length := by
   cases h with
   | @EListSortOn _ _ _ _ _ _ ks _ _ hl _ hlen _ _ _ =>
@@ -639,17 +646,17 @@ private def leValues (x y : Value) : Bool :=
 
 -- An empty list sorts to an empty list: there is no pair for the comparison to be asked about, so
 -- both premises over the elements are vacuous and the function is never entered.
-example : Eval {} ∅ [lgtm| sortBy [ : int] (fun (a : int) (b : int) => a <= b)] (.list []) := by
-  have h : Eval {} ∅ [lgtm| sortBy [ : int] (fun (a : int) (b : int) => a <= b)]
+example : Eval {} ∅ [lgtm| List.sortBy([ : int], fun (a : int) (b : int) => a <= b)] (.list []) := by
+  have h : Eval {} ∅ [lgtm| List.sortBy([ : int], fun (a : int) (b : int) => a <= b)]
       (.list (Value.sortWith leValues [])) :=
     .EListSortBy (cmp := leValues) _ _ (.ENil _) (.ELam _ _) (by simp) (by simp)
   simpa [Value.sortWith] using h
 
 -- A comparison that is the elements' own ordering puts them in it, so a list out of order comes back
 -- in order.
-example : Eval {} ∅ [lgtm| sortBy [2, 1 : int] (fun (a : int) (b : int) => a <= b)]
+example : Eval {} ∅ [lgtm| List.sortBy([2, 1 : int], fun (a : int) (b : int) => a <= b)]
     (.list [.int 1, .int 2]) := by
-  have h : Eval {} ∅ [lgtm| sortBy [2, 1 : int] (fun (a : int) (b : int) => a <= b)]
+  have h : Eval {} ∅ [lgtm| List.sortBy([2, 1 : int], fun (a : int) (b : int) => a <= b)]
       (.list (Value.sortWith leValues [.int 2, .int 1])) := by
     refine .EListSortBy (cmp := leValues) _ _
       (.ECons _ _ (.EIntLit 2) (.ECons _ _ (.EIntLit 1) (.ENil _))) (.ELam _ _) ?_ ?_
@@ -665,9 +672,9 @@ example : Eval {} ∅ [lgtm| sortBy [2, 1 : int] (fun (a : int) (b : int) => a <
 
 -- A comparison read the other way round puts the list the other way round, and it is the comparison
 -- that was turned around rather than a key: the two operands are the pair it was asked about.
-example : Eval {} ∅ [lgtm| sortBy [1, 2 : int] (fun (a : int) (b : int) => b <= a)]
+example : Eval {} ∅ [lgtm| List.sortBy([1, 2 : int], fun (a : int) (b : int) => b <= a)]
     (.list [.int 2, .int 1]) := by
-  have h : Eval {} ∅ [lgtm| sortBy [1, 2 : int] (fun (a : int) (b : int) => b <= a)]
+  have h : Eval {} ∅ [lgtm| List.sortBy([1, 2 : int], fun (a : int) (b : int) => b <= a)]
       (.list (Value.sortWith (fun x y => leValues y x) [.int 1, .int 2])) := by
     refine .EListSortBy (cmp := fun x y => leValues y x) _ _
       (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))) (.ELam _ _) ?_ ?_
@@ -683,9 +690,9 @@ example : Eval {} ∅ [lgtm| sortBy [1, 2 : int] (fun (a : int) (b : int) => b <
 
 -- A comparison that answers the same for every pair leaves the list alone, which is what being
 -- stable comes to: a pair it does not separate keeps the order it came in.
-example : Eval {} ∅ [lgtm| sortBy [2, 1 : int] (fun (a : int) (b : int) => true)]
+example : Eval {} ∅ [lgtm| List.sortBy([2, 1 : int], fun (a : int) (b : int) => true)]
     (.list [.int 2, .int 1]) := by
-  have h : Eval {} ∅ [lgtm| sortBy [2, 1 : int] (fun (a : int) (b : int) => true)]
+  have h : Eval {} ∅ [lgtm| List.sortBy([2, 1 : int], fun (a : int) (b : int) => true)]
       (.list (Value.sortWith (fun _ _ => true) [.int 2, .int 1])) := by
     refine .EListSortBy (cmp := fun _ _ => true) _ _
       (.ECons _ _ (.EIntLit 2) (.ECons _ _ (.EIntLit 1) (.ENil _))) (.ELam _ _) ?_ ?_
@@ -700,7 +707,7 @@ example : Eval {} ∅ [lgtm| sortBy [2, 1 : int] (fun (a : int) (b : int) => tru
 
 -- A second operand that is not a function leaves this stuck, exactly as it leaves a mapping and the
 -- other sort stuck.
-example (v : Value) : ¬Eval {} ∅ [lgtm| sortBy[ : int]1] v := by
+example (v : Value) : ¬Eval {} ∅ [lgtm| List.sortBy([ : int], 1)] v := by
   intro h
   cases h with
   | EListSortBy _ _ _ hf _ _ => cases hf
@@ -709,7 +716,7 @@ example (v : Value) : ¬Eval {} ∅ [lgtm| sortBy[ : int]1] v := by
 -- else: `cmp` is a `Bool`-valued function, so there is none that agrees with a body evaluating to an
 -- `int`, and the sort has no value at all — which is exactly what the comparison's result type being
 -- held to `bool` rules out.
-example (v : Value) : ¬Eval {} ∅ [lgtm| sortBy [1 : int] (fun (a : int) (b : int) => 0)] v := by
+example (v : Value) : ¬Eval {} ∅ [lgtm| List.sortBy([1 : int], fun (a : int) (b : int) => 0)] v := by
   intro h
   cases h with
   | EListSortBy _ _ hl hf _ hev =>
@@ -725,7 +732,7 @@ example (v : Value) : ¬Eval {} ∅ [lgtm| sortBy [1 : int] (fun (a : int) (b : 
 /-- `xs` largest first, by a comparison rather than by a key: the same reordering `sortDesc` performs,
 and the place the two forms can be read against each other. -/
 @[lgtm] private def sortDescBy as "sort-desc-by" (xs : list int) : list int :=
-  sortBy xs (fun (a : int) (b : int) => b <= a)
+  List.sortBy(xs, fun (a : int) (b : int) => b <= a)
 
 #guard (sortDescBy.check {} []).isOk
 
@@ -754,22 +761,22 @@ example (vs : List Value) (v : Value) (h : FuncDecl.Apply sortDescBy {} [] [.lis
   h.hasType Globals.wellTyped_nil (by simp [sortDescBy, List.lookup])
 
 -- So declaring the comparison's own type as the result type does not check, where the same body
--- under `map` would need exactly that.
+-- under `List.map` would need exactly that.
 #guard
   !(({ sortDescBy with resultType := [lgtm_ty| list bool] } : FuncDecl).check {} []).isOk
 
 -- Only a list can be sorted, and only by a comparison of two of its elements answering with a
 -- `bool`: a body comparing by one parameter is turned down, and so is one answering with an `int`.
-example : ¬({ sortDescBy with body := [lgtm| sortBy n f] } : FuncDecl).WellTyped {} [] := by
+example : ¬({ sortDescBy with body := [lgtm| List.sortBy(n, f)] } : FuncDecl).WellTyped {} [] := by
   simp [sortDescBy, List.lookup]
 
 example :
-    ¬({ sortDescBy with body := [lgtm| sortBy xs (fun (a : int) => true)] } : FuncDecl).WellTyped {}
-        [] := by
+    ¬({ sortDescBy with body := [lgtm| List.sortBy(xs, fun (a : int) => true)] }
+        : FuncDecl).WellTyped {} [] := by
   simp [sortDescBy, List.lookup]
 
 example :
-    ¬({ sortDescBy with body := [lgtm| sortBy xs (fun (a : int) (b : int) => a + b)] } :
+    ¬({ sortDescBy with body := [lgtm| List.sortBy(xs, fun (a : int) (b : int) => a + b)] } :
         FuncDecl).WellTyped {} [] := by
   simp [sortDescBy, List.lookup]
 
@@ -781,7 +788,7 @@ same fact about the same `mergeSort`, reached without the keys the other sort pa
 with. -/
 private theorem sortDescBy.length_of_eval {vs vs' : List Value}
     (h : Eval {} ⟨[("xs", .list vs)], []⟩
-      [lgtm| sortBy xs (fun (a : int) (b : int) => b <= a)] (.list vs')) :
+      [lgtm| List.sortBy(xs, fun (a : int) (b : int) => b <= a)] (.list vs')) :
     vs.length = vs'.length := by
   cases h with
   | EListSortBy _ _ hl _ _ _ =>
@@ -808,13 +815,13 @@ that answers with something other than a `bool`. -/
 -- An empty list finds nothing: there is no element for the predicate to be applied to, so both
 -- premises over the elements are vacuous and the function is never entered.  It is the second rule
 -- that fires — there is no element for the first to match.
-example : Eval {} ∅ [lgtm| findIndex [ : int] (fun (x : int) => true)] (.option none) :=
+example : Eval {} ∅ [lgtm| List.findIndex([ : int], fun (x : int) => true)] (.option none) :=
   .EListFindIndexNone (vs := []) _ _ (.ENil _) (.ELam _ _) (by simp) (by simp)
 
 -- A predicate the first element satisfies gives index 0, and the elements after it are never
 -- reached: `post` is the rest of the list and nothing is said about it.
 example :
-    Eval {} ∅ [lgtm| findIndex [1, 2 : int] (fun (x : int) => x == 1)]
+    Eval {} ∅ [lgtm| List.findIndex([1, 2 : int], fun (x : int) => x == 1)]
       (.option (some (.int 0))) :=
   .EListFindIndexSome (pre := []) (w := .int 1) (post := [.int 2]) _ _
     (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))) (.ELam _ _) (by simp) (by simp)
@@ -824,7 +831,7 @@ example :
 -- A later match is the same rule with the elements it turned down in `pre`, and how many there are
 -- is the index: the call for each of them is what says the search went past it.
 example :
-    Eval {} ∅ [lgtm| findIndex [1, 2 : int] (fun (x : int) => x == 2)]
+    Eval {} ∅ [lgtm| List.findIndex([1, 2 : int], fun (x : int) => x == 2)]
       (.option (some (.int 1))) :=
   .EListFindIndexSome (pre := [.int 1]) (w := .int 2) (post := []) _ _
     (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))) (.ELam _ _)
@@ -841,7 +848,7 @@ example :
 
 -- And a predicate no element satisfies is the second rule over a list that has elements: every one
 -- of them answered `false`, which is what makes this the rule that speaks for the whole list.
-example : Eval {} ∅ [lgtm| findIndex [1 : int] (fun (x : int) => x == 2)] (.option none) :=
+example : Eval {} ∅ [lgtm| List.findIndex([1 : int], fun (x : int) => x == 2)] (.option none) :=
   .EListFindIndexNone (vs := [.int 1]) _ _ (.ECons _ _ (.EIntLit 1) (.ENil _)) (.ELam _ _)
     (by rintro u hu
         simp at hu
@@ -858,8 +865,8 @@ example : Eval {} ∅ [lgtm| findIndex [1 : int] (fun (x : int) => x == 2)] (.op
 -- any premise buys, and no other form here has it.
 example :
     Eval {} ∅
-      [lgtm| findIndex [1, 2 : int]
-        (fun (x : int) => if x == 1 then ( true ) else ( unreachable "never reached" : bool ))]
+      [lgtm| List.findIndex([1, 2 : int],
+        fun (x : int) => if x == 1 then ( true ) else ( unreachable "never reached" : bool ))]
       (.option (some (.int 0))) :=
   .EListFindIndexSome (pre := []) (w := .int 1) (post := [.int 2]) _ _
     (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))) (.ELam _ _) (by simp) (by simp)
@@ -869,7 +876,7 @@ example :
 
 -- A second operand that is not a function leaves this stuck, exactly as it leaves a mapping stuck,
 -- and it is both rules it leaves stuck: neither has a closure to call.
-example (v : Value) : ¬Eval {} ∅ [lgtm| findIndex[ : int]1] v := by
+example (v : Value) : ¬Eval {} ∅ [lgtm| List.findIndex([ : int], 1)] v := by
   intro h
   cases h with
   | EListFindIndexSome _ _ _ hf _ _ _ _ => cases hf
@@ -879,7 +886,7 @@ example (v : Value) : ¬Eval {} ∅ [lgtm| findIndex[ : int]1] v := by
 -- else, and it rules out both rules at once: the element can neither match nor be turned down, so
 -- the search has no value.  That is exactly what the predicate's result type being held to `bool`
 -- rules out.
-example (v : Value) : ¬Eval {} ∅ [lgtm| findIndex [1 : int] (fun (x : int) => 0)] v := by
+example (v : Value) : ¬Eval {} ∅ [lgtm| List.findIndex([1 : int], fun (x : int) => 0)] v := by
   intro h
   obtain ⟨vs, cb, cg, ps, body, hl, hf, hcase⟩ := h.listFindIndex_inv
   obtain rfl : vs = [.int 1] := by
@@ -902,7 +909,7 @@ example (v : Value) : ¬Eval {} ∅ [lgtm| findIndex [1 : int] (fun (x : int) =>
 
 /-- Where `xs` first holds a zero, or nothing if it holds none. -/
 @[lgtm] private def indexOfZero as "index-of-zero" (xs : list int) : option int :=
-  findIndex xs (fun (x : int) => x == 0)
+  List.findIndex(xs, fun (x : int) => x == 0)
 
 #guard (indexOfZero.check {} []).isOk
 
@@ -952,17 +959,17 @@ example (vs : List Value) (v : Value) (h : FuncDecl.Apply indexOfZero {} [] [.li
 -- Only a list can be searched, and only by a predicate of one of its elements answering with a
 -- `bool`: a body searching an `int` parameter is turned down, and so is one whose predicate takes
 -- two elements or answers with one.
-example : ¬({ indexOfZero with body := [lgtm| findIndex n f] } : FuncDecl).WellTyped {} [] := by
+example : ¬({ indexOfZero with body := [lgtm| List.findIndex(n, f)] } : FuncDecl).WellTyped {} [] := by
   simp [indexOfZero, List.lookup]
 
 example :
     ¬({ indexOfZero with
-          body := [lgtm| findIndex xs (fun (a : int) (b : int) => a == b)] } :
+          body := [lgtm| List.findIndex(xs, fun (a : int) (b : int) => a == b)] } :
         FuncDecl).WellTyped {} [] := by
   simp [indexOfZero, List.lookup]
 
 example :
-    ¬({ indexOfZero with body := [lgtm| findIndex xs (fun (x : int) => x)] } :
+    ¬({ indexOfZero with body := [lgtm| List.findIndex(xs, fun (x : int) => x)] } :
         FuncDecl).WellTyped {} [] := by
   simp [indexOfZero, List.lookup]
 
@@ -975,7 +982,7 @@ leaves it as the length of the elements the predicate turned down, which is a po
 `pre ++ w :: post` because `w` is there. -/
 private theorem indexOfZero.lt_length {vs : List Value} {i : Int}
     (h : Eval {} ⟨[("xs", .list vs)], []⟩
-      [lgtm| findIndex xs (fun (x : int) => x == 0)] (.option (some (.int i)))) :
+      [lgtm| List.findIndex(xs, fun (x : int) => x == 0)] (.option (some (.int i)))) :
     i < vs.length := by
   obtain ⟨vs', _cb, _cg, _ps, _body, hl, -, hcase⟩ := h.listFindIndex_inv
   obtain rfl : vs' = vs := by
@@ -1010,12 +1017,12 @@ private def isZero : Value → Bool
 
 -- An empty list filters to an empty list: no element for the predicate to be applied to, so both
 -- premises are vacuous and the predicate is never entered.
-example : Eval {} ∅ [lgtm| filter [: int] (fun (x : int) => x == 0)] (.list []) :=
+example : Eval {} ∅ [lgtm| List.filter([: int], fun (x : int) => x == 0)] (.list []) :=
   .EListFilter (vs := []) (p := isZero) _ _ (.ENil _) (.ELam _ _) (by simp) (by simp)
 
 -- An element the predicate accepts is kept and one it turns down is dropped, so unlike a mapping
 -- this is a form whose result may be shorter than the list it was given.
-example : Eval {} ∅ [lgtm| filter [0, 1 : int] (fun (x : int) => x == 0)] (.list [.int 0]) :=
+example : Eval {} ∅ [lgtm| List.filter([0, 1 : int], fun (x : int) => x == 0)] (.list [.int 0]) :=
   .EListFilter (vs := [.int 0, .int 1]) (p := isZero) _ _
     (.ECons _ _ (.EIntLit 0) (.ECons _ _ (.EIntLit 1) (.ENil _))) (.ELam _ _)
     (by rintro u hu
@@ -1028,7 +1035,7 @@ example : Eval {} ∅ [lgtm| filter [0, 1 : int] (fun (x : int) => x == 0)] (.li
 
 -- A predicate no element satisfies is the empty list, which is a value like any other: a filter
 -- that keeps nothing is not stuck, the same way a search that finds nothing is not.
-example : Eval {} ∅ [lgtm| filter [1 : int] (fun (x : int) => x == 0)] (.list []) :=
+example : Eval {} ∅ [lgtm| List.filter([1 : int], fun (x : int) => x == 0)] (.list []) :=
   .EListFilter (vs := [.int 1]) (p := isZero) _ _ (.ECons _ _ (.EIntLit 1) (.ENil _)) (.ELam _ _)
     (by rintro u hu
         simp at hu
@@ -1041,7 +1048,7 @@ example : Eval {} ∅ [lgtm| filter [1 : int] (fun (x : int) => x == 0)] (.list 
 
 -- A second operand that is not a function leaves this stuck, exactly as it leaves a mapping and a
 -- search stuck: there is no closure to call.
-example (v : Value) : ¬Eval {} ∅ [lgtm| filter[ : int]1] v := by
+example (v : Value) : ¬Eval {} ∅ [lgtm| List.filter([ : int], 1)] v := by
   intro h
   cases h with
   | EListFilter _ _ _ hf _ _ => cases hf
@@ -1049,7 +1056,7 @@ example (v : Value) : ¬Eval {} ∅ [lgtm| filter[ : int]1] v := by
 -- A predicate that does not answer with a `bool` is the other thing that can go wrong, and there
 -- is no `p` for which the call could have agreed: the element can be neither kept nor dropped.
 -- That is exactly what holding the predicate's result type to `bool` rules out.
-example (v : Value) : ¬Eval {} ∅ [lgtm| filter [1 : int] (fun (x : int) => 0)] v := by
+example (v : Value) : ¬Eval {} ∅ [lgtm| List.filter([1 : int], fun (x : int) => 0)] v := by
   intro h
   obtain ⟨vs, p, cb, cg, ps, body, hl, hf, hev, -⟩ := h.listFilter_inv
   obtain rfl : vs = [.int 1] := by
@@ -1065,7 +1072,7 @@ example (v : Value) : ¬Eval {} ∅ [lgtm| filter [1 : int] (fun (x : int) => 0)
 /-- The zeros `xs` holds: the shortest declaration the form is in, and the one place a list comes
 back shorter than it went in. -/
 @[lgtm] private def onlyZeros as "only-zeros" (xs : list int) : list int :=
-  filter xs (fun (x : int) => x == 0)
+  List.filter(xs, fun (x : int) => x == 0)
 
 #guard (onlyZeros.check {} []).isOk
 
@@ -1095,17 +1102,17 @@ example (vs : List Value) (v : Value) (h : FuncDecl.Apply onlyZeros {} [] [.list
 -- Only a list can be filtered, and only by a predicate of one of its elements answering with a
 -- `bool`: a body filtering an `int` parameter is turned down, and so is one whose predicate takes
 -- two elements or answers with one.
-example : ¬({ onlyZeros with body := [lgtm| filter n f] } : FuncDecl).WellTyped {} [] := by
+example : ¬({ onlyZeros with body := [lgtm| List.filter(n, f)] } : FuncDecl).WellTyped {} [] := by
   simp [onlyZeros, List.lookup]
 
 example :
     ¬({ onlyZeros with
-          body := [lgtm| filter xs (fun (a : int) (b : int) => a == b)] } :
+          body := [lgtm| List.filter(xs, fun (a : int) (b : int) => a == b)] } :
         FuncDecl).WellTyped {} [] := by
   simp [onlyZeros, List.lookup]
 
 example :
-    ¬({ onlyZeros with body := [lgtm| filter xs (fun (x : int) => x)] } :
+    ¬({ onlyZeros with body := [lgtm| List.filter(xs, fun (x : int) => x)] } :
         FuncDecl).WellTyped {} [] := by
   simp [onlyZeros, List.lookup]
 
@@ -1119,7 +1126,7 @@ of the list, and `List.mem_filter` is what reads membership off it without ever 
 predicate. -/
 private theorem onlyZeros.mem_of_eval {vs vs' : List Value} {w : Value}
     (h : Eval {} ⟨[("xs", .list vs)], []⟩
-      [lgtm| filter xs (fun (x : int) => x == 0)] (.list vs')) (hw : w ∈ vs') : w ∈ vs := by
+      [lgtm| List.filter(xs, fun (x : int) => x == 0)] (.list vs')) (hw : w ∈ vs') : w ∈ vs := by
   obtain ⟨vs'', p, -, -, -, -, hl, -, -, heq⟩ := h.listFilter_inv
   obtain rfl : vs'' = vs := by
     cases hl with
@@ -1518,7 +1525,7 @@ example :
 /-- `xs` reversed when `b`, and as it came otherwise.  The branches are `list`s rather than `int`s,
 which is what the form being polymorphic comes to: a conditional produces whatever they produce. -/
 @[lgtm] private def maybeReverse as"maybe-reverse"(b : bool)(xs : list int) : list int :=
-  if b then (reverse xs) else (xs)
+  if b then (List.reverse(xs)) else (xs)
 
 #guard (maybeReverse.check {} []).isOk
 
@@ -3943,8 +3950,8 @@ example (v : Value) : ¬Eval {} ∅ [lgtm| map hashmap(string, int)1] v := by
 /-- Every value of `m` with one added to it, the keys left as they were: the shortest declaration
 the form is in, and the one place a map is read by something other than a key.
 
-It is also where a mapping over a *name* is written: the parameter's declared type is what the
-keyword is read by, where a fragment has none to read and would take this for a list's mapping. -/
+It is also where a mapping over a *name* is written, which is no longer anything the keyword is read
+by: `map` is the hashmap's mapping wherever it stands, and `List.map` the list's. -/
 @[lgtm] private def bump (m : hashmap string int) : hashmap string int :=
   map m (fun (k : string) (v : int) => v + 1)
 
@@ -3988,7 +3995,8 @@ example (kvs : KeyValues) (v : Value) (h : FuncDecl.Apply bump {} [] [.hashmap k
 -- A function the key and the value do not fit is the other thing that can go wrong: the arguments
 -- are the binding, so `ArgsHaveType` turns down a function expecting an `int` key exactly as a call
 -- with the wrong argument types is turned down.  The expression is written out rather than as a
--- fragment, since a `map` over a name with no type to read is a list's mapping.
+-- fragment, from when a `map` over a name with no type to read was a list's mapping; a fragment
+-- would do now.
 example (v : Value) :
     ¬ Eval {} ⟨[("m", .hashmap [(.string "a", .int 1)])], []⟩
       (Expression.hashmapMap (.varRef "m") (.lam [("k", .int), ("v", .int)] (.varRef "v"))) v := by
@@ -4020,8 +4028,8 @@ This is the fact a proof about a mapped map carries on with, the way `isEmpty.me
 converted one.  Inverting the rule leaves exactly that equality — the values are what the calls
 produced, and the keys are what no call was made about.
 
-Stated over `bump.body` rather than a fragment, since that is where a mapping over a name is read as
-a hashmap's: the declaration's parameter is what gives `m` the type the keyword is read by. -/
+Stated over `bump.body`, which is where the mapping over a name is written; a fragment would do as
+well, now that `map` is a hashmap's mapping wherever it stands. -/
 private theorem bump.keys_of_eval {kvs kvs' : KeyValues}
     (h : Eval {} ⟨[("m", .hashmap kvs)], []⟩ bump.body (.hashmap kvs')) :
     kvs.map Prod.fst = kvs'.map Prod.fst := by

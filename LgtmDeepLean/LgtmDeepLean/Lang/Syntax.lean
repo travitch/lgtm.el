@@ -63,10 +63,7 @@ so a module calling another's declarations no longer needs to import it twice.
 
 The keywords inside a DSL term — `bool`, `int`, `string`, `list`, `option`, `except`, `hashmap`,
 `tuple`,
-`true`, `false`, `some`, `none`, `ok`, `error`, `min`, `max`, `not`, `reverse`, `length`, `map`,
-`flatMap`,
-`filter`, `findIndex`,
-`sortOn`, `sortBy`,
+`true`, `false`, `some`, `none`, `ok`, `error`, `min`, `max`, `not`, `map`,
 `toList`,
 `unreachable`, `var`,
 `struct`, `new`, and
@@ -79,6 +76,14 @@ never a `varRef`, and `var "true"` is how a variable of such a name is reached. 
 nothing either: the commands below lead with `@[lgtm]`, which is one token of its own, and the
 `forward` form spells both of its words with `&`, so a file importing this module may still name
 something `lgtm`.
+
+The list operations are written as calls of names of their own — `List.map(xs, f)`, `List.length(xs)`
+and the six others — and those names are no keywords at all: a keyword spelled as an identifier is
+one the identifier wins, so each of the eight is the call form over a dotted identifier and the name
+is read where names are resolved rather than where tokens are parsed (see the note on them below).
+What they cost is narrower than what a keyword costs, and it is not the name but the *call* of it:
+`List.map` alone is an identifier like any other, and a declaration that has taken the name is
+reachable as `var "List.map"(xs)`.
 
 `let`, `with`, `match`, `inductive`, `if`, `then` and `else` are written as plain symbols rather
 than with `&`, because Lean reserves all of them already: declaring them here takes nothing away that
@@ -415,7 +420,7 @@ elab_rules : term
 /-! ## Expressions
 
 Precedence runs `||` looser than `&&`, which is looser than `==`, `<` and `<=`, which are looser
-than `::`, which is looser than `+`/`-`, which are looser than application, `reverse` and `length`,
+than `::`, which is looser than `+`/`-`, which are looser than application,
 so `1 + 2 :: xs` is `(1 + 2) :: xs`, `f(x) + 1` is `(f(x)) + 1`, `x :: xs == ys` compares two lists
 rather than consing onto a comparison, `x < y + 1` compares against the sum, and `x == y && b` is a
 conjunction of a comparison rather than a comparison against a conjunction.
@@ -424,30 +429,39 @@ The three comparisons share one level and none of them associates, so `a == b ==
 are parse errors rather than one of the two readings each could have had.
 
 `min x y` and `max x y` are the other two `int` operations, prefix keywords rather than operators
-because neither has a symbol to be written with.  They bind as tightly as `reverse`, so `min x y + 1`
-is the minimum plus one.
+because neither has a symbol to be written with.  They bind as tightly as application, so
+`min x y + 1` is the minimum plus one.
 
 A list literal carries its element type, because `lnil` does: `[1, 2 : int]` is
 `.lcons (.intLit 1) (.lcons (.intLit 2) (.lnil .int))`, and the empty list is `[: int]`.
 
-The eight prefix list operations are `reverse xs`, `length xs`, `map xs f`, `flatMap xs f`,
-`filter xs f`, `findIndex xs f`, `sortOn xs f` and
-`sortBy xs f`, all prefix
-keywords binding as tightly as application.  They differ in what comes back out: a reversal, a
+The eight list operations are `List.reverse(xs)`, `List.length(xs)`, `List.map(xs, f)`,
+`List.flatMap(xs, f)`, `List.filter(xs, f)`, `List.findIndex(xs, f)`, `List.sortOn(xs, f)` and
+`List.sortBy(xs, f)`, each written as a call of the operation it is: a name and its operands in one
+comma-separated group, the shape they would have had were they functions of a list library rather
+than forms of the language.  They differ in what comes back out: a reversal, a
 filter and the two sorts are lists of the same type, a mapping is a list of whatever its function
 returns, a flat mapping is the lists its function returns run together, a length is an `int`
 whatever the elements were, and a search is an `option int` — the position of the first element its
 predicate accepts, and nothing where it accepts none.  A filter and a sort take a function as a
 mapping does and still produce a list of the type they were given, because what the function returns
 is which elements come back or how they are ordered rather than what they become: kept or dropped
-under `filter`, a key apiece under `sortOn`, and the comparison itself under `sortBy`.  `map` is also
-a hashmap's operation, and which of the two a term is is decided by the type inferred for what is
-mapped over — see the note on the two forms below.
+under `List.filter`, a key apiece under `List.sortOn`, and the comparison itself under
+`List.sortBy`.
 
-The ninth is `xs[i]`, an index, which is not a prefix keyword but the brackets a hashmap lookup is
-written in: it hands back an `option` of the element type, `none` where the list has no element at
-that position, and which of the two readings the brackets have is decided by the type inferred for
-what is indexed.
+A call is what each of them is written as rather than what each of them *is*: no form of the grammar
+is any of the eight — the call above is the form and the name is what says which operation it is — so
+how many operands each takes is nothing the parser imposes, and a list's mapping is
+`Expression.listMap` however a hashmap's is written.  Being written as a call means they bind as
+tightly as one and nest as one: `List.length(xs) + 1`, `List.map(List.reverse(xs), f)` and
+`x :: List.sortOn(xs, f)` need no parentheses, and an operand that is a whole function needs none
+either, since a comma or the closing parenthesis is what ends it:
+`List.sortOn(xs, fun (x : int) => 0 - x)`.
+
+The ninth is `xs[i]`, an index, which is written as neither a call nor a keyword but as the brackets
+a hashmap lookup is written in: it hands back an `option` of the element type, `none` where the list
+has no element at that position, and which of the two readings the brackets have is decided by the
+type inferred for what is indexed.
 
 The two option values are written `some(1)` and `none : int`, and a `match` whose alternatives are
 named `none` and `some` takes one apart.  The empty one carries a type for the reason an empty list
@@ -460,12 +474,13 @@ half the value does not say: an except relates two types and either value pins e
 them.
 
 The five hashmap forms are `hashmap(string, int)`, `m[k]` — the brackets again, read as a lookup for
-everything that is not a list — `{ m with [k] = v }`, `map m f` — the keyword again, read as a
-hashmap's mapping for a hashmap and a list's for everything else — and `toList m`.  The third is the
+everything that is not a list — `{ m with [k] = v }`, `map m f` and `toList m`.  The third is the
 shape a struct update is written in, and the brackets are what tell the two apart: a key is an
-expression where a field is a name.  The last two are written like `reverse`, as prefix keywords,
-because they are the same kind of thing: a map to read and a value of a different type out, with
-`map` taking the function to apply as a second operand.
+expression where a field is a name.  The last two are prefix keywords, because they are the same
+kind of thing: a map to read and a value of a different type out, with `map` taking the function to
+apply as a second operand.  `map` is a hashmap's mapping and nothing else, where it used to be a
+list's as well and which of the two was read off the type inferred for its first operand: a list's
+mapping is `List.map(xs, f)` and says which it is in its own name.
 
 The two tuple forms are `tuple(1, "a")` and `t.0`.  The first is written the way the *type*
 `tuple(int, string)` is, with its elements in one comma-separated group; the second is `p.x` with an
@@ -492,7 +507,7 @@ syntax :max str : lgtmExpr
 
 /-- `true` and `false` are the two `bool` literals.  They are keywords rather than identifiers, so
 neither is available as a variable name inside a DSL term; `var "true"` is the escape hatch, the same
-one `reverse` and `new` leave. -/
+one `map` and `new` leave. -/
 syntax :max &"true" : lgtmExpr
 
 syntax :max &"false" : lgtmExpr
@@ -506,43 +521,32 @@ syntax :max &"var" str : lgtmExpr
 
 syntax :max "[" lgtmExpr,* " : " lgtmTy "]" : lgtmExpr
 
-syntax :max &"reverse" lgtmExpr:max : lgtmExpr
-
-/-- `length xs` is how many elements `xs` has, as an `int`.
-
-A prefix keyword binding as tightly as `reverse`, so `length xs + 1` is the length plus one and
-`length (reverse xs)` takes parentheses to reach past one operand.  Unlike `reverse` what comes out
-is not a list, which is what makes `length xs == 0` a comparison of two `int`s.
-
-`length` is a keyword, so it is not available as a variable name inside a DSL term; `var "length"`
-is the escape hatch, the same one `reverse` and `toList` leave. -/
-syntax :max &"length" lgtmExpr:max : lgtmExpr
-
 /-- `not b` is `true` when `b` is `false` and `false` when it is `true`.
 
-A prefix keyword binding as tightly as `length`, rather than an operator at a level of its own like
-`&&` and `||`: it reads one operand and no more, so `not b && c` is `(not b) && c` and
+A prefix keyword binding as tightly as application, rather than an operator at a level of its own
+like `&&` and `||`: it reads one operand and no more, so `not b && c` is `(not b) && c` and
 `not (b && c)` takes parentheses.  That is the tightest a negation can be and the grouping every
 other language writing the three together gives them.
 
 Its operand must be a `bool` and so is what comes out, which is the type checker's business rather
 than the parser's.  `not` is a keyword, so it is not available as a variable name inside a DSL term;
-`var "not"` is the escape hatch, the same one `reverse` and `length` leave. -/
+`var "not"` is the escape hatch, the same one `min` and `map` leave. -/
 syntax :max &"not" lgtmExpr:max : lgtmExpr
 
 /-- `min a b` is the smaller of two `int`s and `max a b` the larger.
 
-Prefix keywords taking two operands, the way `sortOn` does, rather than operators like `+` and `-`:
-there is no symbol either is written with, and a keyword is what every other binary form the IR has
-is written as.  Both operands bind as tightly as `reverse`'s one, so `min x y + 1` is the minimum
-plus one and `min (x + 1) y` takes parentheses to reach past the first operand.
+Prefix keywords taking two operands, the way `map` does, rather than operators like `+` and `-`:
+there is no symbol either is written with, and a keyword is what the other binary forms the IR has
+outside the list operations are written as.  Both operands bind as tightly as `not`'s one, so
+`min x y + 1` is the minimum plus one and `min (x + 1) y` takes parentheses to reach past the first
+operand.
 
 Both operands must be `int`s and what comes out is an `int`, which is the type checker's business
 rather than the parser's.  Unlike `<` and `<=` neither is polymorphic: a comparison produces a
 `bool` whatever it compared, where these hand back one of their operands.
 
 `min` and `max` are keywords, so neither is available as a variable name inside a DSL term;
-`var "min"` is the escape hatch, the same one `reverse` and `length` leave. -/
+`var "min"` is the escape hatch, the same one `not` and `map` leave. -/
 syntax :max &"min" lgtmExpr:max lgtmExpr:max : lgtmExpr
 
 syntax :max &"max" lgtmExpr:max lgtmExpr:max : lgtmExpr
@@ -653,8 +657,9 @@ reported for it here, since an operand with no type is itself the innermost expr
 check and is already reported as such.  What it costs is that an index can only be written where the
 operand's type is readable — inside a declaration that is everywhere, while a bare `[lgtm| ...]`
 fragment has no context at all, so only an operand carrying its own type is one, and `[lgtm| xs[0]]`
-for a free `xs` is a lookup.  `map` below is the other form read this way, and the note on it says
-what the two have in common.
+for a free `xs` is a lookup.  It is the one form read this way: `map` used to be the other, and the
+list operations below saying which they are in their own names is what left it alone with the
+reading.
 
 Written with no space before the `[`, which is what tells it from a list literal: `m [1 : int]` is
 two expressions and no parse, while `m[1]` is a lookup.  It binds as tightly as a field read and
@@ -664,167 +669,130 @@ operand like any other.  Chaining is where the two part company: `m[k1][k2]` is 
 list, so the second bracket reads as a lookup and does not check. -/
 syntax :max lgtmExpr:max noWs "[" lgtmExpr "]" : lgtmExpr
 
-/-! `map` is one keyword over two forms — a list's mapping and a hashmap's — told apart the way the
-brackets above are: by the type inferred for what is mapped over.  A `hashmap` is a hashmap's
-mapping and everything else a list's.
+/-! ### The list operations
 
-A tag saying which would have nowhere to go that reads as the operation does, which is the first of
-the bracket form's two reasons over again: `map` is the word every language writing either mapping
-writes it as, so tagging means a word neither form wants between the keyword and its operand.  And
-the second reason holds here too — a declaration resolves its operands, so the reading inside one is
-the reading the types give, and only a bare fragment, which is not type checked at all, can read a
-term the declaration around it would have read the other way.
+The eight are written as calls of names of their own — `List.reverse(xs)`, `List.map(xs, f)` and the
+six others — where each used to be a prefix keyword: `reverse xs`, `map xs f`.  Three things come of
+the change, and together they are the whole of the reason for it.
 
-What an `Expression` a term denotes depends on is still a thing to be sparing with, which is why the
-deduction is one test of the one type a hashmap's mapping can be written over at all.  A type is
-available here only where everything the operand is built from was itself resolved — not through a
-splice, not under a `let` whose bound expression is ill typed (see `unknownTy`) — and everything no
-type is available for therefore reads as a list's mapping, the commoner of the two and the one a
-`map` over a free name in a fragment is overwhelmingly meant as.  The two forms also differ in the
-arity of the function, one parameter against two, but that is readable only where the function is
-written out as a `fun` and says nothing about `map m f` for a named `f`.
+A call says where its operands end, so nothing has to be parenthesized to keep them apart.  A prefix
+keyword reads its operands at `max` and a `fun` is the loosest form there is, which is what made
+every function operand parenthesized: `sortOn xs (fun (x : int) => 0 - x)` is
+`List.sortOn(xs, fun (x : int) => 0 - x)`, and a comma or the closing parenthesis is what ends an
+operand now.
 
-It is one keyword rather than a form apiece because the two mappings are the same operation over the
-two things the IR has to map over. -/
+A name that is the whole of the form can say which operation it is.  `List.map` is a list's mapping
+and nothing else, where `map` was a list's or a hashmap's according to the type inferred for its
+first operand — a reading the `Expression` a term denoted depended on, and the brackets of `m[k]`
+are now alone in having one.  `map` is left to the hashmap's mapping.
 
-/-- `map xs f` is `xs` with `f` applied to each of its elements, and `map m f` is `m` with `f`
-applied to each of its bindings — which of the two read off the type of the first operand: a
-`hashmap` is a hashmap's mapping, and a list, anything else, or an operand with no type at all a
-list's.
+And the names cost nothing, where a keyword costs its name: `filter`, `length`, `reverse`, `sortOn`,
+`sortBy`, `findIndex` and `flatMap` are ordinary DSL variable names again, which as keywords they
+were not — `var "filter"` used to be the only way to reach one.  `map` is the one that stays a
+keyword, since the hashmap's mapping is still written with it.
 
-Over a list, what comes back is a list of the same length, each element replaced by what `f`
-returned for it.  The function takes one parameter, so it is of type `(int) -> string` over a
-`list int`, and the result is a `list string` — the element type is the one thing a mapping over a
-list does *not* carry through.
+There is no form of the grammar for any of the eight, which is what it costs for them to read as
+calls: `List.map(xs, f)` is the call form above over the dotted identifier `List.map`, since a
+keyword that is spelled as an identifier is one the identifier wins — so the eight names are told
+from a call of anything else where a name is read rather than where one is parsed, in
+`listOpOf?` and the call's case of `elabLgtmExprCore`.  What that costs in turn is those names as
+*callees*: `List.map(xs, f)` is the mapping whatever is declared, and a declaration named `List.map`
+is reachable only as `var "List.map"(xs, f)`.
 
-Over a hashmap, what comes back is a map from the same keys, each bound to what `f` returned for
-that key and the value it was bound to.  The function takes the key as well as the value, so it is
-of type `(string, int) -> int` over a `hashmap string int`: two parameters where a list's mapping
-takes one.  Both arities, and what either mapping produces, are the type checker's business rather
-than the parser's.
+What the operations are *not* is functions.  Nothing binds `List.map`, it has no `Ty`, and
+`List.map(xs, f)` is an `Expression.listMap` rather than an `Expression.app` of anything: the forms
+of the language are what they always were and only their spelling is a library's.
 
-The two operands bind as tightly as `reverse`'s one, so `map xs f`, `map p.items g(1)` and
-`map p.m g(1)` need no parentheses while a function written out does — a `fun` is the loosest form
-there is: `map xs (fun (x : int) => x + 1)` and `map m (fun (k : string) (v : int) => v + 1)`.
+`List.reverse(xs)` is the elements of `xs` in the opposite order.  What comes back is a list of the
+same type and the same length — the one list operation that asks nothing of any type beyond its
+operand being a list, which is the type checker's business rather than the parser's.
+
+`List.length(xs)` is how many elements `xs` has, as an `int`.  Unlike a reversal what comes out is
+not a list, which is what makes `List.length(xs) == 0` a comparison of two `int`s and
+`List.length(xs) - 1` the position of the last element.
+
+`List.map(xs, f)` is `xs` with `f` applied to each of its elements: a list of the same length, each
+element replaced by what `f` returned for it.  The function takes one parameter, so it is of type
+`(int) -> string` over a `list int`, and the result is a `list string` — the element type is the one
+thing a mapping over a list does *not* carry through.  Both the arity and what the mapping produces
+are the type checker's business rather than the parser's.  A hashmap's mapping is `map m f`, the
+keyword this form used to share, so a `map` over a list no longer type checks and
+`List.map(m, f)` over a hashmap does not either.
+
+`List.flatMap(xs, f)` is `f` applied to each element of `xs` and the lists that came back run
+together: one list per element, concatenated in the order the elements were in.  The function takes
+one parameter as a mapping's does, but it returns a *list*, so it is of type `(int) -> list string`
+over a `list int` — and what comes back is a `list string` rather than a list of lists.  That it
+must return a list at all is the type checker's business rather than the parser's, and it is the
+whole of what separates this from `List.map`: the same function under the other name would give a
+`list (list string)`.  So this is one of the two list operations whose result is not as long as its
+operand, and the only one that can be *longer*: a call returning `[: int]` drops the element it was
+given and one returning several puts several in its place, where a filter can only drop.  That is
+why there is a form for it rather than a mapping with something after it.
+
+`List.filter(xs, f)` is the elements of `xs` that `f` accepts, in the order they were in.  The
+predicate takes one parameter at the element type and answers with a `bool`, so it is of type
+`(int) -> bool` over a `list int` — `List.findIndex`'s predicate exactly, which is the type
+checker's business rather than the parser's.  What comes back is a `list int` still: the elements are
+the ones that went in, so the type is passed through as the two sorts' is, where a search hands back
+a position instead.  How many of them come back is the one thing nothing says, which is what
+separates this from a mapping: a mapping replaces each element, where this one keeps or drops it.
+
+`List.findIndex(xs, f)` is the position of the first element of `xs` that `f` accepts, as an
+`option int`: `some(i)` for the first element `f` answered `true` for, and `none : int` when it
+accepts none of them.  The predicate is a filter's, which is the type checker's business rather than
+the parser's, and what comes back mentions neither type: an index is a position rather than anything
+the list held, which makes this the one list operation whose result is neither a list nor an `int`.
+The option is there because a list may hold nothing the predicate accepts.  The elements after the
+first match are never handed to the predicate, which is `Eval`'s business rather than anything here.
+
+`List.sortOn(xs, f)` is `xs` with its elements in the order `f`'s results put them in: `f` is
+applied to each element to get the key that element is ordered by.  The projection takes one
+parameter, as a mapping's function does, so it is of type `(int) -> string` over a `list int` — and
+unlike a mapping, what comes back is a `list int` still.  The key's type is the one thing the result
+does not mention: it must be a type with an ordering, which is the type checker's business rather
+than the parser's, and the elements it ordered are handed back unchanged.  Elements sharing a key
+keep the order they were in, which is what `Eval` says of the form rather than anything here.
+
+`List.sortBy(xs, f)` is `xs` with its elements in the order `f`'s answers put them in: `f` is
+applied to two elements and says whether the first comes first.  The comparison takes two parameters
+at the element type and returns a `bool`, so it is of type `(int, int) -> bool` over a `list int` —
+and what comes back is a `list int`, as `List.sortOn`'s does.  Being a `bool` is all that is asked
+of its result, which is the type checker's business rather than the parser's, and it is the whole of
+what separates the two sorts: a key must be of a type with an ordering, where a comparison *is* the
+ordering and so needs none.  That is what lets this sort a list of anything at all, including the
+types `List.sortOn` could order by nothing.  Elements the comparison does not separate keep the
+order they were in, which is what `Eval` says of the form rather than anything here. -/
+
+/-- `map m f` is `m` with `f` applied to each of its bindings: a map from the same keys, each bound
+to what `f` returned for that key and the value it was bound to.
+
+The function takes the key as well as the value, so it is of type `(string, int) -> int` over a
+`hashmap string int`: two parameters where a list's mapping takes one.  Both the arity and what the
+mapping produces are the type checker's business rather than the parser's.
+
+A hashmap's mapping and nothing else, where this keyword used to be a list's as well and which of
+the two it was was read off the type inferred for its first operand.  A list's mapping is
+`List.map(xs, f)`, which says in its name what the deduction used to work out, so `map` is left
+with the one reading and a `map` over a list is a type error rather than another form.
+
+The two operands bind as tightly as `not`'s one, so `map m f` and `map p.m g(1)` need no parentheses
+while a function written out does — a `fun` is the loosest form there is:
+`map m (fun (k : string) (v : int) => v + 1)`.
 
 `map` is a keyword, so it is not available as a variable name inside a DSL term; `var "map"` is the
-escape hatch, the same one `reverse` and `toList` leave. -/
+escape hatch, the same one `toList` and `new` leave. -/
 syntax :max &"map" lgtmExpr:max lgtmExpr:max : lgtmExpr
-
-/-- `flatMap xs f` is `f` applied to each element of `xs` and the lists that came back run together:
-one list per element, concatenated in the order the elements were in.
-
-The function takes one parameter as a list's mapping's does, but it returns a *list*, so it is of
-type `(int) -> list string` over a `list int` — and what comes back is a `list string` rather than a
-list of lists.  That it must return a list at all is the type checker's business rather than the
-parser's, and it is the whole of what separates this from `map`: the same function under the other
-keyword would give a `list (list string)`.
-
-So this is one of the two list forms whose result is not as long as its operand, and the only one
-that can be *longer*: a call returning `[: int]` drops the element it was given and one returning
-several puts several in its place, where a `filter` can only drop.  That is why there is a form for
-it rather than a `map` with something after it.
-
-It is a keyword of its own rather than a third reading of `map`, since what `map` is read by is what
-it maps *over* — a list or a hashmap — where this is the other thing to do with the results of
-mapping over a list.
-
-The two operands bind as tightly as `map`'s, so `flatMap xs f` and `flatMap p.items g(1)` need
-no parentheses while a function written out does: `flatMap xs (fun (x : int) => [x, x : int])`.
-
-`flatMap` is a keyword, so it is not available as a variable name inside a DSL term; `var "flatMap"`
-is the escape hatch, the same one `map` and `sortOn` leave. -/
-syntax :max &"flatMap" lgtmExpr:max lgtmExpr:max : lgtmExpr
-
-/-- `filter xs f` is the elements of `xs` that `f` accepts, in the order they were in.
-
-The predicate takes one parameter at the element type and answers with a `bool`, so it is of type
-`(int) -> bool` over a `list int` — `findIndex`'s predicate exactly, which is the type checker's
-business rather than the parser's.  What comes back is a `list int` still: the elements are the ones
-that went in, so the type is passed through as `sortOn`'s and `sortBy`'s are, where a search hands
-back a position instead.
-
-How many of them come back is the one thing nothing says, which is what separates this from `map`:
-a mapping replaces each element, where this one keeps or drops it.
-
-The two operands bind as tightly as `findIndex`'s, so `filter xs f` and `filter p.items g(1)` need
-no parentheses while a predicate written out does: `filter xs (fun (x : int) => x == 0)`.
-
-`filter` is a keyword, so it is not available as a variable name inside a DSL term; `var "filter"`
-is the escape hatch, the same one `findIndex` and `map` leave. -/
-syntax :max &"filter" lgtmExpr:max lgtmExpr:max : lgtmExpr
-
-/-- `findIndex xs f` is the position of the first element of `xs` that `f` accepts, as an
-`option int`: `some(i)` for the first element `f` answered `true` for, and `none : int` when it
-accepts none of them.
-
-The predicate takes one parameter at the element type, as a list's mapping's function does, and
-answers with a `bool` — so it is of type `(int) -> bool` over a `list int`, which is the type
-checker's business rather than the parser's.  What comes back mentions neither type: an index is a
-position rather than anything the list held, which makes this the one list form whose result is
-neither a list nor an `int`.  The option is there because a list may hold nothing the predicate
-accepts.
-
-The elements after the first match are never handed to the predicate, which is `Eval`'s business
-rather than anything here.
-
-The two operands bind as tightly as `sortBy`'s, so `findIndex xs f` and `findIndex p.items g(1)` need
-no parentheses while a predicate written out does:
-`findIndex xs (fun (x : int) => x == 0)`.
-
-`findIndex` is a keyword, so it is not available as a variable name inside a DSL term;
-`var "findIndex"` is the escape hatch, the same one `flatMap` and `sortBy` leave. -/
-syntax :max &"findIndex" lgtmExpr:max lgtmExpr:max : lgtmExpr
-
-/-- `sortOn xs f` is `xs` with its elements in the order `f`'s results put them in: `f` is applied to
-each element to get the key that element is ordered by.
-
-The projection takes one parameter, as a list's mapping's function does, so it is of type
-`(int) -> string` over a `list int` — and unlike a mapping, what comes back is a `list int` still.
-The key's type is the one thing the result does not mention: it must be a type with an ordering,
-which is the type checker's business rather than the parser's, and the elements it ordered are
-handed back unchanged.
-
-Elements sharing a key keep the order they were in, which is what `Eval` says of the form rather
-than anything here.
-
-The two operands bind as tightly as `map`'s, so `sortOn xs f` and `sortOn p.items g(1)` need no
-parentheses while a projection written out does: `sortOn xs (fun (x : int) => 0 - x)`.
-
-`sortOn` is a keyword, so it is not available as a variable name inside a DSL term; `var "sortOn"`
-is the escape hatch, the same one `reverse` and `map` leave. -/
-syntax :max &"sortOn" lgtmExpr:max lgtmExpr:max : lgtmExpr
-
-/-- `sortBy xs f` is `xs` with its elements in the order `f`'s answers put them in: `f` is applied to
-two elements and says whether the first comes first.
-
-The comparison takes two parameters at the element type and returns a `bool`, so it is of type
-`(int, int) -> bool` over a `list int` — and what comes back is a `list int`, as `sortOn`'s does.
-Being a `bool` is all that is asked of its result, which is the type checker's business rather than
-the parser's, and it is the whole of what separates the two sorts: a key must be of a type with an
-ordering, where a comparison *is* the ordering and so needs none.  That is what lets this sort a list
-of anything at all, including the types `sortOn` could order by nothing.
-
-Elements the comparison does not separate keep the order they were in, which is what `Eval` says of
-the form rather than anything here.
-
-The two operands bind as tightly as `sortOn`'s, so `sortBy xs f` and `sortBy p.items g(1)` need no
-parentheses while a comparison written out does:
-`sortBy xs (fun (a : int) (b : int) => b <= a)`.
-
-`sortBy` is a keyword, so it is not available as a variable name inside a DSL term; `var "sortBy"`
-is the escape hatch, the same one `sortOn` and `map` leave. -/
-syntax :max &"sortBy" lgtmExpr:max lgtmExpr:max : lgtmExpr
 
 /-- `toList m` is the bindings of `m` as a list, one `tuple(k, v)` per binding, in the order the map
 carries them.
 
-A prefix keyword binding as tightly as `reverse`, so `toList m` is a lookup's operand away from
+A prefix keyword binding as tightly as application, so `toList m` is a lookup's operand away from
 `toList p.m` and `toList f(1)` and takes parentheses to reach further: `toList (m[k])` is not a map
 and does not type check, which is the type checker's business rather than the parser's.
 
 `toList` is a keyword, so it is not available as a variable name inside a DSL term; `var "toList"`
-is the escape hatch, the same one `reverse` and `hashmap` leave. -/
+is the escape hatch, the same one `map` and `hashmap` leave. -/
 syntax :max &"toList" lgtmExpr:max : lgtmExpr
 
 /-- One binding of a hashmap update: the key, in brackets, and what to bind it to. -/
@@ -970,8 +938,8 @@ syntax :50 lgtmExpr:51 " == " lgtmExpr:51 : lgtmExpr
 /-- `a < b` is `true` when `a` comes before `b` in its type's ordering, and `a <= b` when it comes
 before it or is it.
 
-They sit at `==`'s level and do not associate either, so `x + 1 < y` and `length xs <= 0` need no
-parentheses while `a < b <= c` and `a < b == c` are parse errors rather than one of the readings
+They sit at `==`'s level and do not associate either, so `x + 1 < y` and `List.length(xs) <= 0` need
+no parentheses while `a < b <= c` and `a < b == c` are parse errors rather than one of the readings
 each could have had.  What they produce is an ordinary `bool`, so a comparison of two of them is written
 with the parentheses that say which: `(a < b) == c`.
 
@@ -988,9 +956,10 @@ syntax :50 lgtmExpr:51 " <= " lgtmExpr:51 : lgtmExpr
 /-- `a && b` is `true` when both operands are, and `a || b` when either is.
 
 They are the two loosest operators there are, `||` looser than `&&` and both looser than `==`, so
-`x == y && b` and `length xs == 0 || b` need no parentheses and `a || b && c` is `a || (b && c)` —
-the precedences every other language writing them this way gives them.  Both are left-associative,
-unlike `==`: `a && b && c` is `(a && b) && c`, which is the same answer either grouping would give.
+`x == y && b` and `List.length(xs) == 0 || b` need no parentheses and `a || b && c` is
+`a || (b && c)` — the precedences every other language writing them this way gives them.  Both are
+left-associative, unlike `==`: `a && b && c` is `(a && b) && c`, which is the same answer either
+grouping would give.
 
 Both operands must be `bool`s, which is the type checker's business rather than the parser's.  The
 second is evaluated only when the first did not settle the answer, which is neither's — it is what
@@ -1166,6 +1135,28 @@ private meta def checkCallArity (ref : Syntax) (f : Expression) (arity : Nat) : 
     reportAt ref
       s!"'{name}' takes {d.parameters.length} argument(s), but {arity} are given here"
 
+/-- The list operation the name `name` is, if it is one of the eight: what it builds from one
+operand, or what it builds from two.
+
+`List.map(xs, f)` is the call form over the dotted identifier `List.map`, since a keyword spelled as
+an identifier is one the identifier wins — so this is where the eight are told from a call of
+anything else, and the name is the whole of what tells them.  What that costs is a *call* of a
+declaration named `List.map`, which `var "List.map"(xs, f)` is the escape hatch for.  The name on its
+own is an identifier like any other: `List.map` with nothing after it is the field `map` read off a
+variable `List`, exactly as it was before the eight were written this way. -/
+private meta def listOpOf? (name : String) :
+    Option ((Expression → Expression) ⊕ (Expression → Expression → Expression)) :=
+  match name with
+  | "List.reverse" => some (.inl .listReverse)
+  | "List.length" => some (.inl .listLength)
+  | "List.map" => some (.inr .listMap)
+  | "List.flatMap" => some (.inr .listFlatMap)
+  | "List.filter" => some (.inr .listFilter)
+  | "List.findIndex" => some (.inr .listFindIndex)
+  | "List.sortOn" => some (.inr .listSortOn)
+  | "List.sortBy" => some (.inr .listSortBy)
+  | _ => none
+
 /-- Record on the name that binds it the type a binder stands at.
 
 The expressions of a declaration are recorded by `addNodeTyInfo`, which has nothing to say about a
@@ -1199,8 +1190,7 @@ meta partial def elabLgtmExpr (ctx : Context) (stx : TSyntax `lgtmExpr) :
   return e
 
 /-- The type `stx`'s expression has, or `unknownTy` when it has none.  Used where a binder's type is
-read off what it is bound to, by the brackets of `m[k]` to tell an index from a lookup, and by `map`
-to tell a list's mapping from a hashmap's. -/
+read off what it is bound to, and by the brackets of `m[k]` to tell an index from a lookup. -/
 meta partial def inferredTy (ctx : Context) (e : Expression) : LgtmElabM Ty := do
   match e.inferE (← read).allTypeDecls ctx with
   | .ok t => return t
@@ -1257,14 +1247,29 @@ meta partial def elabLgtmExprCore (ctx : Context) (stx : TSyntax `lgtmExpr) :
   | `(lgtmExpr| $a || $b) => return .boolOr (← elabLgtmExpr ctx a) (← elabLgtmExpr ctx b)
   | `(lgtmExpr| min $a $b) => return .min (← elabLgtmExpr ctx a) (← elabLgtmExpr ctx b)
   | `(lgtmExpr| max $a $b) => return .max (← elabLgtmExpr ctx a) (← elabLgtmExpr ctx b)
-  | `(lgtmExpr| reverse $e) => return .listReverse (← elabLgtmExpr ctx e)
-  | `(lgtmExpr| length $e) => return .listLength (← elabLgtmExpr ctx e)
   | `(lgtmExpr| not $e) => return .boolNot (← elabLgtmExpr ctx e)
   | `(lgtmExpr| [$es,* : $t]) => do
       let t ← elabLgtmTy t
       let es ← elabList es.getElems
       return es.foldr (init := .lnil t) .lcons
   | `(lgtmExpr| $f($args,*)) => do
+      -- `List.map(xs, g)` and the seven other list operations are calls as far as the parser is
+      -- concerned, over names it reads as identifiers, so which of the two a call is is settled
+      -- here and by the name alone.
+      if let `(lgtmExpr| $n:ident) := f then
+        if let some op := listOpOf? n.getId.toString then
+          match op, args.getElems with
+          | .inl mk, #[l] => return mk (← elabLgtmExpr ctx l)
+          | .inr mk, #[l, g] => return mk (← elabLgtmExpr ctx l) (← elabLgtmExpr ctx g)
+          | op, as =>
+              -- Reported rather than thrown, the way every other count a form imposes is, so that
+              -- the two passes over a declaration describe it once.  What is built is the call the
+              -- form was written as, which is what nothing else could read it as and is not type
+              -- checked, since reporting is what stops that.
+              reportAt stx
+                s!"'{n.getId}' takes {if op.isLeft then 1 else 2} argument(s), but {as.size} are \
+                  given here"
+              return .app (.varRef n.getId.toString) (← elabList as)
       let f' ← elabLgtmExpr ctx f
       let as ← elabList args.getElems
       checkCallArity stx f' as.length
@@ -1301,7 +1306,7 @@ meta partial def elabLgtmExprCore (ctx : Context) (stx : TSyntax `lgtmExpr) :
       match n.getId.toString.splitOn "." with
       | [ty, c] => do
           checkIndName n ty
-          let as ← elabList args.getElems
+          let as ← elabList args
           checkCtorArity n ty c as.length
           return .indNew ty c as
       | _ =>
@@ -1310,7 +1315,7 @@ meta partial def elabLgtmExprCore (ctx : Context) (stx : TSyntax `lgtmExpr) :
              belongs to"
   | `(lgtmExpr| new $ty:str $c:str($args,*)) => do
       checkIndName ty ty.getString
-      let as ← elabList args.getElems
+      let as ← elabList args
       checkCtorArity c ty.getString c.getString as.length
       return .indNew ty.getString c.getString as
   | `(lgtmExpr| hashmap($k, $v)) => return .hashmapEmpty (← elabLgtmTy k) (← elabLgtmTy v)
@@ -1323,25 +1328,7 @@ meta partial def elabLgtmExprCore (ctx : Context) (stx : TSyntax `lgtmExpr) :
       match ← inferredTy ctx m with
       | .list _ => return .listIndex m k
       | _ => return .hashmapGet m k
-  | `(lgtmExpr| map $l $f) => do
-      -- One form over two readings, told apart by the type inferred for what is mapped over: a
-      -- hashmap is a hashmap's mapping and anything else — an operand with no type included — a
-      -- list's, which is the commoner of the two.
-      let l ← elabLgtmExpr ctx l
-      let f ← elabLgtmExpr ctx f
-      match ← inferredTy ctx l with
-      | .hashmap _ _ => return .hashmapMap l f
-      | _ => return .listMap l f
-  | `(lgtmExpr| flatMap $l $f) =>
-      return .listFlatMap (← elabLgtmExpr ctx l) (← elabLgtmExpr ctx f)
-  | `(lgtmExpr| filter $l $f) =>
-      return .listFilter (← elabLgtmExpr ctx l) (← elabLgtmExpr ctx f)
-  | `(lgtmExpr| findIndex $l $f) =>
-      return .listFindIndex (← elabLgtmExpr ctx l) (← elabLgtmExpr ctx f)
-  | `(lgtmExpr| sortOn $l $f) =>
-      return .listSortOn (← elabLgtmExpr ctx l) (← elabLgtmExpr ctx f)
-  | `(lgtmExpr| sortBy $l $f) =>
-      return .listSortBy (← elabLgtmExpr ctx l) (← elabLgtmExpr ctx f)
+  | `(lgtmExpr| map $m $f) => return .hashmapMap (← elabLgtmExpr ctx m) (← elabLgtmExpr ctx f)
   | `(lgtmExpr| toList $m) => return .hashmapToList (← elabLgtmExpr ctx m)
   | `(lgtmExpr| { $m with $bs:lgtmKeyBinding,* }) => do
       let mut acc ← elabLgtmExpr ctx m
@@ -1570,12 +1557,11 @@ type, and a provisional entry for the declaration itself, so that it may call it
 exactly what `FuncDecl.check` puts in front of it.
 
 One pass with two callers: the command, which reports and checks, and the `[lgtm_body| ...]` term it
-generates as the value of the Lean declaration.  They have to be the same pass, and the two forms
-whose `Expression` depends on a type — the brackets of `m[k]` and `map` — are why.  The type either
-depends on is the one this context gives: a body elaborated as a fragment for the value would read
-`xs[i]` over a `list int` parameter as the lookup a fragment has no choice but to read it as, and
-`map m f` over a `hashmap string int` parameter as a list's mapping, and the Lean declaration would
-then hold something other than what the command checked and reported on. -/
+generates as the value of the Lean declaration.  They have to be the same pass, and the one form
+whose `Expression` depends on a type — the brackets of `m[k]` — is why.  The type it depends on is
+the one this context gives: a body elaborated as a fragment for the value would read `xs[i]` over a
+`list int` parameter as the lookup a fragment has no choice but to read it as, and the Lean
+declaration would then hold something other than what the command checked and reported on. -/
 meta def elabFuncDecl (docstring : String) (irName : String) (leanName : Name) (xs : Array Ident)
     (ts : Array (TSyntax `lgtmTy)) (rt : TSyntax `lgtmTy) (body : TSyntax `lgtmExpr) :
     LgtmElabM (FuncDecl × TypeDecls) := do

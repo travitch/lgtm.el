@@ -96,7 +96,7 @@ example : [lgtm| x + y - 1] = Expression.minus (.plus (.varRef "x") (.varRef "y"
 example : [lgtm| x + (y - 1)] = Expression.plus (.varRef "x") (.minus (.varRef "y") (.intLit 1)) :=
   rfl
 
--- `min` and `max` are prefix keywords taking two operands, each as tight as `reverse`'s one, so
+-- `min` and `max` are prefix keywords taking two operands, each as tight as `not`'s one, so
 -- neither reads past an operand of its own and both nest without parentheses.
 example : [lgtm| min x y] = Expression.min (.varRef "x") (.varRef "y") :=
   rfl
@@ -107,7 +107,7 @@ example : [lgtm| max x y] = Expression.max (.varRef "x") (.varRef "y") :=
 example : [lgtm| min 1 f(2)] = Expression.min (.intLit 1) (.app (.varRef "f") [.intLit 2]) :=
   rfl
 
-example : [lgtm| max length xs 0] = Expression.max (.listLength (.varRef "xs")) (.intLit 0) :=
+example : [lgtm| max List.length(xs) 0] = Expression.max (.listLength (.varRef "xs")) (.intLit 0) :=
   rfl
 
 example : [lgtm| min x max y z] = Expression.min (.varRef "x") (.max (.varRef "y") (.varRef "z")) :=
@@ -126,7 +126,7 @@ example :
       Expression.le (.min (.varRef "x") (.varRef "y")) (.max (.varRef "x") (.varRef "y")) :=
   rfl
 
--- A variable of either name takes the escape hatch, the way `reverse` and `length` do.
+-- A variable of either name takes the escape hatch, the way `map` and `toList` do.
 example : [lgtm| var"min"] = Expression.varRef "min" :=
   rfl
 
@@ -153,7 +153,7 @@ example :
   rfl
 
 example :
-    [lgtm| reverse xs == ys] = Expression.equals (.listReverse (.varRef "xs")) (.varRef "ys") :=
+    [lgtm| List.reverse(xs) == ys] = Expression.equals (.listReverse (.varRef "xs")) (.varRef "ys") :=
   rfl
 
 example :
@@ -209,7 +209,7 @@ example : [lgtm| x + 1 < y] = Expression.lt (.plus (.varRef "x") (.intLit 1)) (.
 example : [lgtm| x < y + 1] = Expression.lt (.varRef "x") (.plus (.varRef "y") (.intLit 1)) :=
   rfl
 
-example : [lgtm| length xs <= 0] = Expression.le (.listLength (.varRef "xs")) (.intLit 0) :=
+example : [lgtm| List.length(xs) <= 0] = Expression.le (.listLength (.varRef "xs")) (.intLit 0) :=
   rfl
 
 example :
@@ -276,7 +276,7 @@ example :
   rfl
 
 example :
-    [lgtm| length xs == 0 || b] =
+    [lgtm| List.length(xs) == 0 || b] =
       Expression.boolOr (.equals (.listLength (.varRef "xs")) (.intLit 0)) (.varRef "b") :=
   rfl
 
@@ -376,7 +376,7 @@ example :
   rfl
 
 example :
-    [lgtm| filter bs (fun(b : bool) => not b)] =
+    [lgtm| List.filter(bs, fun(b : bool) => not b)] =
       Expression.listFilter (.varRef "bs") (.lam [("b", .bool)] (.boolNot (.varRef "b"))) :=
   rfl
 
@@ -406,7 +406,7 @@ example :
   rfl
 
 example :
-    [lgtm| match xs with | [] => 0 | hd :: tl => length tl] =
+    [lgtm| match xs with | [] => 0 | hd :: tl => List.length(tl)] =
       Expression.listMatch (.varRef "xs") (.intLit 0) "hd" "tl" (.listLength (.varRef "tl")) :=
   rfl
 
@@ -438,7 +438,7 @@ example :
 
 -- A match on what a list form produced is a match like any other, since those produce lists.
 example :
-    [lgtm| match reverse xs with | [] => 0 | hd :: tl => hd] =
+    [lgtm| match List.reverse(xs) with | [] => 0 | hd :: tl => hd] =
       Expression.listMatch (.listReverse (.varRef "xs")) (.intLit 0) "hd" "tl" (.varRef "hd") :=
   rfl
 
@@ -510,41 +510,43 @@ which is what a declaration reading one element off a list looks like. -/
 @[lgtm] def headOfEmpty as"head-of-empty"(xs : list int) : int :=
   match xs with | [] => hd | hd :: tl => hd
 
--- `reverse` is a form of its own, not a call, so it takes its operand without parentheses.
-example : [lgtm| reverse xs] = Expression.listReverse (.varRef "xs") :=
+-- `List.reverse` is written as a call and is a form of its own rather than a call of anything:
+-- nothing binds the name, and what it builds is a `listReverse`.
+example : [lgtm| List.reverse(xs)] = Expression.listReverse (.varRef "xs") :=
   rfl
 
-example : [lgtm| reverse(x :: xs)] = Expression.listReverse (.lcons (.varRef "x") (.varRef "xs")) :=
+example : [lgtm| List.reverse(x :: xs)] = Expression.listReverse (.lcons (.varRef "x") (.varRef "xs")) :=
   rfl
 
-example : [lgtm| reverse reverse xs] = Expression.listReverse (.listReverse (.varRef "xs")) :=
+example : [lgtm| List.reverse(List.reverse(xs))] = Expression.listReverse (.listReverse (.varRef "xs")) :=
   rfl
 
--- `length` is written like `reverse`, and binds as tightly, so it takes one operand and no more.
-example : [lgtm| length xs] = Expression.listLength (.varRef "xs") :=
+-- `List.length` is written the way `List.reverse` is, over the one operand it takes.
+example : [lgtm| List.length(xs)] = Expression.listLength (.varRef "xs") :=
   rfl
 
-example : [lgtm| length(x :: xs)] = Expression.listLength (.lcons (.varRef "x") (.varRef "xs")) :=
+example : [lgtm| List.length(x :: xs)] = Expression.listLength (.lcons (.varRef "x") (.varRef "xs")) :=
   rfl
 
 example :
-    [lgtm| length[1, 2 : int]] =
+    [lgtm| List.length([1, 2 : int])] =
       Expression.listLength (.lcons (.intLit 1) (.lcons (.intLit 2) (.lnil .int))) :=
   rfl
 
-example : [lgtm| length reverse xs] = Expression.listLength (.listReverse (.varRef "xs")) :=
+example : [lgtm| List.length(List.reverse(xs))] = Expression.listLength (.listReverse (.varRef "xs")) :=
   rfl
 
 -- Binding tighter than `+` and `==` is what makes an `int` out of a length usable in place.
-example : [lgtm| length xs + 1] = Expression.plus (.listLength (.varRef "xs")) (.intLit 1) :=
+example : [lgtm| List.length(xs) + 1] = Expression.plus (.listLength (.varRef "xs")) (.intLit 1) :=
   rfl
 
 example :
-    [lgtm| length xs == length ys] =
+    [lgtm| List.length(xs) == List.length(ys)] =
       Expression.equals (.listLength (.varRef "xs")) (.listLength (.varRef "ys")) :=
   rfl
 
--- A variable of a keyword's name takes the escape hatch, the way `reverse` and `toList` do.
+-- `length` is no keyword, so the name is an ordinary variable, which `var` reaches as it reaches
+-- any other.
 example : [lgtm| var"length"] = Expression.varRef "length" :=
   rfl
 
@@ -609,7 +611,7 @@ example :
   rfl
 
 example :
-    [lgtm| let xs := reverse ys; x :: xs] =
+    [lgtm| let xs := List.reverse(ys); x :: xs] =
       Expression.let_ "xs" (.listReverse (.varRef "ys")) (.lcons (.varRef "x") (.varRef "xs")) :=
   rfl
 
@@ -717,15 +719,15 @@ example : bang.name = "bang" :=
 #guard (adder.check {} []).isOk
 
 /-- Reverse `xs` with `x` on the front. -/
-@[lgtm] def revCons as"rev-cons"(x : int)(xs : list int) : list int := reverse(x :: xs)
+@[lgtm] def revCons as"rev-cons"(x : int)(xs : list int) : list int := List.reverse(x :: xs)
 
 #guard (revCons.check {} []).isOk
 
 /-- Every element of `xs` with one added to it.  The function takes one parameter, at the list's
-element type, which is what tells a mapping over a list from one over a hashmap where the function
-is written out. -/
+element type, which is what a mapping over a list holds it to where a hashmap's mapping takes
+two. -/
 @[lgtm] def bumpAll as "bump-all" (xs : list int) : list int :=
-  map xs (fun (x : int) => x + 1)
+  List.map(xs, fun (x : int) => x + 1)
 
 #guard (bumpAll.check {} []).isOk
 
@@ -737,42 +739,63 @@ example :
 -- The element type is the one thing a mapping over a list does not carry through, so what the
 -- function returns is what the result is a list of and the declaration has to say so.
 #guard (({ bumpAll with
-  body := [lgtm| map xs (fun (x : int) => "a")]
+  body := [lgtm| List.map(xs, fun (x : int) => "a")]
   resultType := [lgtm_ty| list string] } : FuncDecl).check {} []).isOk
 
-#guard !(({ bumpAll with body := [lgtm| map xs (fun (x : int) => "a")] } : FuncDecl).check {} []).isOk
+#guard
+  !(({ bumpAll with body := [lgtm| List.map(xs, fun (x : int) => "a")] } : FuncDecl).check {} []).isOk
 
 -- The function is held to the element type, and to taking one parameter: a two-parameter function is
 -- a hashmap's mapping's, and no mapping over a list accepts one.
-#guard !(({ bumpAll with body := [lgtm| map xs (fun (x : string) => 1)] } : FuncDecl).check {} []).isOk
+#guard
+  !(({ bumpAll with body := [lgtm| List.map(xs, fun (x : string) => 1)] } : FuncDecl).check {} []).isOk
 
-#guard !(({ bumpAll with body := [lgtm| map xs (fun (x : int) (y : int) => 1)] }
+#guard !(({ bumpAll with body := [lgtm| List.map(xs, fun (x : int) (y : int) => 1)] }
   : FuncDecl).check {} []).isOk
 
--- An operand that is neither a list nor a hashmap is read as a list's mapping, since a hashmap is
--- the one type the other reading is deduced from, and the message names both the forms could have
--- been written over.
+-- An operand that is not a list is turned down rather than read as something else: the name says
+-- which mapping it is, so there is nothing left for a type to decide.  The message is the type
+-- checker's and still names both readings, from when the one keyword had both.
 /-- error: `map` needs a list or a hashmap, but its first operand has type int -/
 #guard_msgs (error) in
 @[lgtm] def chkMapInt(n : int) : list int :=
-  map n (fun (x : int) => x)
+  List.map(n, fun (x : int) => x)
+
+-- And a mapping over a list written as a hashmap's is turned down by the other message, where it
+-- used to be the same form under the one keyword.
+/-- error: a hashmap's mapping needs a hashmap, but its first operand has type list int -/
+#guard_msgs (error) in
+@[lgtm] def chkHashmapMapList(xs : list int) : list int :=
+  map xs (fun (x : int) => x)
+
+-- The eight take the operands they take, and the count is this pass's business: the parser reads a
+-- call and a call takes any number of them.
+/-- error: 'List.map' takes 2 argument(s), but 1 are given here -/
+#guard_msgs (error) in
+@[lgtm] def chkMapArity(xs : list int) : list int :=
+  List.map(xs)
+
+/-- error: 'List.length' takes 1 argument(s), but 2 are given here -/
+#guard_msgs (error) in
+@[lgtm] def chkLengthArity(xs : list int) : int :=
+  List.length(xs, xs)
 
 /-- Whether `xs` is empty or is `ys`: the shortest declaration the two boolean operators are in,
 and the one place their being looser than `==` is what keeps a comparison on either side
 unparenthesized. -/
 @[lgtm] def emptyOrEqual as"empty-or-equal"(xs : list int)(ys : list int) : bool :=
-  length xs == 0 || xs == ys
+  List.length(xs) == 0 || xs == ys
 
 #guard (emptyOrEqual.check {} []).isOk
 
 #guard
-  (({ emptyOrEqual with body := [lgtm| length xs == 0 && xs == ys] } : FuncDecl).check {} []).isOk
+  (({ emptyOrEqual with body := [lgtm| List.length(xs) == 0 && xs == ys] } : FuncDecl).check {} []).isOk
 
 -- Both operands have to be `bool`s, and what comes out is one whatever they were about: there is no
 -- truthiness to read an `int` as, the same way a conditional's condition has none.
-#guard !(({ emptyOrEqual with body := [lgtm| length xs || xs == ys] } : FuncDecl).check {} []).isOk
+#guard !(({ emptyOrEqual with body := [lgtm| List.length(xs) || xs == ys] } : FuncDecl).check {} []).isOk
 
-#guard !(({ emptyOrEqual with body := [lgtm| xs == ys && length xs] } : FuncDecl).check {} []).isOk
+#guard !(({ emptyOrEqual with body := [lgtm| xs == ys && List.length(xs)] } : FuncDecl).check {} []).isOk
 
 #guard !(({ emptyOrEqual with resultType := [lgtm_ty| int] } : FuncDecl).check {} []).isOk
 
@@ -901,7 +924,7 @@ example : succ.docstring = "One more than `x`." :=
 -- them.
 #guard !(({ three with body := [lgtm| 1 + "a"] } : FuncDecl).check {} []).isOk
 
-#guard !(({ revCons with body := [lgtm| reverse x] } : FuncDecl).check {} []).isOk
+#guard !(({ revCons with body := [lgtm| List.reverse(x)] } : FuncDecl).check {} []).isOk
 
 #guard !(({ pick with body := [lgtm| if x then (x) else (y)] } : FuncDecl).check {} []).isOk
 
@@ -1857,7 +1880,7 @@ example :
 -- What was consulted is the operand's type rather than how it was arrived at, so anything else a
 -- type is readable off reads the same way.
 example :
-    [lgtm| (reverse [1, 2 : int])[0]] =
+    [lgtm| (List.reverse([1, 2 : int]))[0]] =
       Expression.listIndex (.listReverse (.lcons (.intLit 1) (.lcons (.intLit 2) (.lnil .int))))
         (.intLit 0) :=
   rfl
@@ -1867,10 +1890,10 @@ example :
       Expression.listIndex (.hashmapToList (.hashmapEmpty .string .int)) (.intLit 0) :=
   rfl
 
--- The index is itself a postfix form at `max`, which is where `reverse`'s operand is read, so an
--- unparenthesized `reverse` reads the brackets first and takes the index as its operand.
+-- The index is itself a postfix form at `max`, and a call's operands are read at no level at all,
+-- so the brackets of an operand are read before the operation around it.
 example :
-    [lgtm| reverse [1, 2 : int][0]] =
+    [lgtm| List.reverse([1, 2 : int][0])] =
       Expression.listReverse
         (.listIndex (.lcons (.intLit 1) (.lcons (.intLit 2) (.lnil .int))) (.intLit 0)) :=
   rfl
@@ -1918,7 +1941,7 @@ example :
   rfl
 
 example :
-    [lgtm| [1, 2 : int][length [1, 2 : int] - 1]] =
+    [lgtm| [1, 2 : int][List.length([1, 2 : int]) - 1]] =
       Expression.listIndex (.lcons (.intLit 1) (.lcons (.intLit 2) (.lnil .int)))
         (.minus (.listLength (.lcons (.intLit 1) (.lcons (.intLit 2) (.lnil .int)))) (.intLit 1)) :=
   rfl
@@ -2050,8 +2073,8 @@ example : [lgtm_ty| list tuple(string, int)] = Ty.list (.tuple [.string, .int]) 
 example : [lgtm_ty| hashmap tuple(string, int)int] = Ty.hashmap (.tuple [.string, .int]) .int :=
   rfl
 
--- A conversion is a prefix keyword binding as tightly as `reverse`, so it reads a lookup's operand
--- and takes parentheses to reach further.
+-- A conversion is a prefix keyword binding as tightly as application, so it reads a lookup's
+-- operand and takes parentheses to reach further.
 example : [lgtm| toList m] = Expression.hashmapToList (.varRef "m") :=
   rfl
 
@@ -2070,9 +2093,9 @@ example :
       Expression.hashmapToList (.hashmapPut (.varRef "m") (.varRef "k") (.intLit 1)) :=
   rfl
 
--- And what it produces is an ordinary list operand: `reverse` reads one, a cons extends one, and a
--- comparison against the empty list is what asking whether a map binds anything comes to.
-example : [lgtm| reverse toList m] = Expression.listReverse (.hashmapToList (.varRef "m")) :=
+-- And what it produces is an ordinary list operand: `List.reverse` reads one, a cons extends one,
+-- and a comparison against the empty list is what asking whether a map binds anything comes to.
+example : [lgtm| List.reverse(toList m)] = Expression.listReverse (.hashmapToList (.varRef "m")) :=
   rfl
 
 example :
@@ -2085,10 +2108,10 @@ example :
 example : [lgtm| var"toList"] = Expression.varRef "toList" :=
   rfl
 
--- A mapping over a hashmap is a prefix keyword with two operands, both of them binding as tightly
--- as `toList`'s one, and it is the type of the first that says it is a hashmap's rather than a
--- list's — so a fragment writes one over an operand carrying its own type, the way an index is
--- written in one.
+-- A mapping over a hashmap is the prefix keyword `map`, with two operands binding as tightly as
+-- `toList`'s one.  It is the whole of what the keyword is now: a list's mapping is `List.map`, so
+-- there is nothing a type has to say about which of the two a term is, and an operand that carries
+-- no type is a hashmap's mapping like any other.
 example :
     [lgtm| map hashmap(string, int)f] =
       Expression.hashmapMap (.hashmapEmpty .string .int) (.varRef "f") :=
@@ -2111,8 +2134,8 @@ example : [lgtm| map hashmap(string, int) (fun (k : string) (v : int) => k)]
         (.lam [("k", .string), ("v", .int)] (.varRef "k")) := rfl
 
 -- What it produces is a map, so every form that reads one reads this: a lookup, an update, another
--- mapping, and a conversion.  The lookup and the second mapping are read by the type of what they
--- are given, which is where the function has to be written out for the mapping to have one.
+-- mapping, and a conversion.  The lookup is read by the type of what it is given, which is the one
+-- reading left that a type decides.
 example :
     [lgtm| (map hashmap(string, int)f)[k]] =
       Expression.hashmapGet (.hashmapMap (.hashmapEmpty .string .int) (.varRef "f")) (.varRef "k") :=
@@ -2125,10 +2148,8 @@ example :
   rfl
 
 example :
-    [lgtm| map (map hashmap(string, int) (fun (k : string) (v : int) => v))g] =
-      Expression.hashmapMap
-        (.hashmapMap (.hashmapEmpty .string .int) (.lam [("k", .string), ("v", .int)] (.varRef "v")))
-        (.varRef "g") :=
+    [lgtm| map (map hashmap(string, int)f)g] =
+      Expression.hashmapMap (.hashmapMap (.hashmapEmpty .string .int) (.varRef "f")) (.varRef "g") :=
   rfl
 
 example :
@@ -2136,63 +2157,69 @@ example :
       Expression.hashmapToList (.hashmapMap (.hashmapEmpty .string .int) (.varRef "f")) :=
   rfl
 
--- The same keyword over the other thing there is to map over reads its two operands the same way,
--- and is what everything a hashmap type is not deduced for reads as — a name, a field read and a
--- call among them, since a fragment gives none of them a type.
-example : [lgtm| map xs f] = Expression.listMap (.varRef "xs") (.varRef "f") :=
+-- The other thing there is to map over is a list, and that mapping is a name of its own: whatever
+-- the operand is — a name, a field read, a call, a literal — the two forms are told apart where
+-- they are written rather than by what a type says about them.
+example : [lgtm| List.map(xs, f)] = Expression.listMap (.varRef "xs") (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| map p.items f] =
+    [lgtm| List.map(p.items, f)] =
       Expression.listMap (.structGet (.varRef "p") "items") (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| map g(1)f] = Expression.listMap (.app (.varRef "g") [.intLit 1]) (.varRef "f") :=
+    [lgtm| List.map(g(1), f)] = Expression.listMap (.app (.varRef "g") [.intLit 1]) (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| map[1, 2 : int]f] =
+    [lgtm| List.map([1, 2 : int], f)] =
       Expression.listMap (.lcons (.intLit 1) (.lcons (.intLit 2) (.lnil .int))) (.varRef "f") :=
   rfl
 
-example : [lgtm| map[ : int]f] = Expression.listMap (.lnil .int) (.varRef "f") :=
+example : [lgtm| List.map([ : int], f)] = Expression.listMap (.lnil .int) (.varRef "f") :=
   rfl
 
--- Its function takes one parameter where a hashmap's takes two, which is the one thing written out
--- that says which mapping was meant: an element is one value where a binding is a key beside its
--- value.
-example : [lgtm| map xs (fun (x : int) => x + 1)]
+-- Its function takes one parameter where a hashmap's takes two, which the type checker holds each to
+-- rather than reads either by: an element is one value where a binding is a key beside its value.
+-- Written as a call, the function needs no parentheses of its own.
+example : [lgtm| List.map(xs, fun (x : int) => x + 1)]
     = Expression.listMap (.varRef "xs") (.lam [("x", .int)] (.plus (.varRef "x") (.intLit 1)))
     := rfl
 
 -- What it produces is a list, so every form that reads one reads this: a reversal, a length, a cons,
 -- and another mapping.
 example :
-    [lgtm| reverse(map xs f)] =
+    [lgtm| List.reverse(List.map(xs, f))] =
       Expression.listReverse (.listMap (.varRef "xs") (.varRef "f")) :=
   rfl
 
 example :
-    [lgtm| length(map xs f)] = Expression.listLength (.listMap (.varRef "xs") (.varRef "f")) :=
+    [lgtm| List.length(List.map(xs, f))] =
+      Expression.listLength (.listMap (.varRef "xs") (.varRef "f")) :=
   rfl
 
 example :
-    [lgtm| x :: map xs f] =
+    [lgtm| x :: List.map(xs, f)] =
       Expression.lcons (.varRef "x") (.listMap (.varRef "xs") (.varRef "f")) :=
   rfl
 
 example :
-    [lgtm| map(map xs f)g] =
+    [lgtm| List.map(List.map(xs, f), g)] =
       Expression.listMap (.listMap (.varRef "xs") (.varRef "f")) (.varRef "g") :=
   rfl
 
--- A conversion produces a list of tuples, which is a list like any other, so a mapping over one is
--- a list's whatever the map it came from was.
+-- A conversion produces a list of tuples, which is a list like any other, so the mapping over one
+-- is the list's and says so in its name where it used to be deduced.
 example :
-    [lgtm| map(toList hashmap(string, int))f] =
+    [lgtm| List.map(toList hashmap(string, int), f)] =
       Expression.listMap (.hashmapToList (.hashmapEmpty .string .int)) (.varRef "f") :=
   rfl
+
+-- A hashmap's mapping over a list, and a list's over a hashmap, are both type errors now, where the
+-- one keyword used to read either as what its operand was.
+#guard !(({ bumpAll with body := [lgtm| map xs (fun (x : int) => x + 1)] }
+  : FuncDecl).check {} []).isOk
 
 -- `map` is a keyword, so it is no variable name inside a DSL term; outside one it is an ordinary
 -- Lean identifier, which declaring it with `&` is what preserves.  `list` is one as the keyword of a
@@ -2203,35 +2230,35 @@ example : [lgtm| var"map"] = Expression.varRef "map" :=
 example : [lgtm| var"list"] = Expression.varRef "list" :=
   rfl
 
--- `flatMap` reads its two operands the way `map` reads its two, and is read by nothing: a list is
--- the one thing there is to flat map over, where there are two to map over.
-example : [lgtm| flatMap xs f] = Expression.listFlatMap (.varRef "xs") (.varRef "f") :=
+-- `List.flatMap` reads its two operands the way `List.map` reads its two, and is read by nothing:
+-- a list is the one thing there is to flat map over, where there are two to map over.
+example : [lgtm| List.flatMap(xs, f)] = Expression.listFlatMap (.varRef "xs") (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| flatMap p.items f] =
+    [lgtm| List.flatMap(p.items, f)] =
       Expression.listFlatMap (.structGet (.varRef "p") "items") (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| flatMap g(1)f] =
+    [lgtm| List.flatMap(g(1), f)] =
       Expression.listFlatMap (.app (.varRef "g") [.intLit 1]) (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| flatMap[1, 2 : int]f] =
+    [lgtm| List.flatMap([1, 2 : int], f)] =
       Expression.listFlatMap (.lcons (.intLit 1) (.lcons (.intLit 2) (.lnil .int)))
         (.varRef "f") :=
   rfl
 
-example : [lgtm| flatMap[ : int]f] = Expression.listFlatMap (.lnil .int) (.varRef "f") :=
+example : [lgtm| List.flatMap([ : int], f)] = Expression.listFlatMap (.lnil .int) (.varRef "f") :=
   rfl
 
--- Its function takes one parameter as a list's mapping's does, and returns a list: the keyword is
--- the whole of what tells the two forms apart here, since what the function returns is readable only
+-- Its function takes one parameter as a list's mapping's does, and returns a list: the name is the
+-- whole of what tells the two forms apart here, since what the function returns is readable only
 -- where it is written out and says nothing about a named `f`.
 example :
-    [lgtm| flatMap xs (fun (x : int) => [x, x : int])] =
+    [lgtm| List.flatMap(xs, fun (x : int) => [x, x : int])] =
       Expression.listFlatMap (.varRef "xs")
         (.lam [("x", .int)] (.lcons (.varRef "x") (.lcons (.varRef "x") (.lnil .int)))) :=
   rfl
@@ -2239,73 +2266,73 @@ example :
 -- What it produces is a list, so every form that reads one reads this, and it reads whatever
 -- produces one: a reversal, a length, a cons, a mapping, and another flat mapping.
 example :
-    [lgtm| reverse(flatMap xs f)] =
+    [lgtm| List.reverse(List.flatMap(xs, f))] =
       Expression.listReverse (.listFlatMap (.varRef "xs") (.varRef "f")) :=
   rfl
 
 example :
-    [lgtm| length(flatMap xs f)] =
+    [lgtm| List.length(List.flatMap(xs, f))] =
       Expression.listLength (.listFlatMap (.varRef "xs") (.varRef "f")) :=
   rfl
 
 example :
-    [lgtm| x :: flatMap xs f] =
+    [lgtm| x :: List.flatMap(xs, f)] =
       Expression.lcons (.varRef "x") (.listFlatMap (.varRef "xs") (.varRef "f")) :=
   rfl
 
 example :
-    [lgtm| map(flatMap xs f)g] =
+    [lgtm| List.map(List.flatMap(xs, f), g)] =
       Expression.listMap (.listFlatMap (.varRef "xs") (.varRef "f")) (.varRef "g") :=
   rfl
 
 example :
-    [lgtm| flatMap(map xs g)f] =
+    [lgtm| List.flatMap(List.map(xs, g), f)] =
       Expression.listFlatMap (.listMap (.varRef "xs") (.varRef "g")) (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| flatMap(flatMap xs f)g] =
+    [lgtm| List.flatMap(List.flatMap(xs, f), g)] =
       Expression.listFlatMap (.listFlatMap (.varRef "xs") (.varRef "f")) (.varRef "g") :=
   rfl
 
 example :
-    [lgtm| flatMap(toList m)f] =
+    [lgtm| List.flatMap(toList m, f)] =
       Expression.listFlatMap (.hashmapToList (.varRef "m")) (.varRef "f") :=
   rfl
 
--- `flatMap` is a keyword, so it is no variable name inside a DSL term, and `var` is the escape
--- hatch.
+-- `flatMap` is no keyword either, so the name is an ordinary variable, and `var` reaches it the
+-- way it reaches any other.
 example : [lgtm| var"flatMap"] = Expression.varRef "flatMap" :=
   rfl
 
--- `filter` reads its two operands the way `flatMap` reads its two, and unlike it is read by
--- everything that reads a list: what comes back is a list of the type that went in.
-example : [lgtm| filter xs f] = Expression.listFilter (.varRef "xs") (.varRef "f") :=
+-- `List.filter` reads its two operands the way `List.flatMap` reads its two, and unlike it is read
+-- by everything that reads a list: what comes back is a list of the type that went in.
+example : [lgtm| List.filter(xs, f)] = Expression.listFilter (.varRef "xs") (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| filter p.items f] =
+    [lgtm| List.filter(p.items, f)] =
       Expression.listFilter (.structGet (.varRef "p") "items") (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| filter g(1)f] =
+    [lgtm| List.filter(g(1), f)] =
       Expression.listFilter (.app (.varRef "g") [.intLit 1]) (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| filter[1, 2 : int]f] =
+    [lgtm| List.filter([1, 2 : int], f)] =
       Expression.listFilter (.lcons (.intLit 1) (.lcons (.intLit 2) (.lnil .int)))
         (.varRef "f") :=
   rfl
 
-example : [lgtm| filter[ : int]f] = Expression.listFilter (.lnil .int) (.varRef "f") :=
+example : [lgtm| List.filter([ : int], f)] = Expression.listFilter (.lnil .int) (.varRef "f") :=
   rfl
 
--- Its predicate is a search's, parameter for parameter and answer for answer, so the keyword is the
+-- Its predicate is a search's, parameter for parameter and answer for answer, so the name is the
 -- whole of what tells the two forms apart: a named `f` shows neither which it is.
 example :
-    [lgtm| filter xs (fun (x : int) => x == 0)] =
+    [lgtm| List.filter(xs, fun (x : int) => x == 0)] =
       Expression.listFilter (.varRef "xs")
         (.lam [("x", .int)] (.equals (.varRef "x") (.intLit 0))) :=
   rfl
@@ -2313,64 +2340,63 @@ example :
 -- It reads whatever produces a list and produces one itself, so it chains both ways where a search
 -- hands the next form an option.
 example :
-    [lgtm| filter(reverse xs)f] =
+    [lgtm| List.filter(List.reverse(xs), f)] =
       Expression.listFilter (.listReverse (.varRef "xs")) (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| filter(toList m)f] =
+    [lgtm| List.filter(toList m, f)] =
       Expression.listFilter (.hashmapToList (.varRef "m")) (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| length(filter xs f)] =
+    [lgtm| List.length(List.filter(xs, f))] =
       Expression.listLength (.listFilter (.varRef "xs") (.varRef "f")) :=
   rfl
 
 example :
-    [lgtm| map(filter xs f)g] =
+    [lgtm| List.map(List.filter(xs, f), g)] =
       Expression.listMap (.listFilter (.varRef "xs") (.varRef "f")) (.varRef "g") :=
   rfl
 
 example :
-    [lgtm| filter(filter xs f)g] =
+    [lgtm| List.filter(List.filter(xs, f), g)] =
       Expression.listFilter (.listFilter (.varRef "xs") (.varRef "f")) (.varRef "g") :=
   rfl
 
--- `filter` is a keyword, so it is no variable name inside a DSL term, and `var` is the escape
--- hatch.
+-- The same of `filter`, which `List.filter` leaves as free a name as `reverse` and `length`.
 example : [lgtm| var"filter"] = Expression.varRef "filter" :=
   rfl
 
--- `findIndex` reads its two operands the way `flatMap` reads its two, and is read by nothing
--- either: a list is the one thing there is to search.
-example : [lgtm| findIndex xs f] = Expression.listFindIndex (.varRef "xs") (.varRef "f") :=
+-- `List.findIndex` reads its two operands the way `List.flatMap` reads its two, and is read by
+-- nothing either: a list is the one thing there is to search.
+example : [lgtm| List.findIndex(xs, f)] = Expression.listFindIndex (.varRef "xs") (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| findIndex p.items f] =
+    [lgtm| List.findIndex(p.items, f)] =
       Expression.listFindIndex (.structGet (.varRef "p") "items") (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| findIndex g(1)f] =
+    [lgtm| List.findIndex(g(1), f)] =
       Expression.listFindIndex (.app (.varRef "g") [.intLit 1]) (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| findIndex[1, 2 : int]f] =
+    [lgtm| List.findIndex([1, 2 : int], f)] =
       Expression.listFindIndex (.lcons (.intLit 1) (.lcons (.intLit 2) (.lnil .int)))
         (.varRef "f") :=
   rfl
 
-example : [lgtm| findIndex[ : int]f] = Expression.listFindIndex (.lnil .int) (.varRef "f") :=
+example : [lgtm| List.findIndex([ : int], f)] = Expression.listFindIndex (.lnil .int) (.varRef "f") :=
   rfl
 
 -- Its predicate takes one parameter at the element type and answers with a `bool`, which is a
--- comparison's answer at a projection's arity — and the keyword is the whole of what says so, since
+-- comparison's answer at a projection's arity — and the name is the whole of what says so, since
 -- a named `f` shows neither.
 example :
-    [lgtm| findIndex xs (fun (x : int) => x == 0)] =
+    [lgtm| List.findIndex(xs, fun (x : int) => x == 0)] =
       Expression.listFindIndex (.varRef "xs")
         (.lam [("x", .int)] (.equals (.varRef "x") (.intLit 0))) :=
   rfl
@@ -2378,64 +2404,63 @@ example :
 -- It reads whatever produces a list, as the other list forms do, and what it produces is an option
 -- rather than a list — so a `match` takes it apart where the others hand the next form a list.
 example :
-    [lgtm| findIndex(reverse xs)f] =
+    [lgtm| List.findIndex(List.reverse(xs), f)] =
       Expression.listFindIndex (.listReverse (.varRef "xs")) (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| findIndex(flatMap xs g)f] =
+    [lgtm| List.findIndex(List.flatMap(xs, g), f)] =
       Expression.listFindIndex (.listFlatMap (.varRef "xs") (.varRef "g")) (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| findIndex(toList m)f] =
+    [lgtm| List.findIndex(toList m, f)] =
       Expression.listFindIndex (.hashmapToList (.varRef "m")) (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| match findIndex xs f with | none => 0 | some(i) => i] =
+    [lgtm| match List.findIndex(xs, f) with | none => 0 | some(i) => i] =
       Expression.optionMatch (.listFindIndex (.varRef "xs") (.varRef "f")) (.intLit 0) "i"
         (.varRef "i") :=
   rfl
 
--- `findIndex` is a keyword, so it is no variable name inside a DSL term, and `var` is the escape
--- hatch.
+-- And of `findIndex`.
 example : [lgtm| var"findIndex"] = Expression.varRef "findIndex" :=
   rfl
 
--- `sortOn` reads its two operands the way `map` reads its two, and is read by nothing: there is one
--- thing to sort, where there are two to map over.
-example : [lgtm| sortOn xs f] = Expression.listSortOn (.varRef "xs") (.varRef "f") :=
+-- `List.sortOn` reads its two operands the way `List.map` reads its two, and is read by nothing:
+-- there is one thing to sort, where there are two to map over.
+example : [lgtm| List.sortOn(xs, f)] = Expression.listSortOn (.varRef "xs") (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| sortOn p.items f] =
+    [lgtm| List.sortOn(p.items, f)] =
       Expression.listSortOn (.structGet (.varRef "p") "items") (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| sortOn g(1)f] = Expression.listSortOn (.app (.varRef "g") [.intLit 1]) (.varRef "f") :=
+    [lgtm| List.sortOn(g(1), f)] = Expression.listSortOn (.app (.varRef "g") [.intLit 1]) (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| sortOn[2, 1 : int]f] =
+    [lgtm| List.sortOn([2, 1 : int], f)] =
       Expression.listSortOn (.lcons (.intLit 2) (.lcons (.intLit 1) (.lnil .int))) (.varRef "f") :=
   rfl
 
-example : [lgtm| sortOn[ : int]f] = Expression.listSortOn (.lnil .int) (.varRef "f") :=
+example : [lgtm| List.sortOn([ : int], f)] = Expression.listSortOn (.lnil .int) (.varRef "f") :=
   rfl
 
 -- The projection takes one parameter, as a list's mapping's function does, and what it returns is
 -- the key rather than the element: a sort whose projection returns a `string` is still a sort of
 -- the list it was given.
 example :
-    [lgtm| sortOn xs (fun (x : int) => 0 - x)] =
+    [lgtm| List.sortOn(xs, fun (x : int) => 0 - x)] =
       Expression.listSortOn (.varRef "xs")
         (.lam [("x", .int)] (.minus (.intLit 0) (.varRef "x"))) :=
   rfl
 
 example :
-    [lgtm| sortOn ps (fun (p : struct Point) => p.x)] =
+    [lgtm| List.sortOn(ps, fun (p : struct Point) => p.x)] =
       Expression.listSortOn (.varRef "ps")
         (.lam [("p", .struct "Point")] (.structGet (.varRef "p") "x")) :=
   rfl
@@ -2443,75 +2468,75 @@ example :
 -- What it produces is a list, so every form that reads one reads this, and it reads whatever
 -- produces one: a reversal, a length, a cons, a mapping, and another sort.
 example :
-    [lgtm| reverse(sortOn xs f)] =
+    [lgtm| List.reverse(List.sortOn(xs, f))] =
       Expression.listReverse (.listSortOn (.varRef "xs") (.varRef "f")) :=
   rfl
 
 example :
-    [lgtm| length(sortOn xs f)] = Expression.listLength (.listSortOn (.varRef "xs") (.varRef "f")) :=
+    [lgtm| List.length(List.sortOn(xs, f))] = Expression.listLength (.listSortOn (.varRef "xs") (.varRef "f")) :=
   rfl
 
 example :
-    [lgtm| x :: sortOn xs f] =
+    [lgtm| x :: List.sortOn(xs, f)] =
       Expression.lcons (.varRef "x") (.listSortOn (.varRef "xs") (.varRef "f")) :=
   rfl
 
 example :
-    [lgtm| map(sortOn xs f)g] =
+    [lgtm| List.map(List.sortOn(xs, f), g)] =
       Expression.listMap (.listSortOn (.varRef "xs") (.varRef "f")) (.varRef "g") :=
   rfl
 
 example :
-    [lgtm| sortOn(map xs g)f] =
+    [lgtm| List.sortOn(List.map(xs, g), f)] =
       Expression.listSortOn (.listMap (.varRef "xs") (.varRef "g")) (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| sortOn(sortOn xs f)g] =
+    [lgtm| List.sortOn(List.sortOn(xs, f), g)] =
       Expression.listSortOn (.listSortOn (.varRef "xs") (.varRef "f")) (.varRef "g") :=
   rfl
 
 example :
-    [lgtm| sortOn(toList m)f] = Expression.listSortOn (.hashmapToList (.varRef "m")) (.varRef "f") :=
+    [lgtm| List.sortOn(toList m, f)] = Expression.listSortOn (.hashmapToList (.varRef "m")) (.varRef "f") :=
   rfl
 
--- `sortOn` is a keyword, so it is no variable name inside a DSL term, and `var` is the escape hatch.
+-- And of `sortOn`.
 example : [lgtm| var"sortOn"] = Expression.varRef "sortOn" :=
   rfl
 
--- `sortBy` reads its two operands exactly as `sortOn` reads its two: the keyword is the whole of what
+-- `List.sortBy` reads its two operands exactly as `List.sortOn` reads its two: the name is the whole of what
 -- tells the two sorts apart here, since what the function takes is readable only where it is written
 -- out and says nothing about a named `f`.
-example : [lgtm| sortBy xs f] = Expression.listSortBy (.varRef "xs") (.varRef "f") :=
+example : [lgtm| List.sortBy(xs, f)] = Expression.listSortBy (.varRef "xs") (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| sortBy p.items f] =
+    [lgtm| List.sortBy(p.items, f)] =
       Expression.listSortBy (.structGet (.varRef "p") "items") (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| sortBy g(1)f] = Expression.listSortBy (.app (.varRef "g") [.intLit 1]) (.varRef "f") :=
+    [lgtm| List.sortBy(g(1), f)] = Expression.listSortBy (.app (.varRef "g") [.intLit 1]) (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| sortBy[2, 1 : int]f] =
+    [lgtm| List.sortBy([2, 1 : int], f)] =
       Expression.listSortBy (.lcons (.intLit 2) (.lcons (.intLit 1) (.lnil .int))) (.varRef "f") :=
   rfl
 
-example : [lgtm| sortBy[ : int]f] = Expression.listSortBy (.lnil .int) (.varRef "f") :=
+example : [lgtm| List.sortBy([ : int], f)] = Expression.listSortBy (.lnil .int) (.varRef "f") :=
   rfl
 
 -- The comparison takes two parameters where a projection takes one, and returns the answer rather
 -- than a key: a `fun` written out is where that becomes visible.
 example :
-    [lgtm| sortBy xs (fun (a : int) (b : int) => b <= a)] =
+    [lgtm| List.sortBy(xs, fun (a : int) (b : int) => b <= a)] =
       Expression.listSortBy (.varRef "xs")
         (.lam [("a", .int), ("b", .int)] (.le (.varRef "b") (.varRef "a"))) :=
   rfl
 
 example :
-    [lgtm| sortBy ps (fun (p : struct Point) (q : struct Point) => p.x < q.x)] =
+    [lgtm| List.sortBy(ps, fun (p : struct Point) (q : struct Point) => p.x < q.x)] =
       Expression.listSortBy (.varRef "ps")
         (.lam [("p", .struct "Point"), ("q", .struct "Point")]
           (.lt (.structGet (.varRef "p") "x") (.structGet (.varRef "q") "x"))) :=
@@ -2520,40 +2545,61 @@ example :
 -- What it produces is a list, so every form that reads one reads this, and it reads whatever produces
 -- one: the two sorts nest into each other as readily as either nests with a mapping.
 example :
-    [lgtm| reverse(sortBy xs f)] =
+    [lgtm| List.reverse(List.sortBy(xs, f))] =
       Expression.listReverse (.listSortBy (.varRef "xs") (.varRef "f")) :=
   rfl
 
 example :
-    [lgtm| length(sortBy xs f)] = Expression.listLength (.listSortBy (.varRef "xs") (.varRef "f")) :=
+    [lgtm| List.length(List.sortBy(xs, f))] = Expression.listLength (.listSortBy (.varRef "xs") (.varRef "f")) :=
   rfl
 
 example :
-    [lgtm| x :: sortBy xs f] =
+    [lgtm| x :: List.sortBy(xs, f)] =
       Expression.lcons (.varRef "x") (.listSortBy (.varRef "xs") (.varRef "f")) :=
   rfl
 
 example :
-    [lgtm| map(sortBy xs f)g] =
+    [lgtm| List.map(List.sortBy(xs, f), g)] =
       Expression.listMap (.listSortBy (.varRef "xs") (.varRef "f")) (.varRef "g") :=
   rfl
 
 example :
-    [lgtm| sortBy(sortOn xs f)g] =
+    [lgtm| List.sortBy(List.sortOn(xs, f), g)] =
       Expression.listSortBy (.listSortOn (.varRef "xs") (.varRef "f")) (.varRef "g") :=
   rfl
 
 example :
-    [lgtm| sortOn(sortBy xs f)g] =
+    [lgtm| List.sortOn(List.sortBy(xs, f), g)] =
       Expression.listSortOn (.listSortBy (.varRef "xs") (.varRef "f")) (.varRef "g") :=
   rfl
 
 example :
-    [lgtm| sortBy(toList m)f] = Expression.listSortBy (.hashmapToList (.varRef "m")) (.varRef "f") :=
+    [lgtm| List.sortBy(toList m, f)] = Expression.listSortBy (.hashmapToList (.varRef "m")) (.varRef "f") :=
   rfl
 
--- `sortBy` is a keyword too, and takes the same escape hatch.
+-- And of `sortBy`, the last of the eight.
 example : [lgtm| var"sortBy"] = Expression.varRef "sortBy" :=
+  rfl
+
+-- `var` is not needed for any of the seven, though: the names the eight used to be keywords under
+-- are ordinary identifiers now, which is what writing the operations as calls gave back.
+example : [lgtm| reverse] = Expression.varRef "reverse" :=
+  rfl
+
+example : [lgtm| length + 1] = Expression.plus (.varRef "length") (.intLit 1) :=
+  rfl
+
+example : [lgtm| filter(xs)] = Expression.app (.varRef "filter") [.varRef "xs"] :=
+  rfl
+
+-- What the eight cost instead is a call of a name of their own.  The name on its own is a dotted
+-- identifier like any other — a field read, since nothing declares `List.map` — and `var` is what
+-- reaches a declaration that has taken the name.
+example : [lgtm| List.map] = Expression.structGet (.varRef "List") "map" :=
+  rfl
+
+example : [lgtm| var"List.map"(xs, f)] =
+    Expression.app (.varRef "List.map") [.varRef "xs", .varRef "f"] :=
   rfl
 
 /-- The empty map from `string` to `int`: the shortest declaration that returns one, and the one
@@ -2746,7 +2792,7 @@ example :
       Expression.equals (.tupleGet (.varRef "t") 0) (.tupleGet (.varRef "t") 1) :=
   rfl
 
-example : [lgtm| reverse tuple(1)] = Expression.listReverse (.tupleNew [.intLit 1]) :=
+example : [lgtm| List.reverse(tuple(1))] = Expression.listReverse (.tupleNew [.intLit 1]) :=
   rfl
 
 /-- The pair of its two arguments: the shortest declaration whose result type is a tuple, and the

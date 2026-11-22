@@ -10,18 +10,18 @@ public import LgtmDeepLean.Model.Location.Operations
 
 
 @[lgtm] def CommentThreads.isEmpty (threads : struct CommentThreads) : bool :=
-  length (toList threads.locationRoots) == 0
+  List.length(toList threads.locationRoots) == 0
 
 @[lgtm] def CommentThreads.commentCount (threads : struct CommentThreads) : int :=
-  length (toList threads.commentTreeNodes)
+  List.length(toList threads.commentTreeNodes)
 
 -- Sort the thread lists at each thread location
 @[lgtm] def CommentThreads.asAlist.sortThreadLists (threads : struct CommentThreads) (manager : struct CommentManager) (commentThreadRoots : tuple(inductive ThreadLocation, list (struct Comment))) : tuple(inductive ThreadLocation, list (struct CommentThread)) :=
-  let sortedRoots := sortOn commentThreadRoots.1 (fun (c : struct Comment) => c.createdTimestamp);
+  let sortedRoots := List.sortOn(commentThreadRoots.1, fun (c : struct Comment) => c.createdTimestamp);
   let lookupThreadForComment := fun (c : struct Comment) => match threads.commentTreeNodes[c.ref] with
       | none => (unreachable "Comments are required to have entries in CommentManager" : struct CommentThread)
       | some(thread) => thread;
-  let sortedThreads := map sortedRoots lookupThreadForComment;
+  let sortedThreads := List.map(sortedRoots, lookupThreadForComment);
   tuple(commentThreadRoots.0, sortedThreads)
 
 @[lgtm] def CommentThreads.asAlist (threads : struct CommentThreads) (manager : struct CommentManager) : list (tuple(inductive ThreadLocation, list (struct CommentThread))) :=
@@ -32,20 +32,20 @@ public import LgtmDeepLean.Model.Location.Operations
   let lookupCommentForRef := fun (entry : tuple(inductive ThreadLocation, list (struct CommentRef))) =>
       let loc := entry.0;
       let threadsAtLoc := entry.1;
-      let rootCommentsAtLoc := map threadsAtLoc refToComment;
+      let rootCommentsAtLoc := List.map(threadsAtLoc, refToComment);
       tuple(loc, rootCommentsAtLoc);
-  let locatedRootComments := map (toList threads.locationRoots) lookupCommentForRef;
+  let locatedRootComments := List.map(toList threads.locationRoots, lookupCommentForRef);
   let sortThreadsAtLocation := fun (locatedThreads : tuple(inductive ThreadLocation, list (struct Comment))) =>
          (CommentThreads.asAlist.sortThreadLists(threads, manager, locatedThreads));
-  let threadsSortedAtLocations := map locatedRootComments sortThreadsAtLocation;
-  sortBy threadsSortedAtLocations (fun (lt1 : tuple(inductive ThreadLocation, list (struct CommentThread))) (lt2 : tuple(inductive ThreadLocation, list (struct CommentThread))) => ThreadLocation.compare(lt1.0, lt2.0))
+  let threadsSortedAtLocations := List.map(locatedRootComments, sortThreadsAtLocation);
+  List.sortBy(threadsSortedAtLocations, fun (lt1 : tuple(inductive ThreadLocation, list (struct CommentThread))) (lt2 : tuple(inductive ThreadLocation, list (struct CommentThread))) => ThreadLocation.compare(lt1.0, lt2.0))
 
 @[lgtm] def CommentThreads.toThreadsOrdered (threads : struct CommentThreads) (manager : struct CommentManager) : list (struct CommentThread) :=
-  flatMap CommentThreads.asAlist(threads, manager) (fun (locThreads : tuple(inductive ThreadLocation, list (struct CommentThread))) => locThreads.1)
+  List.flatMap(CommentThreads.asAlist(threads, manager), fun (locThreads : tuple(inductive ThreadLocation, list (struct CommentThread))) => locThreads.1)
 
 
 @[lgtm] def CommentThreads.rootComments (threads : struct CommentThreads) (manager : struct CommentManager) : list (struct Comment) :=
-  map CommentThreads.toThreadsOrdered(threads, manager) (fun (tree : struct CommentThread) => match CommentManager.get(manager, tree.value) with
+  List.map(CommentThreads.toThreadsOrdered(threads, manager), fun (tree : struct CommentThread) => match CommentManager.get(manager, tree.value) with
     | none => (unreachable "Comments must be defined in the CommentManager" : struct Comment)
     | some(c) => c)
 
@@ -63,10 +63,10 @@ The MANAGER is required to get information about comments. -/
     | none => (unreachable "Thread indexing is required to be total" : struct CommentThread)
     | some(thread) => thread;
   if version == selection.version then (
-    match findIndex orderedThreads (fun (thread : struct CommentThread) => thread.value == selection.thread.value) with
+    match List.findIndex(orderedThreads, fun (thread : struct CommentThread) => thread.value == selection.thread.value) with
       | none => (none : struct SelectedComment)
       | some(currentIndex) =>
-        let nextIndex := min (currentIndex + 1) (length orderedThreads - 1);
+        let nextIndex := min (currentIndex + 1) (List.length(orderedThreads) - 1);
         let nextThread := expectThreadAt(nextIndex);
         some (new SelectedComment { version = version, thread = nextThread, comment = nextThread.value })
   ) else (
@@ -89,7 +89,7 @@ The MANAGER is required to get information about comments. -/
     | none => (unreachable "Thread indexing is required to be total" : struct CommentThread)
     | some(thread) => thread;
   if version == selection.version then (
-    match findIndex orderedThreads (fun (thread : struct CommentThread) => thread.value == selection.thread.value) with
+    match List.findIndex(orderedThreads, fun (thread : struct CommentThread) => thread.value == selection.thread.value) with
       | none => (none : struct SelectedComment)
       | some(currentIndex) =>
         let previousIndex := if currentIndex == 0 then ( 0 ) else ( currentIndex - 1 );
@@ -98,7 +98,7 @@ The MANAGER is required to get information about comments. -/
   ) else (
     match orderedThreads with
       | [] => (none : struct SelectedComment)
-      | firstThread :: rest => match reverse (firstThread :: rest) with
+      | firstThread :: rest => match List.reverse(firstThread :: rest) with
         | [] => (unreachable "Already proved that the list is non-empty" : option (struct SelectedComment))
         | last :: _rest => some(new SelectedComment { version = version, thread = last, comment = last.value })
   )
@@ -110,8 +110,8 @@ The MANAGER is required to get information about comments. -/
     | none => (unreachable "Comments are required to be present in the manager" : struct Comment)
     | some(c) => c;
   let comparisonFunction := fun (a : struct CommentRef) (b : struct CommentRef) => expectComment(a).createdTimestamp <= expectComment(b).createdTimestamp;
-  let sortedChildren := sortBy thread.children comparisonFunction;
-  expectComment(thread.value) :: flatMap sortedChildren (fun (childRef : struct CommentRef) => match threads.commentTreeNodes[childRef] with
+  let sortedChildren := List.sortBy(thread.children, comparisonFunction);
+  expectComment(thread.value) :: List.flatMap(sortedChildren, fun (childRef : struct CommentRef) => match threads.commentTreeNodes[childRef] with
     | none => (unreachable "All comments must have an entry in commentTreeNodes" : list (struct Comment))
     | some(childThread) => CommentThread.linearize(threads, manager, childThread))
 
@@ -122,13 +122,13 @@ The MANAGER is required to get information about comments. -/
 @[lgtm] def CommentThreads.nextCommentInThread (threads : struct CommentThreads) (manager : struct CommentManager) (selection : struct SelectedComment) : struct SelectedComment :=
   let selectedThread := selection.thread;
   let linearizedComments := CommentThread.linearize(threads, manager, selectedThread);
-  let linearizedCommentRefs := map linearizedComments (fun (c : struct Comment) => c.ref);
+  let linearizedCommentRefs := List.map(linearizedComments, fun (c : struct Comment) => c.ref);
   let currentlySelectedRef := selection.comment;
   let matchesSelectedRef := fun (ref : struct CommentRef) => ref == currentlySelectedRef;
-  let currentlySelectedIndex := match findIndex linearizedCommentRefs matchesSelectedRef with
+  let currentlySelectedIndex := match List.findIndex(linearizedCommentRefs, matchesSelectedRef) with
     | none => (unreachable "The selected comment must exist in the linearized thread" : int)
     | some(idx) => idx;
-  let nextIndex := min (currentlySelectedIndex + 1) (length linearizedCommentRefs - 1);
+  let nextIndex := min (currentlySelectedIndex + 1) (List.length(linearizedCommentRefs) - 1);
   let nextCommentRef := match linearizedCommentRefs[nextIndex] with
     | none => (unreachable "The next comment index must exist in the linearized comment list" : struct CommentRef)
     | some(r) => r;
@@ -141,10 +141,10 @@ The MANAGER is required to get information about comments. -/
 @[lgtm] def CommentThreads.previousCommentInThread (threads : struct CommentThreads) (manager : struct CommentManager) (selection : struct SelectedComment) : struct SelectedComment :=
   let selectedThread := selection.thread;
   let linearizedComments := CommentThread.linearize(threads, manager, selectedThread);
-  let linearizedCommentRefs := map linearizedComments (fun (c : struct Comment) => c.ref);
+  let linearizedCommentRefs := List.map(linearizedComments, fun (c : struct Comment) => c.ref);
   let currentlySelectedRef := selection.comment;
   let matchesSelectedRef := fun (ref : struct CommentRef) => ref == currentlySelectedRef;
-  let currentlySelectedIndex := match findIndex linearizedCommentRefs matchesSelectedRef with
+  let currentlySelectedIndex := match List.findIndex(linearizedCommentRefs, matchesSelectedRef) with
     | none => (unreachable "The selected comment must exist in the linearized thread" : int)
     | some(idx) => idx;
   let nextIndex := max 0 (currentlySelectedIndex - 1);
@@ -155,8 +155,8 @@ The MANAGER is required to get information about comments. -/
 
 @[lgtm] def CommentManager.topLevelUnpublishedComments (manager : struct CommentManager) : list (struct Comment) :=
   let threads := CommentThreads.toThreadsOrdered(manager.topLevelThreads, manager);
-  let allComments := flatMap threads (fun (thread : struct CommentThread) => CommentThread.linearize(manager.topLevelThreads, manager, thread));
-  filter allComments (fun (c : struct Comment) => not Comment.isPersistedToServer(c))
+  let allComments := List.flatMap(threads, fun (thread : struct CommentThread) => CommentThread.linearize(manager.topLevelThreads, manager, thread));
+  List.filter(allComments, fun (c : struct Comment) => not Comment.isPersistedToServer(c))
 
 def Model.CommentThreads.funcDecls : List FuncDecl :=
   [ CommentThreads.isEmpty
