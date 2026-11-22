@@ -3789,26 +3789,26 @@ example (body : Expression) (w : Value) :
 
 /-! ### Converting a map to a list
 
-`toList` is the one hashmap form that compares nothing: the bindings are already the list it hands
-back, so the rule has no `KeyValues` premise and nothing about it can go wrong.  What it produces is
-one two-element tuple per binding, in the order the map carries them — which is the order they were
-put in, since nothing canonicalizes a `Value.hashmap`. -/
+`Map.toList` is the one hashmap form that compares nothing: the bindings are already the list it
+hands back, so the rule has no `KeyValues` premise and nothing about it can go wrong.  What it
+produces is one two-element tuple per binding, in the order the map carries them — which is the
+order they were put in, since nothing canonicalizes a `Value.hashmap`. -/
 
 -- An empty map converts to the empty list, and the empty list is a list like any other: the tuple
 -- type it would have held is the type checker's business, since no value carries one.
-example : Eval {} ∅ [lgtm| toList hashmap(string, int)] (.list []) :=
+example : Eval {} ∅ [lgtm| Map.toList(hashmap(string, int))] (.list []) :=
   .EHashmapToList _ (.EHashmapEmpty _ _)
 
 -- One binding is one tuple: the key first and the value it is bound to second.
 example :
-    Eval {} ∅ [lgtm| toList({hashmap(string, int) with ["a"] = 1})]
+    Eval {} ∅ [lgtm| Map.toList({hashmap(string, int) with ["a"] = 1})]
       (.list [.tuple [.string "a", .int 1]]) :=
   .EHashmapToList _ (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
 
 -- Two bindings are two tuples, in the order the map carries them — the later put first, which is
 -- where it went when it was put.  This is the order a conversion exposes and nothing else fixes.
 example :
-    Eval {} ∅ [lgtm| toList({hashmap(string, int) with ["a"] = 1, ["b"] = 2})]
+    Eval {} ∅ [lgtm| Map.toList({hashmap(string, int) with ["a"] = 1, ["b"] = 2})]
       (.list [.tuple [.string "b", .int 2], .tuple [.string "a", .int 1]]) :=
   .EHashmapToList _
     (.EHashmapPut _ _ _ (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
@@ -3817,14 +3817,15 @@ example :
 -- A key put twice is bound once, so it converts to one tuple and not two: what `KeyValues.erase?`
 -- did to the map is visible in the list its bindings become.
 example :
-    Eval {} ∅ [lgtm| toList({hashmap(string, int) with ["a"] = 1, ["a"] = 2})]
+    Eval {} ∅ [lgtm| Map.toList({hashmap(string, int) with ["a"] = 1, ["a"] = 2})]
       (.list [.tuple [.string "a", .int 2]]) :=
   .EHashmapToList _
     (.EHashmapPut _ _ _ (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
       (.EStringLit "a") (.EIntLit 2) rfl)
 
-/-- The list one binding converts to has the list-of-tuple type the type checker gives a `toList`:
-every element a tuple of as many values as the type has types, each at the type in its position. -/
+/-- The list one binding converts to has the list-of-tuple type the type checker gives a
+`Map.toList`: every element a tuple of as many values as the type has types, each at the type in its
+position. -/
 private theorem hasType_toListA {td : TypeDecls} :
     Value.HasType td (.list [.tuple [.string "a", .int 1]]) (.list (.tuple [.string, .int])) := by
   refine .list fun v hv => ?_
@@ -3841,7 +3842,7 @@ The conversion is what makes this writable: a hashmap has no comparison — its 
 canonical order — while the list they convert to is compared like any other list, against the empty
 one. -/
 @[lgtm] private def isEmpty as"is-empty"(m : hashmap string int) : bool :=
-  toList m == [ : tuple(string, int)]
+  Map.toList(m) == [ : tuple(string, int)]
 
 #guard (isEmpty.check {} []).isOk
 
@@ -3876,7 +3877,7 @@ This is the fact a proof about a converted map carries on with, the way `getOr.m
 lookup.  Inverting the rule leaves `List.map` over the bindings, and that is the whole of it: no
 comparison stands between a binding and the tuple it becomes. -/
 private theorem isEmpty.mem_of_eval {kvs : KeyValues} {vs : List Value}
-    (h : Eval {} ⟨[("m", .hashmap kvs)], []⟩ [lgtm| toList m] (.list vs)) {v : Value}
+    (h : Eval {} ⟨[("m", .hashmap kvs)], []⟩ [lgtm| Map.toList(m)] (.list vs)) {v : Value}
     (hv : v ∈ vs) : ∃ p ∈ kvs, v = .tuple [p.1, p.2] := by
   cases h with
   | EHashmapToList _ hm =>
@@ -3889,10 +3890,10 @@ private theorem isEmpty.mem_of_eval {kvs : KeyValues} {vs : List Value}
 
 /-! ### Mapping over a map
 
-`map` is the one hashmap form whose second operand is a function, so it is `EApp` once per binding:
-the key and the value it is bound to are the two arguments, `ArgsHaveType` is what holds them to the
-closure's parameters, and the body is evaluated in the environment the closure captured rather than
-in the one the mapping was written in.
+`Map.map` is the one hashmap form whose second operand is a function, so it is `EApp` once per
+binding: the key and the value it is bound to are the two arguments, `ArgsHaveType` is what holds
+them to the closure's parameters, and the body is evaluated in the environment the closure captured
+rather than in the one the mapping was written in.
 
 Nothing is compared, as nothing is compared by a conversion, so the keys come back as they were and
 in the order they were in.  What can go wrong is what a call can: a second operand that is not a
@@ -3901,14 +3902,14 @@ function at all, and a function the key and the value do not fit. -/
 -- An empty map maps to an empty map: there is no binding for the function to be applied to, so both
 -- premises over the bindings are vacuous and the function is never entered.
 example : Eval {} ∅
-    [lgtm| map hashmap(string, int) (fun (k : string) (v : int) => v + 1)] (.hashmap []) :=
+    [lgtm| Map.map(hashmap(string, int), fun (k : string) (v : int) => v + 1)] (.hashmap []) :=
   .EHashmapMap (kvs' := []) _ _ (.EHashmapEmpty _ _) (.ELam _ _) rfl (by simp) (by simp)
 
 -- One binding is one call, and the key it was bound under is the key it comes back under: the
 -- function is handed both halves of the binding and only the value half is replaced.
 example : Eval {} ∅
-    [lgtm| map ({ hashmap(string, int) with ["a"] = 1 })
-      (fun (k : string) (v : int) => v + 1)]
+    [lgtm| Map.map({ hashmap(string, int) with ["a"] = 1 },
+      fun (k : string) (v : int) => v + 1)]
     (.hashmap [(.string "a", .int 2)]) :=
   .EHashmapMap (kvs' := [(.string "a", .int 2)]) _ _
     (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
@@ -3925,8 +3926,8 @@ example : Eval {} ∅
 -- The function sees the key as well, so a mapping can produce a map whose values are its keys —
 -- which is the one way a map's value type changes while its keys stay what they were.
 example : Eval {} ∅
-    [lgtm| map ({ hashmap(string, int) with ["a"] = 1 })
-      (fun (k : string) (v : int) => k)]
+    [lgtm| Map.map({ hashmap(string, int) with ["a"] = 1 },
+      fun (k : string) (v : int) => k)]
     (.hashmap [(.string "a", .string "a")]) :=
   .EHashmapMap (kvs' := [(.string "a", .string "a")]) _ _
     (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
@@ -3942,7 +3943,7 @@ example : Eval {} ∅
 
 -- A second operand that is not a function leaves this stuck, which is one of the two things that
 -- can go wrong here and is exactly what typing rules out.
-example (v : Value) : ¬Eval {} ∅ [lgtm| map hashmap(string, int)1] v := by
+example (v : Value) : ¬Eval {} ∅ [lgtm| Map.map(hashmap(string, int), 1)] v := by
   intro h
   cases h with
   | EHashmapMap _ _ _ hf _ _ _ => cases hf
@@ -3950,10 +3951,10 @@ example (v : Value) : ¬Eval {} ∅ [lgtm| map hashmap(string, int)1] v := by
 /-- Every value of `m` with one added to it, the keys left as they were: the shortest declaration
 the form is in, and the one place a map is read by something other than a key.
 
-It is also where a mapping over a *name* is written, which is no longer anything the keyword is read
-by: `map` is the hashmap's mapping wherever it stands, and `List.map` the list's. -/
+It is also where a mapping over a *name* is written, which is no longer anything a type is read
+off: `Map.map` is the hashmap's mapping wherever it stands, and `List.map` the list's. -/
 @[lgtm] private def bump (m : hashmap string int) : hashmap string int :=
-  map m (fun (k : string) (v : int) => v + 1)
+  Map.map(m, fun (k : string) (v : int) => v + 1)
 
 #guard (bump.check {} []).isOk
 
@@ -4029,7 +4030,7 @@ converted one.  Inverting the rule leaves exactly that equality — the values a
 produced, and the keys are what no call was made about.
 
 Stated over `bump.body`, which is where the mapping over a name is written; a fragment would do as
-well, now that `map` is a hashmap's mapping wherever it stands. -/
+well, now that `Map.map` is a hashmap's mapping wherever it stands. -/
 private theorem bump.keys_of_eval {kvs kvs' : KeyValues}
     (h : Eval {} ⟨[("m", .hashmap kvs)], []⟩ bump.body (.hashmap kvs')) :
     kvs.map Prod.fst = kvs'.map Prod.fst := by

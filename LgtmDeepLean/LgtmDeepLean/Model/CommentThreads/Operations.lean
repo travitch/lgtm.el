@@ -10,10 +10,10 @@ public import LgtmDeepLean.Model.Location.Operations
 
 
 @[lgtm] def CommentThreads.isEmpty (threads : struct CommentThreads) : bool :=
-  List.length(toList threads.locationRoots) == 0
+  List.length(Map.toList(threads.locationRoots)) == 0
 
 @[lgtm] def CommentThreads.commentCount (threads : struct CommentThreads) : int :=
-  List.length(toList threads.commentTreeNodes)
+  List.length(Map.toList(threads.commentTreeNodes))
 
 -- Sort the thread lists at each thread location
 @[lgtm] def CommentThreads.asAlist.sortThreadLists (threads : struct CommentThreads) (manager : struct CommentManager) (commentThreadRoots : tuple(inductive ThreadLocation, list (struct Comment))) : tuple(inductive ThreadLocation, list (struct CommentThread)) :=
@@ -34,7 +34,7 @@ public import LgtmDeepLean.Model.Location.Operations
       let threadsAtLoc := entry.1;
       let rootCommentsAtLoc := List.map(threadsAtLoc, refToComment);
       tuple(loc, rootCommentsAtLoc);
-  let locatedRootComments := List.map(toList threads.locationRoots, lookupCommentForRef);
+  let locatedRootComments := List.map(Map.toList(threads.locationRoots), lookupCommentForRef);
   let sortThreadsAtLocation := fun (locatedThreads : tuple(inductive ThreadLocation, list (struct Comment))) =>
          (CommentThreads.asAlist.sortThreadLists(threads, manager, locatedThreads));
   let threadsSortedAtLocations := List.map(locatedRootComments, sortThreadsAtLocation);

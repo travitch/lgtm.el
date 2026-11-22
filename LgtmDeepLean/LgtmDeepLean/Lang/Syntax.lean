@@ -63,8 +63,7 @@ so a module calling another's declarations no longer needs to import it twice.
 
 The keywords inside a DSL term — `bool`, `int`, `string`, `list`, `option`, `except`, `hashmap`,
 `tuple`,
-`true`, `false`, `some`, `none`, `ok`, `error`, `min`, `max`, `not`, `map`,
-`toList`,
+`true`, `false`, `some`, `none`, `ok`, `error`, `min`, `max`, `not`,
 `unreachable`, `var`,
 `struct`, `new`, and
 `as` — are declared
@@ -77,13 +76,13 @@ nothing either: the commands below lead with `@[lgtm]`, which is one token of it
 `forward` form spells both of its words with `&`, so a file importing this module may still name
 something `lgtm`.
 
-The list operations are written as calls of names of their own — `List.map(xs, f)`, `List.length(xs)`
-and the six others — and those names are no keywords at all: a keyword spelled as an identifier is
-one the identifier wins, so each of the eight is the call form over a dotted identifier and the name
-is read where names are resolved rather than where tokens are parsed (see the note on them below).
-What they cost is narrower than what a keyword costs, and it is not the name but the *call* of it:
-`List.map` alone is an identifier like any other, and a declaration that has taken the name is
-reachable as `var "List.map"(xs)`.
+The list and hashmap operations are written as calls of names of their own — `List.map(xs, f)`,
+`List.length(xs)`, `Map.map(m, f)`, `Map.toList(m)` — and those names are no keywords at all: a
+keyword spelled as an identifier is one the identifier wins, so each of them is the call form over a
+dotted identifier and the name is read where names are resolved rather than where tokens are parsed
+(see the note on them below).  What they cost is narrower than what a keyword costs, and it is not
+the name but the *call* of it: `List.map` alone is an identifier like any other, and a declaration
+that has taken the name is reachable as `var "List.map"(xs)`.
 
 `let`, `with`, `match`, `inductive`, `if`, `then` and `else` are written as plain symbols rather
 than with `&`, because Lean reserves all of them already: declaring them here takes nothing away that
@@ -474,13 +473,13 @@ half the value does not say: an except relates two types and either value pins e
 them.
 
 The five hashmap forms are `hashmap(string, int)`, `m[k]` — the brackets again, read as a lookup for
-everything that is not a list — `{ m with [k] = v }`, `map m f` and `toList m`.  The third is the
-shape a struct update is written in, and the brackets are what tell the two apart: a key is an
-expression where a field is a name.  The last two are prefix keywords, because they are the same
-kind of thing: a map to read and a value of a different type out, with `map` taking the function to
-apply as a second operand.  `map` is a hashmap's mapping and nothing else, where it used to be a
-list's as well and which of the two was read off the type inferred for its first operand: a list's
-mapping is `List.map(xs, f)` and says which it is in its own name.
+everything that is not a list — `{ m with [k] = v }`, `Map.map(m, f)` and `Map.toList(m)`.  The
+third is the shape a struct update is written in, and the brackets are what tell the two apart: a
+key is an expression where a field is a name.  The last two are written as calls of names of their
+own, the way the list operations are and for the same reasons, and `Map.` is what their names say
+where `List.` is what the list's say: a mapping over a hashmap is `Map.map(m, f)` and nothing else,
+where it used to be the keyword `map` over either a list or a hashmap and which of the two was read
+off the type inferred for its first operand.
 
 The two tuple forms are `tuple(1, "a")` and `t.0`.  The first is written the way the *type*
 `tuple(int, string)` is, with its elements in one comma-separated group; the second is `p.x` with an
@@ -507,7 +506,7 @@ syntax :max str : lgtmExpr
 
 /-- `true` and `false` are the two `bool` literals.  They are keywords rather than identifiers, so
 neither is available as a variable name inside a DSL term; `var "true"` is the escape hatch, the same
-one `map` and `new` leave. -/
+one `min` and `new` leave. -/
 syntax :max &"true" : lgtmExpr
 
 syntax :max &"false" : lgtmExpr
@@ -530,14 +529,14 @@ other language writing the three together gives them.
 
 Its operand must be a `bool` and so is what comes out, which is the type checker's business rather
 than the parser's.  `not` is a keyword, so it is not available as a variable name inside a DSL term;
-`var "not"` is the escape hatch, the same one `min` and `map` leave. -/
+`var "not"` is the escape hatch, the same one `min` and `max` leave. -/
 syntax :max &"not" lgtmExpr:max : lgtmExpr
 
 /-- `min a b` is the smaller of two `int`s and `max a b` the larger.
 
-Prefix keywords taking two operands, the way `map` does, rather than operators like `+` and `-`:
-there is no symbol either is written with, and a keyword is what the other binary forms the IR has
-outside the list operations are written as.  Both operands bind as tightly as `not`'s one, so
+Prefix keywords taking two operands rather than operators like `+` and `-`: there is no symbol
+either is written with, and they are the last binary forms the IR writes as keywords — the list's
+and the hashmap's operations are calls.  Both operands bind as tightly as `not`'s one, so
 `min x y + 1` is the minimum plus one and `min (x + 1) y` takes parentheses to reach past the first
 operand.
 
@@ -546,7 +545,7 @@ rather than the parser's.  Unlike `<` and `<=` neither is polymorphic: a compari
 `bool` whatever it compared, where these hand back one of their operands.
 
 `min` and `max` are keywords, so neither is available as a variable name inside a DSL term;
-`var "min"` is the escape hatch, the same one `not` and `map` leave. -/
+`var "min"` is the escape hatch, the same one `not` and `new` leave. -/
 syntax :max &"min" lgtmExpr:max lgtmExpr:max : lgtmExpr
 
 syntax :max &"max" lgtmExpr:max lgtmExpr:max : lgtmExpr
@@ -629,7 +628,7 @@ it.  Nothing else does either — `Eval` has no rule for the form, so a use that
 no value, and `Eval.not_unreachable` is what a proof rules one out with.
 
 `unreachable` is a keyword, so it is not available as a variable name inside a DSL term;
-`var "unreachable"` is the escape hatch, the same one `none` and `toList` leave. -/
+`var "unreachable"` is the escape hatch, the same one `none` and `hashmap` leave. -/
 syntax :max &"unreachable" str " : " lgtmTy:max : lgtmExpr
 
 /-- `hashmap(string, int)` is the empty map from `string` to `int`.
@@ -684,18 +683,19 @@ operand now.
 A name that is the whole of the form can say which operation it is.  `List.map` is a list's mapping
 and nothing else, where `map` was a list's or a hashmap's according to the type inferred for its
 first operand — a reading the `Expression` a term denoted depended on, and the brackets of `m[k]`
-are now alone in having one.  `map` is left to the hashmap's mapping.
+are now alone in having one.  A hashmap's mapping is `Map.map(m, f)`, which says in its own name
+what the deduction used to work out.
 
 And the names cost nothing, where a keyword costs its name: `filter`, `length`, `reverse`, `sortOn`,
 `sortBy`, `findIndex` and `flatMap` are ordinary DSL variable names again, which as keywords they
-were not — `var "filter"` used to be the only way to reach one.  `map` is the one that stays a
-keyword, since the hashmap's mapping is still written with it.
+were not — `var "filter"` used to be the only way to reach one.  `map` and `toList` came back the
+same way when the hashmap's two operations were written as calls in their turn.
 
 There is no form of the grammar for any of the eight, which is what it costs for them to read as
 calls: `List.map(xs, f)` is the call form above over the dotted identifier `List.map`, since a
 keyword that is spelled as an identifier is one the identifier wins — so the eight names are told
 from a call of anything else where a name is read rather than where one is parsed, in
-`listOpOf?` and the call's case of `elabLgtmExprCore`.  What that costs in turn is those names as
+`namedOpOf?` and the call's case of `elabLgtmExprCore`.  What that costs in turn is those names as
 *callees*: `List.map(xs, f)` is the mapping whatever is declared, and a declaration named `List.map`
 is reachable only as `var "List.map"(xs, f)`.
 
@@ -715,9 +715,9 @@ not a list, which is what makes `List.length(xs) == 0` a comparison of two `int`
 element replaced by what `f` returned for it.  The function takes one parameter, so it is of type
 `(int) -> string` over a `list int`, and the result is a `list string` — the element type is the one
 thing a mapping over a list does *not* carry through.  Both the arity and what the mapping produces
-are the type checker's business rather than the parser's.  A hashmap's mapping is `map m f`, the
-keyword this form used to share, so a `map` over a list no longer type checks and
-`List.map(m, f)` over a hashmap does not either.
+are the type checker's business rather than the parser's.  A hashmap's mapping is `Map.map(m, f)`,
+the operation this form used to share a keyword with, so a `Map.map` over a list no longer type
+checks and `List.map(m, f)` over a hashmap does not either.
 
 `List.flatMap(xs, f)` is `f` applied to each element of `xs` and the lists that came back run
 together: one list per element, concatenated in the order the elements were in.  The function takes
@@ -764,36 +764,40 @@ ordering and so needs none.  That is what lets this sort a list of anything at a
 types `List.sortOn` could order by nothing.  Elements the comparison does not separate keep the
 order they were in, which is what `Eval` says of the form rather than anything here. -/
 
-/-- `map m f` is `m` with `f` applied to each of its bindings: a map from the same keys, each bound
-to what `f` returned for that key and the value it was bound to.
+/-! ### The hashmap operations
 
-The function takes the key as well as the value, so it is of type `(string, int) -> int` over a
-`hashmap string int`: two parameters where a list's mapping takes one.  Both the arity and what the
-mapping produces are the type checker's business rather than the parser's.
+The two are written as calls of names of their own — `Map.map(m, f)` and `Map.toList(m)` — where
+each used to be a prefix keyword: `map m f`, `toList m`.  What comes of the change is what came of
+it for the list's eight, in the same three pieces.  A call says where its operands end, so a
+function operand needs no parentheses of its own: `map m (fun (k : string) (v : int) => v + 1)` is
+`Map.map(m, fun (k : string) (v : int) => v + 1)`.  A name that is the whole of the form says which
+operation it is, which is what took the last deduction out of a mapping.  And the names cost
+nothing where a keyword cost its name: `map` and `toList` are ordinary DSL variable names again,
+where `var "map"` used to be the only way to reach one.
 
-A hashmap's mapping and nothing else, where this keyword used to be a list's as well and which of
-the two it was was read off the type inferred for its first operand.  A list's mapping is
-`List.map(xs, f)`, which says in its name what the deduction used to work out, so `map` is left
-with the one reading and a `map` over a list is a type error rather than another form.
+There is no form of the grammar for either, for the reason there is none for the list's eight:
+`Map.map(m, f)` is the call form above over the dotted identifier `Map.map`, so the two names are
+told from a call of anything else where a name is read rather than where one is parsed, in
+`namedOpOf?` and the call's case of `elabLgtmExprCore`.  What that costs is a *call* of a
+declaration named `Map.map`, which `var "Map.map"(m, f)` is the escape hatch for; `Map.map` with
+nothing after it is the field `map` read off a variable `Map`.
 
-The two operands bind as tightly as `not`'s one, so `map m f` and `map p.m g(1)` need no parentheses
-while a function written out does — a `fun` is the loosest form there is:
-`map m (fun (k : string) (v : int) => v + 1)`.
+`Map.map(m, f)` is `m` with `f` applied to each of its bindings: a map from the same keys, each
+bound to what `f` returned for that key and the value it was bound to.  The function takes the key
+as well as the value, so it is of type `(string, int) -> int` over a `hashmap string int`: two
+parameters where a list's mapping takes one.  Both the arity and what the mapping produces are the
+type checker's business rather than the parser's.
 
-`map` is a keyword, so it is not available as a variable name inside a DSL term; `var "map"` is the
-escape hatch, the same one `toList` and `new` leave. -/
-syntax :max &"map" lgtmExpr:max lgtmExpr:max : lgtmExpr
+A hashmap's mapping and nothing else, where the keyword it was written with used to be a list's as
+well and which of the two it was was read off the type inferred for its first operand.  A list's
+mapping is `List.map(xs, f)`, which says in its name what the deduction used to work out, so a
+`Map.map` over a list is a type error rather than another form.
 
-/-- `toList m` is the bindings of `m` as a list, one `tuple(k, v)` per binding, in the order the map
-carries them.
-
-A prefix keyword binding as tightly as application, so `toList m` is a lookup's operand away from
-`toList p.m` and `toList f(1)` and takes parentheses to reach further: `toList (m[k])` is not a map
-and does not type check, which is the type checker's business rather than the parser's.
-
-`toList` is a keyword, so it is not available as a variable name inside a DSL term; `var "toList"`
-is the escape hatch, the same one `map` and `hashmap` leave. -/
-syntax :max &"toList" lgtmExpr:max : lgtmExpr
+`Map.toList(m)` is the bindings of `m` as a list, one `tuple(k, v)` per binding, in the order the
+map carries them.  Its operand has to be a map, which is the type checker's business rather than the
+parser's: `Map.toList(m[k])` converts an option and does not check.  What comes back is an ordinary
+list, so the list's eight read it — `List.sortOn(Map.toList(m), f)` is how the bindings of a map are
+put in an order of one's own. -/
 
 /-- One binding of a hashmap update: the key, in brackets, and what to bind it to. -/
 public syntax lgtmKeyBinding := "[" lgtmExpr "]" " = " lgtmExpr
@@ -1135,16 +1139,17 @@ private meta def checkCallArity (ref : Syntax) (f : Expression) (arity : Nat) : 
     reportAt ref
       s!"'{name}' takes {d.parameters.length} argument(s), but {arity} are given here"
 
-/-- The list operation the name `name` is, if it is one of the eight: what it builds from one
+/-- The operation the name `name` is, if it is one of the ten written as a call of a name of its own
+— the list's eight under `List.` and the hashmap's two under `Map.`: what it builds from one
 operand, or what it builds from two.
 
 `List.map(xs, f)` is the call form over the dotted identifier `List.map`, since a keyword spelled as
-an identifier is one the identifier wins — so this is where the eight are told from a call of
+an identifier is one the identifier wins — so this is where the ten are told from a call of
 anything else, and the name is the whole of what tells them.  What that costs is a *call* of a
 declaration named `List.map`, which `var "List.map"(xs, f)` is the escape hatch for.  The name on its
 own is an identifier like any other: `List.map` with nothing after it is the field `map` read off a
-variable `List`, exactly as it was before the eight were written this way. -/
-private meta def listOpOf? (name : String) :
+variable `List`, exactly as it was before the ten were written this way. -/
+private meta def namedOpOf? (name : String) :
     Option ((Expression → Expression) ⊕ (Expression → Expression → Expression)) :=
   match name with
   | "List.reverse" => some (.inl .listReverse)
@@ -1155,6 +1160,8 @@ private meta def listOpOf? (name : String) :
   | "List.findIndex" => some (.inr .listFindIndex)
   | "List.sortOn" => some (.inr .listSortOn)
   | "List.sortBy" => some (.inr .listSortBy)
+  | "Map.map" => some (.inr .hashmapMap)
+  | "Map.toList" => some (.inl .hashmapToList)
   | _ => none
 
 /-- Record on the name that binds it the type a binder stands at.
@@ -1253,11 +1260,11 @@ meta partial def elabLgtmExprCore (ctx : Context) (stx : TSyntax `lgtmExpr) :
       let es ← elabList es.getElems
       return es.foldr (init := .lnil t) .lcons
   | `(lgtmExpr| $f($args,*)) => do
-      -- `List.map(xs, g)` and the seven other list operations are calls as far as the parser is
-      -- concerned, over names it reads as identifiers, so which of the two a call is is settled
-      -- here and by the name alone.
+      -- `List.map(xs, g)`, `Map.map(m, g)` and the eight other list and hashmap operations are
+      -- calls as far as the parser is concerned, over names it reads as identifiers, so which of
+      -- the two a call is is settled here and by the name alone.
       if let `(lgtmExpr| $n:ident) := f then
-        if let some op := listOpOf? n.getId.toString then
+        if let some op := namedOpOf? n.getId.toString then
           match op, args.getElems with
           | .inl mk, #[l] => return mk (← elabLgtmExpr ctx l)
           | .inr mk, #[l, g] => return mk (← elabLgtmExpr ctx l) (← elabLgtmExpr ctx g)
@@ -1328,8 +1335,6 @@ meta partial def elabLgtmExprCore (ctx : Context) (stx : TSyntax `lgtmExpr) :
       match ← inferredTy ctx m with
       | .list _ => return .listIndex m k
       | _ => return .hashmapGet m k
-  | `(lgtmExpr| map $m $f) => return .hashmapMap (← elabLgtmExpr ctx m) (← elabLgtmExpr ctx f)
-  | `(lgtmExpr| toList $m) => return .hashmapToList (← elabLgtmExpr ctx m)
   | `(lgtmExpr| { $m with $bs:lgtmKeyBinding,* }) => do
       let mut acc ← elabLgtmExpr ctx m
       for b in bs.getElems do

@@ -126,7 +126,7 @@ example :
       Expression.le (.min (.varRef "x") (.varRef "y")) (.max (.varRef "x") (.varRef "y")) :=
   rfl
 
--- A variable of either name takes the escape hatch, the way `map` and `toList` do.
+-- A variable of either name takes the escape hatch, the way `not` and `new` do.
 example : [lgtm| var"min"] = Expression.varRef "min" :=
   rfl
 
@@ -766,7 +766,7 @@ example :
 /-- error: a hashmap's mapping needs a hashmap, but its first operand has type list int -/
 #guard_msgs (error) in
 @[lgtm] def chkHashmapMapList(xs : list int) : list int :=
-  map xs (fun (x : int) => x)
+  Map.map(xs, fun (x : int) => x)
 
 -- The eight take the operands they take, and the count is this pass's business: the parser reads a
 -- call and a call takes any number of them.
@@ -1886,7 +1886,7 @@ example :
   rfl
 
 example :
-    [lgtm| (toList hashmap(string, int))[0]] =
+    [lgtm| Map.toList(hashmap(string, int))[0]] =
       Expression.listIndex (.hashmapToList (.hashmapEmpty .string .int)) (.intLit 0) :=
   rfl
 
@@ -2073,63 +2073,70 @@ example : [lgtm_ty| list tuple(string, int)] = Ty.list (.tuple [.string, .int]) 
 example : [lgtm_ty| hashmap tuple(string, int)int] = Ty.hashmap (.tuple [.string, .int]) .int :=
   rfl
 
--- A conversion is a prefix keyword binding as tightly as application, so it reads a lookup's
--- operand and takes parentheses to reach further.
-example : [lgtm| toList m] = Expression.hashmapToList (.varRef "m") :=
+-- A conversion is written as a call of a name of its own, so it binds and nests as a call does and
+-- whatever its operand is needs no parentheses to be told from what follows.
+example : [lgtm| Map.toList(m)] = Expression.hashmapToList (.varRef "m") :=
   rfl
 
-example : [lgtm| toList p.m] = Expression.hashmapToList (.structGet (.varRef "p") "m") :=
+example : [lgtm| Map.toList(p.m)] = Expression.hashmapToList (.structGet (.varRef "p") "m") :=
   rfl
 
-example : [lgtm| toList f(1)] = Expression.hashmapToList (.app (.varRef "f") [.intLit 1]) :=
-  rfl
-
-example :
-    [lgtm| toList hashmap(string, int)] = Expression.hashmapToList (.hashmapEmpty .string .int) :=
+example : [lgtm| Map.toList(f(1))] = Expression.hashmapToList (.app (.varRef "f") [.intLit 1]) :=
   rfl
 
 example :
-    [lgtm| toList({m with [k] = 1})] =
+    [lgtm| Map.toList(hashmap(string, int))] =
+      Expression.hashmapToList (.hashmapEmpty .string .int) :=
+  rfl
+
+example :
+    [lgtm| Map.toList({m with [k] = 1})] =
       Expression.hashmapToList (.hashmapPut (.varRef "m") (.varRef "k") (.intLit 1)) :=
   rfl
 
 -- And what it produces is an ordinary list operand: `List.reverse` reads one, a cons extends one,
 -- and a comparison against the empty list is what asking whether a map binds anything comes to.
-example : [lgtm| List.reverse(toList m)] = Expression.listReverse (.hashmapToList (.varRef "m")) :=
+example :
+    [lgtm| List.reverse(Map.toList(m))] =
+      Expression.listReverse (.hashmapToList (.varRef "m")) :=
   rfl
 
 example :
-    [lgtm| toList m == [ : tuple(string, int)]] =
+    [lgtm| Map.toList(m) == [ : tuple(string, int)]] =
       Expression.equals (.hashmapToList (.varRef "m")) (.lnil (.tuple [.string, .int])) :=
   rfl
 
--- `toList` is a keyword, so it is no variable name inside a DSL term; outside one it is an ordinary
--- Lean identifier, which declaring it with `&` is what preserves.
+-- `toList` is no keyword, so `var` is not needed to reach a variable of the name — though it still
+-- reaches one, the way it reaches any other.
 example : [lgtm| var"toList"] = Expression.varRef "toList" :=
   rfl
 
--- A mapping over a hashmap is the prefix keyword `map`, with two operands binding as tightly as
--- `toList`'s one.  It is the whole of what the keyword is now: a list's mapping is `List.map`, so
--- there is nothing a type has to say about which of the two a term is, and an operand that carries
--- no type is a hashmap's mapping like any other.
+example : [lgtm| toList] = Expression.varRef "toList" :=
+  rfl
+
+-- A mapping over a hashmap is `Map.map(m, f)`, a call of a name of its own the way `List.map` is.
+-- The name is the whole of what says which of the two mappings a term is, so there is nothing a
+-- type has to say about it and an operand that carries no type is a hashmap's mapping like any
+-- other.
 example :
-    [lgtm| map hashmap(string, int)f] =
+    [lgtm| Map.map(hashmap(string, int), f)] =
       Expression.hashmapMap (.hashmapEmpty .string .int) (.varRef "f") :=
   rfl
 
 example :
-    [lgtm| map ({hashmap(string, int) with ["a"] = 1})g(1)] =
+    [lgtm| Map.map({hashmap(string, int) with ["a"] = 1}, g(1))] =
       Expression.hashmapMap (.hashmapPut (.hashmapEmpty .string .int) (.stringLit "a") (.intLit 1))
         (.app (.varRef "g") [.intLit 1]) :=
   rfl
 
--- A function written out is the loosest form there is, so it takes the parentheses an operand at
--- that level needs — and the key comes before the value, which is the order the parameters go in.
-example : [lgtm| map hashmap(string, int) (fun (k : string) (v : int) => v + 1)]
+-- A function written out needs no parentheses of its own, since the comma or the closing
+-- parenthesis is what ends an operand — and the key comes before the value, which is the order the
+-- parameters go in.
+example : [lgtm| Map.map(hashmap(string, int), fun (k : string) (v : int) => v + 1)]
     = Expression.hashmapMap (.hashmapEmpty .string .int)
         (.lam [("k", .string), ("v", .int)] (.plus (.varRef "v") (.intLit 1))) := rfl
 
-example : [lgtm| map hashmap(string, int) (fun (k : string) (v : int) => k)]
+example : [lgtm| Map.map(hashmap(string, int), fun (k : string) (v : int) => k)]
     = Expression.hashmapMap (.hashmapEmpty .string .int)
         (.lam [("k", .string), ("v", .int)] (.varRef "k")) := rfl
 
@@ -2137,24 +2144,46 @@ example : [lgtm| map hashmap(string, int) (fun (k : string) (v : int) => k)]
 -- mapping, and a conversion.  The lookup is read by the type of what it is given, which is the one
 -- reading left that a type decides.
 example :
-    [lgtm| (map hashmap(string, int)f)[k]] =
+    [lgtm| Map.map(hashmap(string, int), f)[k]] =
       Expression.hashmapGet (.hashmapMap (.hashmapEmpty .string .int) (.varRef "f")) (.varRef "k") :=
   rfl
 
 example :
-    [lgtm| {map hashmap(string, int)f with [k] = 1}] =
+    [lgtm| {Map.map(hashmap(string, int), f) with [k] = 1}] =
       Expression.hashmapPut (.hashmapMap (.hashmapEmpty .string .int) (.varRef "f")) (.varRef "k")
         (.intLit 1) :=
   rfl
 
 example :
-    [lgtm| map (map hashmap(string, int)f)g] =
+    [lgtm| Map.map(Map.map(hashmap(string, int), f), g)] =
       Expression.hashmapMap (.hashmapMap (.hashmapEmpty .string .int) (.varRef "f")) (.varRef "g") :=
   rfl
 
 example :
-    [lgtm| toList(map hashmap(string, int)f)] =
+    [lgtm| Map.toList(Map.map(hashmap(string, int), f))] =
       Expression.hashmapToList (.hashmapMap (.hashmapEmpty .string .int) (.varRef "f")) :=
+  rfl
+
+-- How many operands each takes is this pass's business rather than the parser's, exactly as it is
+-- for the list's eight: the parser reads a call and a call takes any number of them.
+/-- error: 'Map.map' takes 2 argument(s), but 1 are given here -/
+#guard_msgs (error) in
+@[lgtm] def chkHashmapMapArity(m : hashmap string int) : hashmap string int :=
+  Map.map(m)
+
+/-- error: 'Map.toList' takes 1 argument(s), but 2 are given here -/
+#guard_msgs (error) in
+@[lgtm] def chkToListArity(m : hashmap string int) : list tuple(string, int) :=
+  Map.toList(m, m)
+
+-- What the two cost is a call of a name of their own.  The name on its own is a dotted identifier
+-- like any other — a field read, since nothing declares `Map.map` — and `var` is what reaches a
+-- declaration that has taken the name.
+example : [lgtm| Map.map] = Expression.structGet (.varRef "Map") "map" :=
+  rfl
+
+example : [lgtm| var"Map.map"(m, f)] =
+    Expression.app (.varRef "Map.map") [.varRef "m", .varRef "f"] :=
   rfl
 
 -- The other thing there is to map over is a list, and that mapping is a name of its own: whatever
@@ -2212,19 +2241,22 @@ example :
 -- A conversion produces a list of tuples, which is a list like any other, so the mapping over one
 -- is the list's and says so in its name where it used to be deduced.
 example :
-    [lgtm| List.map(toList hashmap(string, int), f)] =
+    [lgtm| List.map(Map.toList(hashmap(string, int)), f)] =
       Expression.listMap (.hashmapToList (.hashmapEmpty .string .int)) (.varRef "f") :=
   rfl
 
 -- A hashmap's mapping over a list, and a list's over a hashmap, are both type errors now, where the
 -- one keyword used to read either as what its operand was.
-#guard !(({ bumpAll with body := [lgtm| map xs (fun (x : int) => x + 1)] }
+#guard !(({ bumpAll with body := [lgtm| Map.map(xs, fun (x : int) => x + 1)] }
   : FuncDecl).check {} []).isOk
 
--- `map` is a keyword, so it is no variable name inside a DSL term; outside one it is an ordinary
--- Lean identifier, which declaring it with `&` is what preserves.  `list` is one as the keyword of a
--- list type, and takes the same escape hatch.
+-- `map` is no keyword, so `var` is not needed to reach a variable of the name, though it still
+-- reaches one.  `list` *is* one, as the keyword of a list type, and has nothing but the escape
+-- hatch.
 example : [lgtm| var"map"] = Expression.varRef "map" :=
+  rfl
+
+example : [lgtm| map] = Expression.varRef "map" :=
   rfl
 
 example : [lgtm| var"list"] = Expression.varRef "list" :=
@@ -2296,7 +2328,7 @@ example :
   rfl
 
 example :
-    [lgtm| List.flatMap(toList m, f)] =
+    [lgtm| List.flatMap(Map.toList(m), f)] =
       Expression.listFlatMap (.hashmapToList (.varRef "m")) (.varRef "f") :=
   rfl
 
@@ -2345,7 +2377,7 @@ example :
   rfl
 
 example :
-    [lgtm| List.filter(toList m, f)] =
+    [lgtm| List.filter(Map.toList(m), f)] =
       Expression.listFilter (.hashmapToList (.varRef "m")) (.varRef "f") :=
   rfl
 
@@ -2414,7 +2446,7 @@ example :
   rfl
 
 example :
-    [lgtm| List.findIndex(toList m, f)] =
+    [lgtm| List.findIndex(Map.toList(m), f)] =
       Expression.listFindIndex (.hashmapToList (.varRef "m")) (.varRef "f") :=
   rfl
 
@@ -2497,7 +2529,7 @@ example :
   rfl
 
 example :
-    [lgtm| List.sortOn(toList m, f)] = Expression.listSortOn (.hashmapToList (.varRef "m")) (.varRef "f") :=
+    [lgtm| List.sortOn(Map.toList(m), f)] = Expression.listSortOn (.hashmapToList (.varRef "m")) (.varRef "f") :=
   rfl
 
 -- And of `sortOn`.
@@ -2574,7 +2606,7 @@ example :
   rfl
 
 example :
-    [lgtm| List.sortBy(toList m, f)] = Expression.listSortBy (.hashmapToList (.varRef "m")) (.varRef "f") :=
+    [lgtm| List.sortBy(Map.toList(m), f)] = Expression.listSortBy (.hashmapToList (.varRef "m")) (.varRef "f") :=
   rfl
 
 -- And of `sortBy`, the last of the eight.
@@ -2638,10 +2670,10 @@ which is what an option result is for. -/
 
 /-- Every value of `m` with one added to it, the keys left as they were.  The function takes the key
 as well as the value, so its parameters are the map's two types in that order.  This is the shape
-real code writes a hashmap's mapping in: the type declared for the parameter is what the keyword is
-read by, where a fragment needs an operand carrying its own type. -/
+real code writes a hashmap's mapping in: the type declared for the parameter is what the operand is
+held to, where the name is what says the mapping is a hashmap's at all. -/
 @[lgtm] def bump (m : hashmap string int) : hashmap string int :=
-  map m (fun (k : string) (v : int) => v + 1)
+  Map.map(m, fun (k : string) (v : int) => v + 1)
 
 #guard (bump.check {} []).isOk
 
@@ -2653,18 +2685,18 @@ example :
 
 #guard !(({ bump with resultType := [lgtm_ty| hashmap string string] } : FuncDecl).check {} []).isOk
 
--- The parameters go in the map's two types' order, and the mapping being read as a hashmap's is
--- what holds them to it: the swapped pair is reported against the types the map has.
+-- The parameters go in the map's two types' order, and the name saying the mapping is a hashmap's
+-- is what holds them to it: the swapped pair is reported against the types the map has.
 /-- error: a hashmap's mapping over a hashmap string int needs a function taking (string, int), but this one takes (int, string) -/
 #guard_msgs (error) in
 @[lgtm] def chkBumpSwapped(m : hashmap string int) : hashmap string int :=
-  map m (fun (v : int) (k : string) => v + 1)
+  Map.map(m, fun (v : int) (k : string) => v + 1)
 
 -- A mapping is what makes the value type the one thing about a map that can change, since the keys
 -- it hands back are the ones it was given: a map to `string` comes out of a map to `int` and the
 -- declaration says so.
 @[lgtm] def keysOf as"keys-of"(m : hashmap string int) : hashmap string string :=
-  map m (fun (k : string) (v : int) => k)
+  Map.map(m, fun (k : string) (v : int) => k)
 
 #guard (keysOf.check {} []).isOk
 
@@ -2674,10 +2706,10 @@ example :
   rfl
 
 /-- A mapping over a `let`, which is the other place a declaration's operands get a type: the type
-the name is bound at is what the keyword is read by, exactly as a parameter's is. -/
+the name is bound at is what the operand is held to, exactly as a parameter's is. -/
 @[lgtm] def bumpNew as"bump-new"(k : string) : hashmap string int :=
   let m := { hashmap(string, int) with [k] = 1 };
-  map m (fun (k : string) (v : int) => v + 1)
+  Map.map(m, fun (k : string) (v : int) => v + 1)
 
 #guard (bumpNew.check {} []).isOk
 
@@ -2838,9 +2870,9 @@ into one. -/
             FuncDecl).check
         {} []).isOk
 
-/-- The bindings of a map as a list of pairs, which is the type `toList` gives one: the form a
+/-- The bindings of a map as a list of pairs, which is the type `Map.toList` gives one: the form a
 `tuple` is in the IR for. -/
-@[lgtm] def bindings(m : hashmap string int) : list tuple(string, int) := toList m
+@[lgtm] def bindings(m : hashmap string int) : list tuple(string, int) := Map.toList(m)
 
 #guard (bindings.check {} []).isOk
 
