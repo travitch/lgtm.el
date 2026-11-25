@@ -158,6 +158,71 @@ The MANAGER is required to get information about comments. -/
   let allComments := List.flatMap(threads, fun (thread : struct CommentThread) => CommentThread.linearize(manager.topLevelThreads, manager, thread));
   List.filter(allComments, fun (c : struct Comment) => not Comment.isPersistedToServer(c))
 
+@[lgtm, forward] def registerServerCommentIds (comments : list (struct Comment)) (state0 : struct CommentThreads) : struct CommentThreads
+
+@[lgtm] def registerServerCommentIds (comments : list (struct Comment)) (state0 : struct CommentThreads) : struct CommentThreads :=
+  match comments with
+    | [] => state0
+    | comment :: rest =>
+      let treeNode := new CommentThread { value = comment.ref, children = [:struct CommentRef] };
+      let serverId := match comment.backendId with
+        | none => (unreachable "Comments being assembled into threads must have server ids" : struct ServerId)
+        | some(sid) => sid;
+      let state1 := { state0 with commentTreeNodes = { state0.commentTreeNodes with [comment.ref] = treeNode }
+                                , serverCommentIds = { state0.serverCommentIds with [serverId] = comment.ref }
+                    };
+      registerServerCommentIds(rest, state1)
+
+@[lgtm] def CommentThread.addChild (tree : struct CommentThread) (child : struct CommentRef) : struct CommentThread :=
+  new CommentThread { value = tree.value, children = child :: tree.children }
+
+@[lgtm, forward] def linkReplies (serverCommentIds : hashmap (struct ServerId) (struct CommentRef)) (comments : list (struct Comment)) (state0 : struct CommentThreads) : struct CommentThreads
+
+@[lgtm] def linkReplies (serverCommentIds : hashmap (struct ServerId) (struct CommentRef)) (comments : list (struct Comment)) (state0 : struct CommentThreads) : struct CommentThreads :=
+  match comments with
+    | [] => state0
+    | comment :: rest =>
+      match comment.parent with
+        | none =>
+          let threadLoc := CommentLocation.asThreadLocation(comment.location);
+          let newRoots := match state0.locationRoots[threadLoc] with
+            | none => { state0.locationRoots with [threadLoc] = [comment.ref : struct CommentRef] }
+            | some(refs) => { state0.locationRoots with [threadLoc] = comment.ref :: refs };
+          let state1 := { state0 with locationRoots = newRoots };
+          linkReplies(serverCommentIds, rest, state1)
+        | some(parentId) =>
+          let parentNodeRef := match serverCommentIds[parentId] with
+            | none => (unreachable "Parent nodes must have their server ids registered" : struct CommentRef)
+            | some(ref) => ref;
+          let parentTreeNode := match state0.commentTreeNodes[parentNodeRef] with
+            | none => (unreachable "All tree nodes must be registered in the tree node map" : struct CommentThread)
+            | some(node) => node;
+          let state1 := { state0 with commentTreeNodes = { state0.commentTreeNodes with [parentNodeRef] = CommentThread.addChild(parentTreeNode, comment.ref) } };
+          linkReplies(serverCommentIds, rest, state1)
+
+@[lgtm] def bootstrapCommentTrees (comments : list (struct Comment)) (state0 : struct CommentThreads) : struct CommentThreads :=
+  let state1 := registerServerCommentIds(comments, state0);
+  linkReplies(state1.serverCommentIds, comments, state1)
+
+/-- Assemble a list of COMMENTS into their respective threads.
+
+This creates trees of comments with each tree rooted at a comment with
+a known location.  All of the comments must be in the same file or all
+be top-level comments.
+
+Note that this function is only used when receiving new comments from the
+server.  In that context, all of the comments should have a backend id.
+We use that when constructing the serverCommentIds map.  Comments created
+interactively are added to the tree separately (but even then they have a
+backend id since we only add them to the tree after we get the id from the
+server). -/
+@[lgtm] def assembleCommentTrees (comments : list (struct Comment)) : struct CommentThreads :=
+  let emptyState := new CommentThreads { commentTreeNodes = hashmap(struct CommentRef, struct CommentThread)
+                                       , serverCommentIds = hashmap(struct ServerId, struct CommentRef)
+                                       , locationRoots = hashmap(inductive ThreadLocation, list (struct CommentRef))
+                                       };
+  bootstrapCommentTrees(comments, emptyState)
+
 def Model.CommentThreads.funcDecls : List FuncDecl :=
   [ CommentThreads.isEmpty
   , CommentThreads.commentCount
@@ -169,8 +234,13 @@ def Model.CommentThreads.funcDecls : List FuncDecl :=
   , CommentThreads.previousThread
   , CommentThreads.nextCommentInThread
   , CommentThreads.previousCommentInThread
+  , CommentThread.addChild
   , CommentThread.linearize
   , CommentManager.topLevelUnpublishedComments
+  , assembleCommentTrees
+  , bootstrapCommentTrees
+  , registerServerCommentIds
+  , linkReplies
   ]
 
 end
