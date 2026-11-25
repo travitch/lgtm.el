@@ -168,8 +168,8 @@ The MANAGER is required to get information about comments. -/
       let serverId := match comment.backendId with
         | none => (unreachable "Comments being assembled into threads must have server ids" : struct ServerId)
         | some(sid) => sid;
-      let state1 := { state0 with commentTreeNodes = { state0.commentTreeNodes with [comment.ref] = treeNode }
-                                , serverCommentIds = { state0.serverCommentIds with [serverId] = comment.ref }
+      let state1 := { state0 with commentTreeNodes = Map.insert(state0.commentTreeNodes, comment.ref, treeNode)
+                                , serverCommentIds = Map.insert(state0.serverCommentIds, serverId, comment.ref)
                     };
       registerServerCommentIds(rest, state1)
 
@@ -186,8 +186,8 @@ The MANAGER is required to get information about comments. -/
         | none =>
           let threadLoc := CommentLocation.asThreadLocation(comment.location);
           let newRoots := match state0.locationRoots[threadLoc] with
-            | none => { state0.locationRoots with [threadLoc] = [comment.ref : struct CommentRef] }
-            | some(refs) => { state0.locationRoots with [threadLoc] = comment.ref :: refs };
+            | none => Map.insert(state0.locationRoots, threadLoc, [comment.ref : struct CommentRef])
+            | some(refs) => Map.insert(state0.locationRoots, threadLoc, comment.ref :: refs);
           let state1 := { state0 with locationRoots = newRoots };
           linkReplies(serverCommentIds, rest, state1)
         | some(parentId) =>
@@ -197,7 +197,7 @@ The MANAGER is required to get information about comments. -/
           let parentTreeNode := match state0.commentTreeNodes[parentNodeRef] with
             | none => (unreachable "All tree nodes must be registered in the tree node map" : struct CommentThread)
             | some(node) => node;
-          let state1 := { state0 with commentTreeNodes = { state0.commentTreeNodes with [parentNodeRef] = CommentThread.addChild(parentTreeNode, comment.ref) } };
+          let state1 := { state0 with commentTreeNodes = Map.insert(state0.commentTreeNodes, parentNodeRef, CommentThread.addChild(parentTreeNode, comment.ref)) };
           linkReplies(serverCommentIds, rest, state1)
 
 @[lgtm] def bootstrapCommentTrees (comments : list (struct Comment)) (state0 : struct CommentThreads) : struct CommentThreads :=

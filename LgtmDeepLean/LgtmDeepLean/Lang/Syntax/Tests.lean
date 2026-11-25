@@ -1861,46 +1861,40 @@ example :
         (.varRef "x") :=
   rfl
 
--- An update names its keys in brackets and is one `hashmapPut` apiece, applied left to right, so
--- writing two is the same as nesting two.
+-- An insertion is a call of `Map.insert` over the map, the key and the value, so binding two keys
+-- is two calls nested.
 example :
-    [lgtm| {m with [k] = 1}] = Expression.hashmapPut (.varRef "m") (.varRef "k") (.intLit 1) :=
+    [lgtm| Map.insert(m, k, 1)] =
+      Expression.hashmapPut (.varRef "m") (.varRef "k") (.intLit 1) :=
   rfl
 
 example :
-    [lgtm| {m with ["a"] = 1, ["b"] = 2}] =
+    [lgtm| Map.insert(Map.insert(m, "a", 1), "b", 2)] =
       Expression.hashmapPut (.hashmapPut (.varRef "m") (.stringLit "a") (.intLit 1))
         (.stringLit "b") (.intLit 2) :=
   rfl
 
 example :
-    [lgtm| {{m with ["a"] = 1} with ["b"] = 2}] =
-      Expression.hashmapPut (.hashmapPut (.varRef "m") (.stringLit "a") (.intLit 1))
-        (.stringLit "b") (.intLit 2) :=
-  rfl
-
-example :
-    [lgtm| {hashmap(string, int) with ["a"] = 1}] =
+    [lgtm| Map.insert(hashmap(string, int), "a", 1)] =
       Expression.hashmapPut (.hashmapEmpty .string .int) (.stringLit "a") (.intLit 1) :=
   rfl
 
 example :
-    [lgtm| {m with [k] = x + 1}] =
+    [lgtm| Map.insert(m, k, x + 1)] =
       Expression.hashmapPut (.varRef "m") (.varRef "k") (.plus (.varRef "x") (.intLit 1)) :=
   rfl
 
--- The brackets are the whole of what tells a map update from a struct update — a field is a name
--- and a key is an expression — so the two forms never meet and `{ p with }` is the struct update it
--- has always been.
+-- A `{ ... with ... }` is a struct update and nothing else, now that an insertion is written as a
+-- call: `{ p with }` is the struct update it has always been and so is every other.
 example : [lgtm| {p with x = 1}] = Expression.structUpdate (.varRef "p") [("x", .intLit 1)] :=
   rfl
 
 example : [lgtm| {p with }] = Expression.structUpdate (.varRef "p") [] :=
   rfl
 
--- An update is an operand like any other, so a lookup reads one with no parentheses.
+-- An insertion is an operand like any other, so a lookup reads one with no parentheses.
 example :
-    [lgtm| {m with ["a"] = 1}["a"]] =
+    [lgtm| Map.insert(m, "a", 1)["a"]] =
       Expression.hashmapGet (.hashmapPut (.varRef "m") (.stringLit "a") (.intLit 1))
         (.stringLit "a") :=
   rfl
@@ -2119,6 +2113,29 @@ example : [lgtm_ty| list tuple(string, int)] = Ty.list (.tuple [.string, .int]) 
 example : [lgtm_ty| hashmap tuple(string, int)int] = Ty.hashmap (.tuple [.string, .int]) .int :=
   rfl
 
+-- An insertion is written as a call of a name of its own, and it is the one hashmap operation taking
+-- three operands: the map, the key and the value, each an expression needing no parentheses.
+example :
+    [lgtm| Map.insert(p.m, f(1), x + 1)] =
+      Expression.hashmapPut (.structGet (.varRef "p") "m") (.app (.varRef "f") [.intLit 1])
+        (.plus (.varRef "x") (.intLit 1)) :=
+  rfl
+
+/-- error: 'Map.insert' takes 3 argument(s), but 2 are given here -/
+#guard_msgs (error) in
+@[lgtm] def chkInsertArity(m : hashmap string int)(k : string) : hashmap string int :=
+  Map.insert(m, k)
+
+-- What it costs is a call of the name, the way `Map.map` costs one: the name on its own is a field
+-- read, since nothing declares `Map.insert`, and `var` is what reaches a declaration that has taken
+-- it.
+example : [lgtm| Map.insert] = Expression.structGet (.varRef "Map") "insert" :=
+  rfl
+
+example : [lgtm| var"Map.insert"(m, k, v)] =
+    Expression.app (.varRef "Map.insert") [.varRef "m", .varRef "k", .varRef "v"] :=
+  rfl
+
 -- A conversion is written as a call of a name of its own, so it binds and nests as a call does and
 -- whatever its operand is needs no parentheses to be told from what follows.
 example : [lgtm| Map.toList(m)] = Expression.hashmapToList (.varRef "m") :=
@@ -2136,7 +2153,7 @@ example :
   rfl
 
 example :
-    [lgtm| Map.toList({m with [k] = 1})] =
+    [lgtm| Map.toList(Map.insert(m, k, 1))] =
       Expression.hashmapToList (.hashmapPut (.varRef "m") (.varRef "k") (.intLit 1)) :=
   rfl
 
@@ -2170,7 +2187,7 @@ example :
   rfl
 
 example :
-    [lgtm| Map.map({hashmap(string, int) with ["a"] = 1}, g(1))] =
+    [lgtm| Map.map(Map.insert(hashmap(string, int), "a", 1), g(1))] =
       Expression.hashmapMap (.hashmapPut (.hashmapEmpty .string .int) (.stringLit "a") (.intLit 1))
         (.app (.varRef "g") [.intLit 1]) :=
   rfl
@@ -2186,16 +2203,16 @@ example : [lgtm| Map.map(hashmap(string, int), fun (k : string) (v : int) => k)]
     = Expression.hashmapMap (.hashmapEmpty .string .int)
         (.lam [("k", .string), ("v", .int)] (.varRef "k")) := rfl
 
--- What it produces is a map, so every form that reads one reads this: a lookup, an update, another
--- mapping, and a conversion.  The lookup is read by the type of what it is given, which is the one
--- reading left that a type decides.
+-- What it produces is a map, so every form that reads one reads this: a lookup, an insertion,
+-- another mapping, and a conversion.  The lookup is read by the type of what it is given, which is
+-- the one reading left that a type decides.
 example :
     [lgtm| Map.map(hashmap(string, int), f)[k]] =
       Expression.hashmapGet (.hashmapMap (.hashmapEmpty .string .int) (.varRef "f")) (.varRef "k") :=
   rfl
 
 example :
-    [lgtm| {Map.map(hashmap(string, int), f) with [k] = 1}] =
+    [lgtm| Map.insert(Map.map(hashmap(string, int), f), k, 1)] =
       Expression.hashmapPut (.hashmapMap (.hashmapEmpty .string .int) (.varRef "f")) (.varRef "k")
         (.intLit 1) :=
   rfl
@@ -2692,11 +2709,12 @@ place the annotations are all there is to go on. -/
 
 /-- `m` with `k` bound to `v`, which is the other half: a binding put into a map rather than read
 out of one. -/
-@[lgtm] def bind(m : hashmap string int)(k : string)(v : int) : hashmap string int := {m with [k] = v}
+@[lgtm] def bind(m : hashmap string int)(k : string)(v : int) : hashmap string int :=
+  Map.insert(m, k, v)
 
 #guard (bind.check {} []).isOk
 
-#guard !(({ bind with body := [lgtm| {m with [v] = k}] } : FuncDecl).check {} []).isOk
+#guard !(({ bind with body := [lgtm| Map.insert(m, v, k)] } : FuncDecl).check {} []).isOk
 
 #guard !(({ bind with resultType := [lgtm_ty| hashmap string string] } : FuncDecl).check {} []).isOk
 
@@ -2754,7 +2772,7 @@ example :
 /-- A mapping over a `let`, which is the other place a declaration's operands get a type: the type
 the name is bound at is what the operand is held to, exactly as a parameter's is. -/
 @[lgtm] def bumpNew as"bump-new"(k : string) : hashmap string int :=
-  let m := { hashmap(string, int) with [k] = 1 };
+  let m := Map.insert(hashmap(string, int), k, 1);
   Map.map(m, fun (k : string) (v : int) => v + 1)
 
 #guard (bumpNew.check {} []).isOk

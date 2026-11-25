@@ -77,8 +77,8 @@ nothing either: the commands below lead with `@[lgtm]`, which is one token of it
 something `lgtm`.
 
 The list, hashmap and `int` operations are written as calls of names of their own —
-`List.map(xs, f)`, `List.length(xs)`, `Map.map(m, f)`, `Map.toList(m)`, `Comparable.min(a, b)`,
-`Comparable.max(a, b)` — and those names are no keywords at all: a
+`List.map(xs, f)`, `List.length(xs)`, `Map.insert(m, k, v)`, `Map.map(m, f)`, `Map.toList(m)`,
+`Comparable.min(a, b)`, `Comparable.max(a, b)` — and those names are no keywords at all: a
 keyword spelled as an identifier is one the identifier wins, so each of them is the call form over a
 dotted identifier and the name is read where names are resolved rather than where tokens are parsed
 (see the notes on them below).  What they cost is narrower than what a keyword costs, and it is not
@@ -475,13 +475,14 @@ half the value does not say: an except relates two types and either value pins e
 them.
 
 The five hashmap forms are `hashmap(string, int)`, `m[k]` — the brackets again, read as a lookup for
-everything that is not a list — `{ m with [k] = v }`, `Map.map(m, f)` and `Map.toList(m)`.  The
-third is the shape a struct update is written in, and the brackets are what tell the two apart: a
-key is an expression where a field is a name.  The last two are written as calls of names of their
-own, the way the list operations are and for the same reasons, and `Map.` is what their names say
-where `List.` is what the list's say: a mapping over a hashmap is `Map.map(m, f)` and nothing else,
-where it used to be the keyword `map` over either a list or a hashmap and which of the two was read
-off the type inferred for its first operand.
+everything that is not a list — `Map.insert(m, k, v)`, `Map.map(m, f)` and `Map.toList(m)`.  The
+last three are written as calls of names of their own, the way the list operations are and for the
+same reasons, and `Map.` is what their names say where `List.` is what the list's say: a mapping
+over a hashmap is `Map.map(m, f)` and nothing else, where it used to be the keyword `map` over
+either a list or a hashmap and which of the two was read off the type inferred for its first
+operand.  An insertion was written `{ m with [k] = v }`, the shape a struct update is written in,
+which is a shape nothing of a hashmap takes now: a `{ ... with ... }` is a struct update and only
+that.
 
 The two tuple forms are `tuple(1, "a")` and `t.0`.  The first is written the way the *type*
 `tuple(int, string)` is, with its elements in one comma-separated group; the second is `p.x` with an
@@ -548,7 +549,11 @@ syntax :max &"new" str "{" (ident " = " lgtmExpr),* "}" : lgtmExpr
 instead. -/
 syntax :max lgtmExpr:max noWs "." noWs ident : lgtmExpr
 
-/-- `{ p with x = 1, y = 2 }` is `p` with those fields rebound and the rest left alone. -/
+/-- `{ p with x = 1, y = 2 }` is `p` with those fields rebound and the rest left alone.
+
+The one reading a `{ ... with ... }` has: a hashmap's insertion used to be written in the same shape
+with its keys in brackets, and is `Map.insert(m, k, v)` now, so there is no term the two could be
+told apart by anymore and none that needs it. -/
 syntax :max "{" lgtmExpr " with " (ident " = " lgtmExpr),* "}" : lgtmExpr
 
 /-- `new Color.Rgb(255, 0, 0)` applies the constructor `Rgb` of the inductive type `Color`, and
@@ -753,21 +758,36 @@ order they were in, which is what `Eval` says of the form rather than anything h
 
 /-! ### The hashmap operations
 
-The two are written as calls of names of their own — `Map.map(m, f)` and `Map.toList(m)` — where
-each used to be a prefix keyword: `map m f`, `toList m`.  What comes of the change is what came of
-it for the list's eight, in the same three pieces.  A call says where its operands end, so a
-function operand needs no parentheses of its own: `map m (fun (k : string) (v : int) => v + 1)` is
-`Map.map(m, fun (k : string) (v : int) => v + 1)`.  A name that is the whole of the form says which
-operation it is, which is what took the last deduction out of a mapping.  And the names cost
-nothing where a keyword cost its name: `map` and `toList` are ordinary DSL variable names again,
-where `var "map"` used to be the only way to reach one.
+The three are written as calls of names of their own — `Map.insert(m, k, v)`, `Map.map(m, f)` and
+`Map.toList(m)` — where each used to be a form of the grammar: `{ m with [k] = v }` for the first,
+and the prefix keywords `map m f` and `toList m` for the other two.  What comes of the change is
+what came of it for the list's eight, in the same three pieces.  A call says where its operands end,
+so a function operand needs no parentheses of its own:
+`map m (fun (k : string) (v : int) => v + 1)` is `Map.map(m, fun (k : string) (v : int) => v + 1)`.
+A name that is the whole of the form says which operation it is, which is what took the last
+deduction out of a mapping.  And the names cost nothing where a keyword cost its name: `map` and
+`toList` are ordinary DSL variable names again, where `var "map"` used to be the only way to reach
+one.
 
-There is no form of the grammar for either, for the reason there is none for the list's eight:
-`Map.map(m, f)` is the call form above over the dotted identifier `Map.map`, so the two names are
+An insertion is the one of the three whose old spelling was no keyword but a shape — the one a
+struct update is written in, told from it by the brackets a key took where a field is a name.  What
+the call gives back there is the shape itself: a `{ ... with ... }` is a struct update and only
+that, so there is nothing for the brackets to decide and no update that could mix the two.
+
+There is no form of the grammar for any of the three, for the reason there is none for the list's
+eight: `Map.map(m, f)` is the call form above over the dotted identifier `Map.map`, so the names are
 told from a call of anything else where a name is read rather than where one is parsed, in
 `namedOpOf?` and the call's case of `elabLgtmExprCore`.  What that costs is a *call* of a
 declaration named `Map.map`, which `var "Map.map"(m, f)` is the escape hatch for; `Map.map` with
 nothing after it is the field `map` read off a variable `Map`.
+
+`Map.insert(m, k, v)` is `m` with `k` bound to `v`, and any previous binding for `k` dropped.  Three
+operands where the other two take fewer, and the only hashmap operation taking more than one: the
+key and the value are expressions like any other, so `Map.insert(m, k, v)[k]` is the value just
+bound and `Map.insert(Map.insert(m, a, 1), b, 2)` is the two insertions
+`{ m with [a] = 1, [b] = 2 }` used to be one form of.  The key must be of the map's key type and the
+value of its value type, and a key must be of a type that can be compared, which is the type
+checker's business rather than the parser's.
 
 `Map.map(m, f)` is `m` with `f` applied to each of its bindings: a map from the same keys, each
 bound to what `f` returned for that key and the value it was bound to.  The function takes the key
@@ -809,21 +829,6 @@ operands must be `int`s and what comes out is an `int`, which is the type checke
 than the parser's.  Unlike `<` and `<=` neither is polymorphic — hence `Comparable.` rather than a
 type's name: a comparison produces a `bool` whatever it compared, where these hand back one of their
 operands and so can only hand back the one type they were given. -/
-
-/-- One binding of a hashmap update: the key, in brackets, and what to bind it to. -/
-public syntax lgtmKeyBinding := "[" lgtmExpr "]" " = " lgtmExpr
-
-/-- `{ m with [k] = v }` is `m` with `k` bound to `v`, and any previous binding for `k` dropped.
-
-The shape a struct update is written in, because it is the same thing of a map: `{ p with x = 1 }`
-rebinds a field the declaration named, and this rebinds a key the map need never have seen.  Which
-of the two a `{ ... with ... }` is comes from the brackets — a key is an expression and a field is a
-name, so there is no term both could be read as, and no update may mix them.
-
-Several bindings are one `hashmapPut` apiece, applied left to right, so
-`{ m with [a] = 1, [b] = 2 }` is `{ { m with [a] = 1 } with [b] = 2 }`.  At least one is required:
-`{ m with }` is the struct update it has always been. -/
-syntax :max "{" lgtmExpr " with " lgtmKeyBinding,+ "}" : lgtmExpr
 
 /-- `tuple(1, "a")` is an `int` beside a `string`.
 
@@ -1150,32 +1155,43 @@ private meta def checkCallArity (ref : Syntax) (f : Expression) (arity : Nat) : 
     reportAt ref
       s!"'{name}' takes {d.parameters.length} argument(s), but {arity} are given here"
 
-/-- The operation the name `name` is, if it is one of the twelve written as a call of a name of its
-own — the list's eight under `List.`, the hashmap's two under `Map.` and the `int`'s two under
-`Comparable.`: what it builds from one operand, or what it builds from two.
+/-- The operation the name `name` is, if it is one of the thirteen written as a call of a name of its
+own — the list's eight under `List.`, the hashmap's three under `Map.` and the `int`'s two under
+`Comparable.`: what it builds from one operand, from two, or from three.
 
 `List.map(xs, f)` is the call form over the dotted identifier `List.map`, since a keyword spelled as
-an identifier is one the identifier wins — so this is where the twelve are told from a call of
+an identifier is one the identifier wins — so this is where the thirteen are told from a call of
 anything else, and the name is the whole of what tells them.  What that costs is a *call* of a
 declaration named `List.map`, which `var "List.map"(xs, f)` is the escape hatch for.  The name on its
 own is an identifier like any other: `List.map` with nothing after it is the field `map` read off a
-variable `List`, exactly as it was before the twelve were written this way. -/
+variable `List`, exactly as it was before the thirteen were written this way. -/
 private meta def namedOpOf? (name : String) :
-    Option ((Expression → Expression) ⊕ (Expression → Expression → Expression)) :=
+    Option ((Expression → Expression) ⊕ (Expression → Expression → Expression) ⊕
+      (Expression → Expression → Expression → Expression)) :=
   match name with
   | "List.reverse" => some (.inl .listReverse)
   | "List.length" => some (.inl .listLength)
-  | "List.map" => some (.inr .listMap)
-  | "List.flatMap" => some (.inr .listFlatMap)
-  | "List.filter" => some (.inr .listFilter)
-  | "List.findIndex" => some (.inr .listFindIndex)
-  | "List.sortOn" => some (.inr .listSortOn)
-  | "List.sortBy" => some (.inr .listSortBy)
-  | "Map.map" => some (.inr .hashmapMap)
+  | "List.map" => some (.inr (.inl .listMap))
+  | "List.flatMap" => some (.inr (.inl .listFlatMap))
+  | "List.filter" => some (.inr (.inl .listFilter))
+  | "List.findIndex" => some (.inr (.inl .listFindIndex))
+  | "List.sortOn" => some (.inr (.inl .listSortOn))
+  | "List.sortBy" => some (.inr (.inl .listSortBy))
+  | "Map.insert" => some (.inr (.inr .hashmapPut))
+  | "Map.map" => some (.inr (.inl .hashmapMap))
   | "Map.toList" => some (.inl .hashmapToList)
-  | "Comparable.min" => some (.inr .min)
-  | "Comparable.max" => some (.inr .max)
+  | "Comparable.min" => some (.inr (.inl .min))
+  | "Comparable.max" => some (.inr (.inl .max))
   | _ => none
+
+/-- How many operands the operation `op` takes, for the report when a call of one is given another
+number. -/
+private meta def namedOpArity :
+    (Expression → Expression) ⊕ (Expression → Expression → Expression) ⊕
+      (Expression → Expression → Expression → Expression) → Nat
+  | .inl _ => 1
+  | .inr (.inl _) => 2
+  | .inr (.inr _) => 3
 
 /-- Record on the name that binds it the type a binder stands at.
 
@@ -1271,22 +1287,23 @@ meta partial def elabLgtmExprCore (ctx : Context) (stx : TSyntax `lgtmExpr) :
       let es ← elabList es.getElems
       return es.foldr (init := .lnil t) .lcons
   | `(lgtmExpr| $f($args,*)) => do
-      -- `List.map(xs, g)`, `Map.map(m, g)`, `Comparable.min(a, b)` and the nine other list,
+      -- `List.map(xs, g)`, `Map.insert(m, k, v)`, `Comparable.min(a, b)` and the ten other list,
       -- hashmap and `int` operations are calls as far as the parser is concerned, over names it
       -- reads as identifiers, so which of the two a call is is settled here and by the name alone.
       if let `(lgtmExpr| $n:ident) := f then
         if let some op := namedOpOf? n.getId.toString then
           match op, args.getElems with
           | .inl mk, #[l] => return mk (← elabLgtmExpr ctx l)
-          | .inr mk, #[l, g] => return mk (← elabLgtmExpr ctx l) (← elabLgtmExpr ctx g)
+          | .inr (.inl mk), #[l, g] => return mk (← elabLgtmExpr ctx l) (← elabLgtmExpr ctx g)
+          | .inr (.inr mk), #[l, g, h] =>
+              return mk (← elabLgtmExpr ctx l) (← elabLgtmExpr ctx g) (← elabLgtmExpr ctx h)
           | op, as =>
               -- Reported rather than thrown, the way every other count a form imposes is, so that
               -- the two passes over a declaration describe it once.  What is built is the call the
               -- form was written as, which is what nothing else could read it as and is not type
               -- checked, since reporting is what stops that.
               reportAt stx
-                s!"'{n.getId}' takes {if op.isLeft then 1 else 2} argument(s), but {as.size} are \
-                  given here"
+                s!"'{n.getId}' takes {namedOpArity op} argument(s), but {as.size} are given here"
               return .app (.varRef n.getId.toString) (← elabList as)
       let f' ← elabLgtmExpr ctx f
       let as ← elabList args.getElems
@@ -1346,14 +1363,6 @@ meta partial def elabLgtmExprCore (ctx : Context) (stx : TSyntax `lgtmExpr) :
       match ← inferredTy ctx m with
       | .list _ => return .listIndex m k
       | _ => return .hashmapGet m k
-  | `(lgtmExpr| { $m with $bs:lgtmKeyBinding,* }) => do
-      let mut acc ← elabLgtmExpr ctx m
-      for b in bs.getElems do
-        match b with
-        | `(lgtmKeyBinding| [$k] = $v) =>
-            acc := .hashmapPut acc (← elabLgtmExpr ctx k) (← elabLgtmExpr ctx v)
-        | _ => throwErrorAt b "not a binding of a hashmap update"
-      return acc
   | `(lgtmExpr| tuple($es,*)) => return .tupleNew (← elabList es.getElems)
   | `(lgtmExpr| $e.$i:num) => return .tupleGet (← elabLgtmExpr ctx e) i.getNat
   | `(lgtmExpr| some($e)) => return .optionSome (← elabLgtmExpr ctx e)

@@ -3326,7 +3326,7 @@ private def getOr : FuncDecl where
 #guard
   !(({ getOr with parameters := [("m", .list .int), ("k", .string)] } : FuncDecl).check {} []).isOk
 
-/-- `fun (m : hashmap string int) (k : string) (v : int) => { m with [k] = v }` -/
+/-- `fun (m : hashmap string int) (k : string) (v : int) => Map.insert(m, k, v)` -/
 private def bind : FuncDecl where
   docstring := "`m` with `k` bound to `v`."
   name := "bind"

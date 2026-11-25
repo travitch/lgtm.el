@@ -3623,20 +3623,20 @@ example : ¬Eval {} ∅ [lgtm| hashmap(string, int)] (.list []) := by
 -- A put evaluates all three of its operands and puts the new binding on the front of what is left
 -- of the map.
 example :
-    Eval {} ∅ [lgtm| {hashmap(string, int) with ["a"] = 1}] (.hashmap [(.string "a", .int 1)]) :=
+    Eval {} ∅ [lgtm| Map.insert(hashmap(string, int), "a", 1)] (.hashmap [(.string "a", .int 1)]) :=
   .EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl
 
 -- All three are evaluated, whatever it took to arrive at them: none of them is in a position to
 -- make another unnecessary, the way a comparison's two operands are not.
 example :
-    Eval {} ∅ [lgtm| {hashmap(string, int) with ["a"] = 1 + 2}]
+    Eval {} ∅ [lgtm| Map.insert(hashmap(string, int), "a", 1 + 2)]
       (.hashmap [(.string "a", .int 3)]) :=
   .EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a")
     (.EPlus (n₁ := 1) (n₂ := 2) _ _ (.EIntLit 1) (.EIntLit 2)) rfl
 
 -- Two keys are two bindings, the later one in front.
 example :
-    Eval {} ∅ [lgtm| {hashmap(string, int) with ["a"] = 1, ["b"] = 2}]
+    Eval {} ∅ [lgtm| Map.insert(Map.insert(hashmap(string, int), "a", 1), "b", 2)]
       (.hashmap [(.string "b", .int 2), (.string "a", .int 1)]) :=
   .EHashmapPut _ _ _ (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
     (.EStringLit "b") (.EIntLit 2) rfl
@@ -3645,19 +3645,19 @@ example :
 -- is what `KeyValues.erase?` is in the rule for: a key is bound once, so the value below carries
 -- one pair and not two.
 example :
-    Eval {} ∅ [lgtm| {hashmap(string, int) with ["a"] = 1, ["a"] = 2}]
+    Eval {} ∅ [lgtm| Map.insert(Map.insert(hashmap(string, int), "a", 1), "a", 2)]
       (.hashmap [(.string "a", .int 2)]) :=
   .EHashmapPut _ _ _ (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
     (.EStringLit "a") (.EIntLit 2) rfl
 
 -- A get hands back the option of what the key is bound to.
-example : Eval {} ∅ [lgtm| {hashmap(string, int) with ["a"] = 1}["a"]] (.option (some (.int 1))) :=
+example : Eval {} ∅ [lgtm| Map.insert(hashmap(string, int), "a", 1)["a"]] (.option (some (.int 1))) :=
   .EHashmapGet _ _ (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
     (.EStringLit "a") rfl
 
 -- A key the map does not bind is the empty option, which is a value like any other rather than
 -- anything going wrong: this is the whole of why a get has an option type.
-example : Eval {} ∅ [lgtm| {hashmap(string, int) with ["a"] = 1}["b"]] (.option none) :=
+example : Eval {} ∅ [lgtm| Map.insert(hashmap(string, int), "a", 1)["b"]] (.option none) :=
   .EHashmapGet _ _ (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
     (.EStringLit "b") rfl
 
@@ -3668,7 +3668,7 @@ example : Eval {} ∅ [lgtm| hashmap(string, int)["a"]] (.option none) :=
 -- And a put is what a later get sees, which is the property the two forms exist to have between
 -- them.
 example :
-    Eval {} ∅ [lgtm| {{hashmap(string, int) with ["a"] = 1} with ["a"] = 2}["a"]]
+    Eval {} ∅ [lgtm| Map.insert(Map.insert(hashmap(string, int), "a", 1), "a", 2)["a"]]
       (.option (some (.int 2))) :=
   .EHashmapGet _ _
     (.EHashmapPut _ _ _ (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
@@ -3735,7 +3735,7 @@ example (v : Value) : ¬FuncDecl.Apply getOr {} [] [.list [], .string "a"] v := 
 /-- `m` with `k` bound to `v`, which is the other half: a binding put into a map rather than read
 out of one. -/
 @[lgtm] private def bind(m : hashmap string int)(k : string)(v : int) : hashmap string int :=
-  {m with [k] = v}
+  Map.insert(m, k, v)
 
 #guard (bind.check {} []).isOk
 
@@ -3803,14 +3803,14 @@ example : Eval {} ∅ [lgtm| Map.toList(hashmap(string, int))] (.list []) :=
 
 -- One binding is one tuple: the key first and the value it is bound to second.
 example :
-    Eval {} ∅ [lgtm| Map.toList({hashmap(string, int) with ["a"] = 1})]
+    Eval {} ∅ [lgtm| Map.toList(Map.insert(hashmap(string, int), "a", 1))]
       (.list [.tuple [.string "a", .int 1]]) :=
   .EHashmapToList _ (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
 
 -- Two bindings are two tuples, in the order the map carries them — the later put first, which is
 -- where it went when it was put.  This is the order a conversion exposes and nothing else fixes.
 example :
-    Eval {} ∅ [lgtm| Map.toList({hashmap(string, int) with ["a"] = 1, ["b"] = 2})]
+    Eval {} ∅ [lgtm| Map.toList(Map.insert(Map.insert(hashmap(string, int), "a", 1), "b", 2))]
       (.list [.tuple [.string "b", .int 2], .tuple [.string "a", .int 1]]) :=
   .EHashmapToList _
     (.EHashmapPut _ _ _ (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
@@ -3819,7 +3819,7 @@ example :
 -- A key put twice is bound once, so it converts to one tuple and not two: what `KeyValues.erase?`
 -- did to the map is visible in the list its bindings become.
 example :
-    Eval {} ∅ [lgtm| Map.toList({hashmap(string, int) with ["a"] = 1, ["a"] = 2})]
+    Eval {} ∅ [lgtm| Map.toList(Map.insert(Map.insert(hashmap(string, int), "a", 1), "a", 2))]
       (.list [.tuple [.string "a", .int 2]]) :=
   .EHashmapToList _
     (.EHashmapPut _ _ _ (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
@@ -3910,7 +3910,7 @@ example : Eval {} ∅
 -- One binding is one call, and the key it was bound under is the key it comes back under: the
 -- function is handed both halves of the binding and only the value half is replaced.
 example : Eval {} ∅
-    [lgtm| Map.map({ hashmap(string, int) with ["a"] = 1 },
+    [lgtm| Map.map(Map.insert(hashmap(string, int), "a", 1),
       fun (k : string) (v : int) => v + 1)]
     (.hashmap [(.string "a", .int 2)]) :=
   .EHashmapMap (kvs' := [(.string "a", .int 2)]) _ _
@@ -3928,7 +3928,7 @@ example : Eval {} ∅
 -- The function sees the key as well, so a mapping can produce a map whose values are its keys —
 -- which is the one way a map's value type changes while its keys stay what they were.
 example : Eval {} ∅
-    [lgtm| Map.map({ hashmap(string, int) with ["a"] = 1 },
+    [lgtm| Map.map(Map.insert(hashmap(string, int), "a", 1),
       fun (k : string) (v : int) => k)]
     (.hashmap [(.string "a", .string "a")]) :=
   .EHashmapMap (kvs' := [(.string "a", .string "a")]) _ _
