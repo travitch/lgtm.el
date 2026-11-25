@@ -1047,22 +1047,30 @@ example :
       Expression.app (.varRef "g") [.structGet (.varRef "p") "x", .structGet (.varRef "p") "y"] :=
   rfl
 
--- An update names only the fields it changes, in any order, and chains.
-example : [lgtm| {p with x = 1}] = Expression.structUpdate (.varRef "p") [("x", .intLit 1)] :=
+-- An update names only the fields it changes, in any order, and chains.  Each field is bound with
+-- `:=`, which is what Lean's own `{ p with x := 1 }` writes, where a `new` binds its fields with
+-- `=`.
+example : [lgtm| {p with x := 1}] = Expression.structUpdate (.varRef "p") [("x", .intLit 1)] :=
   rfl
 
 example :
-    [lgtm| {p with y = 2, x = 1}] =
+    [lgtm| {new Point { x = 1, y = 2 } with x := 3}] =
+      Expression.structUpdate (.structNew "Point" [("x", .intLit 1), ("y", .intLit 2)])
+        [("x", .intLit 3)] :=
+  rfl
+
+example :
+    [lgtm| {p with y := 2, x := 1}] =
       Expression.structUpdate (.varRef "p") [("y", .intLit 2), ("x", .intLit 1)] :=
   rfl
 
 example :
-    [lgtm| {{p with x = 1} with y = 2}] =
+    [lgtm| {{p with x := 1} with y := 2}] =
       Expression.structUpdate (.structUpdate (.varRef "p") [("x", .intLit 1)]) [("y", .intLit 2)] :=
   rfl
 
 example :
-    [lgtm| {p with x = p.x + 1}] =
+    [lgtm| {p with x := p.x + 1}] =
       Expression.structUpdate (.varRef "p")
         [("x", .plus (.structGet (.varRef "p") "x") (.intLit 1))] :=
   rfl
@@ -1125,7 +1133,7 @@ example : OtherX.fields = [("x", .string)] :=
 
 #guard !(swap.check {} []).isOk
 
-@[lgtm] def shift(p : struct Point)(d : int) : struct Point := {p with x = p.x + d}
+@[lgtm] def shift(p : struct Point)(d : int) : struct Point := {p with x := p.x + d}
 
 #guard (shift.check { ss := Structs.ofDecls [Point] } []).isOk
 
@@ -1886,7 +1894,7 @@ example :
 
 -- A `{ ... with ... }` is a struct update and nothing else, now that an insertion is written as a
 -- call: `{ p with }` is the struct update it has always been and so is every other.
-example : [lgtm| {p with x = 1}] = Expression.structUpdate (.varRef "p") [("x", .intLit 1)] :=
+example : [lgtm| {p with x := 1}] = Expression.structUpdate (.varRef "p") [("x", .intLit 1)] :=
   rfl
 
 example : [lgtm| {p with }] = Expression.structUpdate (.varRef "p") [] :=

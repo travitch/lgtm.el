@@ -2119,7 +2119,7 @@ private theorem getX.eq_succ_x {fvs : FieldValues} {a : Int} {res : Value}
 
 /-- Move `p` along the x axis. -/
 @[lgtm] private def shiftX as"shift-x"(p : struct Point)(d : int) : struct Point :=
-  {p with x = p.x + d}
+  {p with x := p.x + d}
 
 #guard (shiftX.check points []).isOk
 
@@ -2146,7 +2146,7 @@ example :
 #guard !(({ shiftX with body := [lgtm| {p with }] } : FuncDecl).check points []).isOk
 
 -- And a field the declaration does not have cannot be introduced by one.
-#guard !(({ shiftX with body := [lgtm| {p with z = d}] } : FuncDecl).check points []).isOk
+#guard !(({ shiftX with body := [lgtm| {p with z := d}] } : FuncDecl).check points []).isOk
 
 /-- What an update leaves alone is the property it exists to express: `shift-x` moves `x` by `d` and
 hands `y` back as it found it, for every point and every distance.
@@ -2798,7 +2798,7 @@ example :
 -- An update is what makes two points of one declaration differ, so this is the comparison deciding
 -- something about a value that was computed rather than passed in.
 example :
-    FuncDecl.Apply { samePoint with body := [lgtm| p == {q with x = 1}] } points []
+    FuncDecl.Apply { samePoint with body := [lgtm| p == {q with x := 1}] } points []
       [.struct "Point" [("x", .int 1), ("y", .int 2)],
         .struct "Point" [("x", .int 9), ("y", .int 2)]]
       (.bool true) :=

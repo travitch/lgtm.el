@@ -2011,7 +2011,7 @@ private def swap : FuncDecl where
 
 #guard !(({ swap with resultType := .struct "Pair" } : FuncDecl).check types []).isOk
 
-/-- `fun (p : Point) => { p with x = p.x + 1 }` -/
+/-- `fun (p : Point) => { p with x := p.x + 1 }` -/
 private def shift : FuncDecl where
   docstring := "Move `p` one step along the x axis."
   name := "shift"

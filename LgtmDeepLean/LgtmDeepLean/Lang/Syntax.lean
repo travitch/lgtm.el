@@ -480,16 +480,18 @@ last three are written as calls of names of their own, the way the list operatio
 same reasons, and `Map.` is what their names say where `List.` is what the list's say: a mapping
 over a hashmap is `Map.map(m, f)` and nothing else, where it used to be the keyword `map` over
 either a list or a hashmap and which of the two was read off the type inferred for its first
-operand.  An insertion was written `{ m with [k] = v }`, the shape a struct update is written in,
-which is a shape nothing of a hashmap takes now: a `{ ... with ... }` is a struct update and only
-that.
+operand.  An insertion was written `{ m with [k] = v }`, the shape a struct update was written in
+then, which is a shape nothing of a hashmap takes now: a `{ ... with ... }` is a struct update and
+only that.
 
 The two tuple forms are `tuple(1, "a")` and `t.0`.  The first is written the way the *type*
 `tuple(int, string)` is, with its elements in one comma-separated group; the second is `p.x` with an
 index in place of the field name, which is what reading a positional type rather than a named
 declaration comes to.
 
-The three struct forms are `new Point { x = 1, y = 2 }`, `p.x`, and `{ p with x = 1 }`.  A field read
+The three struct forms are `new Point { x = 1, y = 2 }`, `p.x`, and `{ p with x := 1 }` — an update
+binding its fields with `:=`, the way Lean's own update does, where a `new` binds them with `=`
+because Lean has nothing it is spelled like.  A field read
 is written two ways for one reason: `p.x` is a single identifier token as far as Lean's tokenizer is
 concerned, so a dotted identifier that no declaration has taken as a Lean name is split into a
 `varRef` and one `structGet` per component, while the postfix `.` is what reads a field of something
@@ -549,12 +551,16 @@ syntax :max &"new" str "{" (ident " = " lgtmExpr),* "}" : lgtmExpr
 instead. -/
 syntax :max lgtmExpr:max noWs "." noWs ident : lgtmExpr
 
-/-- `{ p with x = 1, y = 2 }` is `p` with those fields rebound and the rest left alone.
+/-- `{ p with x := 1, y := 2 }` is `p` with those fields rebound and the rest left alone.
+
+Each field is bound with `:=`, which is what Lean's own `{ p with x := 1 }` writes and what the DSL
+writes a `let` with.  `new Point { x = 1 }` keeps the `=` it always had: an update is the form Lean
+has a spelling for, so it is the form that follows it.
 
 The one reading a `{ ... with ... }` has: a hashmap's insertion used to be written in the same shape
 with its keys in brackets, and is `Map.insert(m, k, v)` now, so there is no term the two could be
 told apart by anymore and none that needs it. -/
-syntax :max "{" lgtmExpr " with " (ident " = " lgtmExpr),* "}" : lgtmExpr
+syntax :max "{" lgtmExpr " with " (ident " := " lgtmExpr),* "}" : lgtmExpr
 
 /-- `new Color.Rgb(255, 0, 0)` applies the constructor `Rgb` of the inductive type `Color`, and
 `new Color.Red()` one that takes nothing — the parentheses are always there, as they are for a call.
@@ -1333,7 +1339,7 @@ meta partial def elabLgtmExprCore (ctx : Context) (stx : TSyntax `lgtmExpr) :
   | `(lgtmExpr| $e.$f:ident) => do
       let e ← elabLgtmExpr ctx e
       return (f.getId.toString.splitOn ".").foldl (init := e) fun acc g => .structGet acc g
-  | `(lgtmExpr| { $e with $[$fs:ident = $es:lgtmExpr],* }) => do
+  | `(lgtmExpr| { $e with $[$fs:ident := $es:lgtmExpr],* }) => do
       -- The type of what is being updated is what says which fields it has, so the names are the
       -- type checker's business here where a `new` names the struct and settles them.
       return .structUpdate (← elabLgtmExpr ctx e) (← elabFields none fs es)
@@ -1752,7 +1758,7 @@ The field list is `manyIndent`, so it ends where the indentation does: a line at
 first field's column is the next command rather than a field of this one.
 
 No two fields may share a name, which `StructDecl.FieldNamesUnique` is the condition for: a second
-`x` is a field no `p.x` could read and no `{ p with x = ... }` could rebind, so it is an error here
+`x` is a field no `p.x` could read and no `{ p with x := ... }` could rebind, so it is an error here
 rather than a declaration only `Program.check` would turn down.
 
 A doc comment documents the Lean declaration only.  A `StructDecl` has no docstring field to put it
