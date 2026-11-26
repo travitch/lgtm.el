@@ -619,4 +619,158 @@ theorem CommentThreads.previousCommentInThread.selectsPrevious {td : TypeDecls} 
   obtain rfl : prev = r := by simpa [Value.index?, hSplit] using hidx
   exact ⟨hver, hthr, hcom⟩
 
+/-- `CommentThreads.commentInThread.apply_inv` at `nextCommentInThread`'s index. -/
+private theorem CommentThreads.nextCommentInThread.apply_inv {td : TypeDecls} {gs : Globals}
+    {threads manager selection v : Value}
+    (hDeclares : Model.Declares td gs)
+    (h : CommentThreads.nextCommentInThread.Apply td gs [threads, manager, selection] v) :
+    ∃ thread ref cs refs pre w post r,
+      selection.field? "thread" = some thread ∧ selection.field? "comment" = some ref ∧
+      CommentThread.linearize.Apply td gs [threads, manager, thread] (.list cs) ∧
+      cs.length = refs.length ∧ (∀ p ∈ cs.zip refs, p.1.field? "ref" = some p.2) ∧
+      refs = pre ++ w :: post ∧ (∀ u ∈ pre, u ≠ ref) ∧ Value.beq? w ref = some true ∧
+      Value.index? refs (min ((pre.length : Int) + 1) ((refs.length : Int) - 1)) = some r ∧
+      v.field? "version" = selection.field? "version" ∧ v.field? "thread" = some thread ∧
+      v.field? "comment" = some r :=
+  CommentThreads.commentInThread.apply_inv
+    (idxOf := fun refs i => min (i + 1) ((refs.length : Int) - 1)) rfl rfl hDeclares
+    (fun refs i _ _ hrefs hidx hev => by
+      obtain ⟨a, b, ha, hb, rfl⟩ := Eval.min_inv hev
+      obtain ⟨a₁, a₂, ha₁, ha₂, ea⟩ := Eval.plus_inv ha
+      obtain ⟨b₁, b₂, hb₁, hb₂, eb⟩ := Eval.minus_inv hb
+      obtain ⟨vs, hvs, eb₁⟩ := Eval.listLength_inv hb₁
+      have e₁ := Eval.varRef_inv ha₁
+      have e₂ := Eval.intLit_inv ha₂
+      have e₃ := Eval.varRef_inv hvs
+      have e₄ := Eval.intLit_inv hb₂
+      rw [hidx] at e₁
+      rw [hrefs] at e₃
+      simp only [Value.int.injEq, Value.list.injEq, Option.some.injEq] at ea eb eb₁ e₁ e₂ e₃ e₄
+      subst ea eb eb₁ e₁ e₂ e₃ e₄
+      rfl)
+    h
+
+/-- `nextCommentInThread.apply_inv` under the well-formedness hypotheses: the search found the
+selected ref itself, which occurs once in the linearized thread. -/
+private theorem CommentThreads.nextCommentInThread.apply_inv_nodup {td : TypeDecls}
+    {gs : Globals} {threads manager selection thread rootRef ref v : Value}
+    (hDeclares : Model.Declares td gs)
+    (hThreadsWF : CommentThreads.WellFormed td threads)
+    (hManagerWF : CommentManager.WellFormed td manager)
+    (hNode : CommentThreads.node? threads rootRef = some thread)
+    (hThread : selection.field? "thread" = some thread)
+    (hRef : selection.field? "comment" = some ref)
+    (h : CommentThreads.nextCommentInThread.Apply td gs [threads, manager, selection] v) :
+    ∃ cs refs pre post r,
+      CommentThread.linearize.Apply td gs [threads, manager, thread] (.list cs) ∧
+      cs.length = refs.length ∧ (∀ p ∈ cs.zip refs, p.1.field? "ref" = some p.2) ∧
+      refs.Nodup ∧ refs = pre ++ ref :: post ∧ ref ∉ pre ∧
+      Value.index? refs (min ((pre.length : Int) + 1) ((refs.length : Int) - 1)) = some r ∧
+      v.field? "version" = selection.field? "version" ∧ v.field? "thread" = some thread ∧
+      v.field? "comment" = some r := by
+  obtain ⟨thread', ref', cs, refs, pre, w, post, r, hT, hR, hL, hlen, hrefs, hsplit, hne, hw,
+    hidx, hver, hthr, hcom⟩ := CommentThreads.nextCommentInThread.apply_inv hDeclares h
+  obtain rfl : thread = thread' := Option.some.inj (hThread.symm.trans hT)
+  obtain rfl : ref = ref' := Option.some.inj (hRef.symm.trans hR)
+  -- The ref the search accepted is the selected one: it is a `CommentRef`, which is rigid.
+  have hwTy : w.HasType td (.struct "CommentRef") := by
+    have hwMem : w ∈ refs := by rw [hsplit]; simp
+    obtain ⟨c, hp⟩ := exists_mem_zip_of_mem_right hlen hwMem
+    obtain ⟨-, hsound⟩ := CommentThread.linearize_nodup_sound hDeclares hThreadsWF hManagerWF
+      thread rootRef cs hNode hL
+    obtain ⟨r₀, -, hget⟩ := hsound c (List.of_mem_zip hp).1
+    obtain ⟨rv, hrv, hrvTy⟩ := Value.hasType_field
+      (CommentManager.hasType_get? hDeclares.toDeclaresTypes hManagerWF hget) hDeclares.comment
+      (f := "ref") (t := .struct "CommentRef") rfl
+    obtain rfl : rv = w := Option.some.inj (hrv.symm.trans (hrefs _ hp))
+    exact hrvTy
+  obtain rfl : ref = w := (CommentRef.eq_of_beq? hDeclares.toDeclaresTypes w ref hwTy hw).symm
+  exact ⟨cs, refs, pre, post, r, hL, hlen, hrefs,
+    CommentThread.linearize_refsNodup hDeclares hThreadsWF hManagerWF hNode hL hlen hrefs,
+    hsplit, fun hm => hne ref hm rfl, hidx, hver, hthr, hcom⟩
+
+/-- `nextCommentInThread` saturates at the last comment: when the selected comment is the last one
+in the linearized thread, the answer selects that same comment, in the same version and thread.
+
+Unlike `previousCommentInThread.saturates` this needs the well-formedness hypotheses: the search
+stops at the first copy of `ref`, so the last comment must not also occur earlier. -/
+theorem CommentThreads.nextCommentInThread.saturates {td : TypeDecls} {gs : Globals}
+    {threads manager selection thread rootRef ref c v : Value} {cs : List Value}
+    (hDeclares : Model.Declares td gs)
+    (hThreadsWF : CommentThreads.WellFormed td threads)
+    (hManagerWF : CommentManager.WellFormed td manager)
+    (hNode : CommentThreads.node? threads rootRef = some thread)
+    (hThread : selection.field? "thread" = some thread)
+    (hRef : selection.field? "comment" = some ref)
+    (hLin : CommentThread.linearize.Apply td gs [threads, manager, thread] (.list (cs ++ [c])))
+    (hLast : c.field? "ref" = some ref)
+    (h : CommentThreads.nextCommentInThread.Apply td gs [threads, manager, selection] v) :
+    v.field? "version" = selection.field? "version" ∧
+      v.field? "thread" = some thread ∧
+      v.field? "comment" = some ref := by
+  obtain ⟨cs', refs, pre, post, r, hL, hlen, hrefs, hnd, hsplit, hnotPre, hidx, hver, hthr,
+    hcom⟩ := CommentThreads.nextCommentInThread.apply_inv_nodup hDeclares hThreadsWF hManagerWF
+      hNode hThread hRef h
+  obtain rfl : cs' = cs ++ [c] := by simpa using hL.unique hLin
+  -- The last ref is the selected one, and it occurs once, so the search stopped there.
+  obtain ⟨init, l, rfl⟩ : ∃ init l, refs = init ++ [l] := by
+    rcases List.eq_nil_or_concat refs with rfl | ⟨init, l, rfl⟩
+    · simp at hlen
+    · exact ⟨init, l, by simp⟩
+  have hinit : cs.length = init.length := by simpa using hlen
+  obtain rfl : l = ref := Option.some.inj ((hrefs (c, l) (by simp [List.zip_append hinit])).symm.trans hLast)
+  have hnotInit : l ∉ init := by
+    intro hm
+    exact (List.nodup_append.mp hnd).2.2 l hm l List.mem_cons_self rfl
+  obtain rfl : pre = init := List.eq_of_append_cons_of_not_mem hsplit.symm hnotPre hnotInit
+  obtain rfl : r = l := by
+    have hmin : min ((pre.length : Int) + 1) (((pre ++ [l]).length : Int) - 1) = pre.length := by
+      simp; omega
+    rw [hmin] at hidx
+    simpa [Value.index?] using hidx.symm
+  exact ⟨hver, hthr, hcom⟩
+
+/-- `nextCommentInThread` steps forward one comment: when the selected comment is not the last
+of the linearized thread, the answer selects the comment just after it. -/
+theorem CommentThreads.nextCommentInThread.selectsNext {td : TypeDecls} {gs : Globals}
+    {threads manager selection thread rootRef ref next v : Value}
+    {cs refs pre post : List Value}
+    (hDeclares : Model.Declares td gs)
+    (hThreadsWF : CommentThreads.WellFormed td threads)
+    (hManagerWF : CommentManager.WellFormed td manager)
+    (hNode : CommentThreads.node? threads rootRef = some thread)
+    (hThread : selection.field? "thread" = some thread)
+    (hRef : selection.field? "comment" = some ref)
+    (hLin : CommentThread.linearize.Apply td gs [threads, manager, thread] (.list cs))
+    (hRefsLen : cs.length = refs.length)
+    (hRefs : ∀ p ∈ cs.zip refs, p.1.field? "ref" = some p.2)
+    (hSplit : refs = pre ++ ref :: next :: post)
+    (h : CommentThreads.nextCommentInThread.Apply td gs [threads, manager, selection] v) :
+    v.field? "version" = selection.field? "version" ∧
+      v.field? "thread" = some thread ∧
+      v.field? "comment" = some next := by
+  obtain ⟨cs', refs', pre', post', r, hL, hlen, hrefs, hnd, hsplit, hnotPre', hidx, hver, hthr,
+    hcom⟩ := CommentThreads.nextCommentInThread.apply_inv_nodup hDeclares hThreadsWF hManagerWF
+      hNode hThread hRef h
+  obtain rfl : cs = cs' := by simpa using hLin.unique hL
+  obtain rfl : refs = refs' := List.eq_of_zip_unique hRefsLen hlen fun p hp q hq hpq =>
+    Option.some.inj ((hRefs p hp).symm.trans (hpq ▸ hrefs q hq))
+  -- `ref` occurs once, so the search stopped at `pre`, and `next` is in range after it.
+  have hnotPre : ref ∉ pre := by
+    rw [hSplit] at hnd
+    intro hm
+    exact (List.nodup_append.mp hnd).2.2 ref hm ref List.mem_cons_self rfl
+  obtain rfl : pre' = pre :=
+    List.eq_of_append_cons_of_not_mem (hsplit.symm.trans hSplit) hnotPre' hnotPre
+  subst hSplit
+  have hmin : min ((pre'.length : Int) + 1) (((pre' ++ ref :: next :: post).length : Int) - 1) =
+      (pre'.length : Int) + 1 := by
+    simp; omega
+  obtain rfl : r = next := by
+    have : ((pre'.length : Int) + 1).toNat = pre'.length + 1 := by omega
+    rw [hmin] at hidx
+    simpa [Value.index?, this, List.getElem?_append_right,
+      show (0 : Int) ≤ pre'.length + 1 by omega] using hidx.symm
+  exact ⟨hver, hthr, hcom⟩
+
 end
