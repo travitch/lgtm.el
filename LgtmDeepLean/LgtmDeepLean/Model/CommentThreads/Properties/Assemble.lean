@@ -350,7 +350,7 @@ the shallow model's argument had the type. -/
 A `structure … : Prop` rather than a conjunction, the way `CommentThreads.WellFormed` is: each clause
 keeps its name, and a proof reads one off by projection.
 
-What each clause pays for, which is the whole reason there are five:
+What each clause pays for, which is the whole reason there are six:
 
 * `hasType` is the deep embedding's own.  A `Value` carries no type, so this is what says the field
   reads below reach anything and what gives the refs, the server ids and the timestamps their types
@@ -363,6 +363,8 @@ What each clause pays for, which is the whole reason there are five:
 * `refsDistinguish` is `commentRefsNodup` in the form this development spends it in — a ref names at
   most one comment of the batch — which is what makes "the timestamp of the comment at this node"
   well defined, and so what makes the rank below a function.
+* `nodup` is the rest of `commentRefsNodup`: a comment listed twice would be put on its parent's
+  children twice, which `CommentThreads.WellFormed.childrenNodup` rules out.
 * `parentsCreatedBefore` is the batch's acyclicity.  Nothing else rules out two comments each
   claiming the other as parent, and a pool whose child links cycle has no
   `CommentThreads.WellFormed.childEdgeWf` — the clause `CommentThread.linearize` needs in order to
@@ -383,6 +385,9 @@ structure CommentBatch.WellFormed (td : TypeDecls) (comments : List Value) : Pro
     c.field? "createdTimestamp" = some (.int i) →
     ∀ c' ∈ comments, ∀ j, c'.field? "backendId" = some (.option (some pid)) →
       c'.field? "createdTimestamp" = some (.int j) → j < i
+  /-- No comment is in the batch twice; with `refsDistinguish`, `commentRefsNodup`.  Spent on
+  `CommentThreads.WellFormed.childrenNodup`: a reply listed twice is linked twice. -/
+  nodup : comments.Nodup
 
 /-! ### What typing gives about a comment's fields
 
@@ -786,6 +791,18 @@ private structure LinkedFrom (comments rest : List Value)
   rootOf : ∀ c ∈ rest, ∀ ref loc, c.field? "ref" = some ref →
     c.field? "parent" = some (.option none) → Comment.threadLoc? c = some loc →
     ∃ refs, fr' loc = some (.list refs) ∧ ref ∈ refs
+  childrenNodup : ∀ ref ch, fn' ref = some (nodeValue ref ch) → ch.Nodup
+
+/-- The children of every node are duplicate-free and include no ref of a comment still to be
+linked: what keeps a child from being put on a node twice. -/
+private def ChildrenFresh (rest : List Value) (fn : Value → Option Value) : Prop :=
+  ∀ ref ch, fn ref = some (nodeValue ref ch) →
+    ch.Nodup ∧ ∀ child ∈ ch, ∀ c ∈ rest, c.field? "ref" = some child → False
+
+private theorem ChildrenFresh.tail {c : Value} {rest : List Value} {fn : Value → Option Value}
+    (h : ChildrenFresh (c :: rest) fn) : ChildrenFresh rest fn :=
+  fun ref ch hn => ⟨(h ref ch hn).1,
+    fun child hch c' hc' => (h ref ch hn).2 child hch c' (List.mem_cons_of_mem _ hc')⟩
 
 private theorem linkReplies.apply_exists {td : TypeDecls} {gs : Globals}
     (hDeclares : Model.Declares td gs) {comments : List Value}
@@ -799,7 +816,10 @@ private theorem linkReplies.apply_exists {td : TypeDecls} {gs : Globals}
     (hnodes : KeyValues.Models td (.struct "CommentRef") (.struct "CommentThread") nodes fn)
     (hroots : KeyValues.Models td (.ind "ThreadLocation") (.list (.struct "CommentRef")) roots fr)
     (hreg : ∀ sid ref, fs sid = some ref → (fn ref).isSome)
-    (hlinked : NodesLinked comments fs fn) :
+    (hlinked : NodesLinked comments fs fn)
+    (hdist : ∀ c ∈ comments, ∀ c' ∈ comments, ∀ ref,
+      c.field? "ref" = some ref → c'.field? "ref" = some ref → c = c')
+    (hrestNodup : rest.Nodup) (hfresh : ChildrenFresh rest fn) :
     ∃ nodes' roots' fn' fr',
       linkReplies.Apply td gs [.hashmap sids, .list rest, threadsValue nodes sids roots]
         (threadsValue nodes' sids roots') ∧
@@ -810,7 +830,8 @@ private theorem linkReplies.apply_exists {td : TypeDecls} {gs : Globals}
   | nil =>
     refine ⟨nodes, roots, fn, fr, ?_, hnodes, hroots,
       ⟨hlinked, fun _ => Iff.rfl, fun _ ch child h hc => ⟨ch, h, hc⟩,
-        fun _ refs r h hr => ⟨refs, h, hr⟩, by simp, by simp⟩⟩
+        fun _ refs r h hr => ⟨refs, h, hr⟩, by simp, by simp,
+        fun ref ch h => (hfresh ref ch h).1⟩⟩
     refine .EApply _ (.cons "serverCommentIds" hsids.hashmapHasType
       (.cons "comments" (.list (by simp))
         (.cons "state0" (threadsValue_hasType hDeclares.toDeclaresTypes hnodes.hashmapHasType
@@ -837,6 +858,7 @@ private theorem linkReplies.apply_exists {td : TypeDecls} {gs : Globals}
       obtain ⟨nodes', roots', fn', fr', happly, hnodes', hroots', hpost⟩ :=
         ih (fun c' hc' => hsub c' (List.mem_cons_of_mem _ hc'))
           (fun c' hc' => hparents c' (List.mem_cons_of_mem _ hc')) hnodes hroots1 hreg hlinked
+          hrestNodup.of_cons hfresh.tail
       refine ⟨nodes', roots', fn', fr', ?_, hnodes', hroots', ?_⟩
       · refine .EApply _ hargs ?_
         refine Eval.Yields.listMatch_cons (.varRef (by yields_lookup)) ?_
@@ -851,7 +873,7 @@ private theorem linkReplies.apply_exists {td : TypeDecls} {gs : Globals}
           (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup))
             (.cons (.varRef (by yields_lookup)) .nil)))
           (by exact happly)
-      · refine ⟨hpost.linked, hpost.keys, hpost.childKeep, ?_, ?_, ?_⟩
+      · refine ⟨hpost.linked, hpost.keys, hpost.childKeep, ?_, ?_, ?_, hpost.childrenNodup⟩
         · intro l refs r hl hr
           by_cases hll : l = loc
           · subst hll
@@ -900,6 +922,22 @@ private theorem linkReplies.apply_exists {td : TypeDecls} {gs : Globals}
           rfl
         · rw [hfn1other r hr]
           exact hreg sid r h
+      have hfresh1 : ChildrenFresh rest fn1 := by
+        intro r ch0 h
+        by_cases hr : r = pref
+        · subst hr
+          obtain rfl : ch0 = ref :: ch :=
+            nodeValue_children_inj (Option.some.inj (h.symm.trans hfn1self))
+          obtain ⟨hnd, hnot⟩ := hfresh r ch hpnode
+          refine ⟨List.nodup_cons.mpr ⟨fun hmem => hnot ref hmem c List.mem_cons_self hrefField,
+            hnd⟩, fun child hchild c' hc' hc'ref => ?_⟩
+          rcases List.mem_cons.mp hchild with rfl | hchild'
+          · obtain rfl : c' = c :=
+              hdist c' (hsub c' (List.mem_cons_of_mem _ hc')) c hcMem child hc'ref hrefField
+            exact (List.nodup_cons.mp hrestNodup).1 hc'
+          · exact hnot child hchild' c' (List.mem_cons_of_mem _ hc') hc'ref
+        · rw [hfn1other r hr] at h
+          exact hfresh.tail r ch0 h
       have hlinked1 : NodesLinked comments fs fn1 := by
         intro r node h
         by_cases hr : r = pref
@@ -914,6 +952,7 @@ private theorem linkReplies.apply_exists {td : TypeDecls} {gs : Globals}
       obtain ⟨nodes', roots', fn', fr', happly, hnodes', hroots', hpost⟩ :=
         ih (fun c' hc' => hsub c' (List.mem_cons_of_mem _ hc'))
           (fun c' hc' => hparents c' (List.mem_cons_of_mem _ hc')) hnodes1 hroots hreg1 hlinked1
+          hrestNodup.of_cons hfresh1
       refine ⟨nodes', roots', fn', fr', ?_, hnodes', hroots', ?_⟩
       · refine .EApply _ hargs ?_
         refine Eval.Yields.listMatch_cons (.varRef (by yields_lookup)) ?_
@@ -937,7 +976,7 @@ private theorem linkReplies.apply_exists {td : TypeDecls} {gs : Globals}
           (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup))
             (.cons (.varRef (by yields_lookup)) .nil)))
           (by exact happly)
-      · refine ⟨hpost.linked, ?_, ?_, hpost.rootKeep, ?_, ?_⟩
+      · refine ⟨hpost.linked, ?_, ?_, hpost.rootKeep, ?_, ?_, hpost.childrenNodup⟩
         · intro r
           refine Iff.trans ?_ (hpost.keys r)
           by_cases hr : r = pref
@@ -1343,7 +1382,12 @@ theorem assembleCommentTrees.apply_exists {td : TypeDecls} {gs : Globals}
   -- the second walk: the children and the thread roots
   obtain ⟨nodes2, roots2, fn2, fr2, hlinkApply, hnodes2, hroots2, hlinkPost⟩ :=
     linkReplies.apply_exists hDeclares hBatch.hasType hsids1 (fun c hc => hc) hparents hnodes1
-      .empty hreg1 hlinked1
+      .empty hreg1 hlinked1 hBatch.refsDistinguish hBatch.nodup (by
+        intro ref ch h
+        rcases hregPost.nodeShape ref _ h with h' | h'
+        · obtain rfl : ch = [] := nodeValue_children_inj h'
+          simp
+        · exact absurd h' (by simp))
   -- what a node read out of the pool is
   have hread : ∀ ref node,
       CommentThreads.node? (threadsValue nodes2 sids1 roots2) ref = some node →
@@ -1430,7 +1474,7 @@ theorem assembleCommentTrees.apply_exists {td : TypeDecls} {gs : Globals}
       (by exact hlinkApply)
   · -- well formed
     refine ⟨threadsValue_hasType hDeclares.toDeclaresTypes hnodes2.hashmapHasType
-      hsids1.hashmapHasType hroots2.hashmapHasType, ?_, ?_, ?_⟩
+      hsids1.hashmapHasType hroots2.hashmapHasType, ?_, ?_, ?_, ?_, ?_⟩
     · intro ref node h
       obtain ⟨-, ch, rfl, -⟩ := hread ref node h
       rfl
@@ -1469,6 +1513,25 @@ theorem assembleCommentTrees.apply_exists {td : TypeDecls} {gs : Globals}
         CommentBatch.refTimestamp_eq hc' hr hBatch.refsDistinguish]
       simp only [CommentBatch.timestamp, hi, hj]
       omega
+    · intro ref node childRefs h hch
+      have hfn := (node?_threadsValue_eq hDeclares.toDeclaresTypes hnodes2 h).2
+      obtain ⟨ch, rfl, -⟩ := hlinkPost.linked ref node hfn
+      obtain rfl : childRefs = ch := by
+        simpa [nodeValue, Value.field?, List.lookup_cons] using hch.symm
+      exact hlinkPost.childrenNodup ref childRefs hfn
+    · -- a child's comment is unique, so is its parent
+      intro ref₁ node₁ ch₁ ref₂ node₂ ch₂ child h₁ hch₁ hmem₁ h₂ hch₂ hmem₂
+      obtain ⟨-, chp₁, rfl, hchildren₁⟩ := hread ref₁ node₁ h₁
+      obtain ⟨-, chp₂, rfl, hchildren₂⟩ := hread ref₂ node₂ h₂
+      obtain rfl : ch₁ = chp₁ := by
+        simpa [nodeValue, Value.field?, List.lookup_cons] using hch₁.symm
+      obtain rfl : ch₂ = chp₂ := by
+        simpa [nodeValue, Value.field?, List.lookup_cons] using hch₂.symm
+      obtain ⟨c₁, hc₁, pid₁, hr₁, hp₁, hf₁⟩ := hchildren₁ child hmem₁
+      obtain ⟨c₂, hc₂, pid₂, hr₂, hp₂, hf₂⟩ := hchildren₂ child hmem₂
+      obtain rfl : c₁ = c₂ := hBatch.refsDistinguish c₁ hc₁ c₂ hc₂ child hr₁ hr₂
+      obtain rfl : pid₁ = pid₂ := by simpa using hp₁.symm.trans hp₂
+      exact Option.some.inj (hf₁.symm.trans hf₂)
   · intro c hc ref href
     obtain ⟨ch, h⟩ := hhasNode c hc ref href
     exact ⟨nodeValue ref ch, h⟩
@@ -1553,7 +1616,7 @@ private def testBatch : List Value :=
 
 private theorem testBatch_wellFormed :
     CommentBatch.WellFormed modelProgram.typeDecls testBatch := by
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro c hc
     rcases (by simpa [testBatch] using hc : c = _ ∨ c = _) with rfl | rfl
     · exact testComment_hasType ..
@@ -1585,6 +1648,7 @@ private theorem testBatch_wellFormed :
       · obtain rfl : pid = testServerId "s1" := by
           simpa [testComment, Value.field?, List.lookup_cons] using hp.symm
         simp [testComment, testServerId, Value.field?, List.lookup_cons] at hb
+  · simp [testBatch, testComment, testRef]
 
 /-- So the assembly of that batch has a value, and the pool it answers with records its one reply as
 a child of its one root. -/

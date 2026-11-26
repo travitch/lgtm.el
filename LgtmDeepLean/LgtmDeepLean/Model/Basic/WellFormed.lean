@@ -153,6 +153,18 @@ structure CommentThreads.WellFormed (td : TypeDecls) (threads : Value) : Prop wh
   /-- No cycle of child links.  This is what the fuel parameter stood in for: it is the measure the
   recursion descends on, and so the reason a call to `linearize` has a derivation at all. -/
   childEdgeWf : WellFounded (CommentThreads.ChildEdge threads)
+  /-- No node lists a child twice.  Together with `uniqueParent`, what makes the pool a forest
+  rather than a DAG, so that `linearize` visits each comment of a thread once. -/
+  childrenNodup : ∀ ref node childRefs,
+    CommentThreads.node? threads ref = some node →
+    node.field? "children" = some (.list childRefs) → childRefs.Nodup
+  /-- A ref is a child of at most one registered node. -/
+  uniqueParent : ∀ ref₁ node₁ childRefs₁ ref₂ node₂ childRefs₂ child,
+    CommentThreads.node? threads ref₁ = some node₁ →
+    node₁.field? "children" = some (.list childRefs₁) → child ∈ childRefs₁ →
+    CommentThreads.node? threads ref₂ = some node₂ →
+    node₂.field? "children" = some (.list childRefs₂) → child ∈ childRefs₂ →
+    ref₁ = ref₂
 
 /-- A rank function decreasing across every descent is enough to witness `childEdgeWf`: every future
 construction proof will have a rank in hand rather than a `WellFounded` already assembled. -/

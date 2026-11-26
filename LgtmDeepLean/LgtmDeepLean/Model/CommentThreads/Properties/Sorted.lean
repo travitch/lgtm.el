@@ -493,23 +493,22 @@ inductive CommentThread.HasRef (threads : Value) : Value → Value → Prop wher
     CommentThread.HasRef threads childNode ref →
     CommentThread.HasRef threads thread ref
 
-/-- One call to `linearize` taken apart: the list it returns holds the comment the manager has
-under the ref the node names, and one run per child, each the answer to a call on that child's
-node.
-
-The children are reached through the sort, which rearranges and nothing else —
-`Value.mem_sortWith` is the step — so nothing here is said about the order the runs come in. -/
-theorem CommentThread.linearize.apply_inv {td : TypeDecls} {gs : Globals}
+/-- One call to `linearize` taken apart exactly: the list it returns is the comment the manager has
+under the ref the node names, followed by one run per child in the order some sort put the
+children in, each run the answer to a call on that child's node. -/
+theorem CommentThread.linearize.apply_inv_shape {td : TypeDecls} {gs : Globals}
     {threads manager thread : Value} {comments : List Value}
     (hDeclares : Model.Declares td gs)
     (h : CommentThread.linearize.Apply td gs
       [threads, manager, thread] (.list comments)) :
-    ∃ root c childRefs, thread.field? "value" = some root ∧
-      CommentManager.get? manager root = some c ∧ c ∈ comments ∧
+    ∃ root c childRefs cmp lists, thread.field? "value" = some root ∧
+      CommentManager.get? manager root = some c ∧
       thread.field? "children" = some (.list childRefs) ∧
-      ∀ r ∈ childRefs, ∃ node cs, CommentThreads.node? threads r = some node ∧
-        CommentThread.linearize.Apply td gs
-          [threads, manager, node] (.list cs) ∧ ∀ x ∈ cs, x ∈ comments := by
+      comments = c :: lists.flatten ∧
+      (Value.sortWith cmp childRefs).length = lists.length ∧
+      ∀ p ∈ (Value.sortWith cmp childRefs).zip lists, ∃ node,
+        CommentThreads.node? threads p.1 = some node ∧
+        CommentThread.linearize.Apply td gs [threads, manager, node] (.list p.2) := by
   obtain ⟨-, -, hbody⟩ := h
   obtain ⟨expectComment, hexpectLam, hbody⟩ := Eval.let_inv hbody
   obtain ⟨comparisonFunction, hcmpLam, hbody⟩ := Eval.let_inv hbody
@@ -558,10 +557,9 @@ theorem CommentThread.linearize.apply_inv {td : TypeDecls} {gs : Globals}
       simp [lgtm_env, CommentThread.linearize] at hthreadEq'
       obtain ⟨rfl, rfl, rfl, rfl⟩ : _ ∧ _ ∧ _ ∧ _ := by
         simpa [lgtm_env, Value.closure.injEq] using Eval.lam_inv hfn
-      refine ⟨root, c, childRefs, hrootField, CommentManager.get.eq_get? hgetApply, by simp,
-        by rw [hthreadEq']; simpa [Value.field?] using hchildField, fun r hr => ?_⟩
-      -- The child is one of the refs the flattening ran over, so one of the runs is its own.
-      obtain ⟨cs, hpair⟩ := exists_mem_zip_of_mem_left hflen (Value.mem_sortWith.mpr hr)
+      refine ⟨root, c, childRefs, cmp, lists, hrootField, CommentManager.get.eq_get? hgetApply,
+        by rw [hthreadEq']; simpa [Value.field?] using hchildField, rfl, hflen,
+        fun ⟨r, cs⟩ hpair => ?_⟩
       obtain ⟨node, hscrut, hreccall⟩ := Eval.optionMatch_unreachable_inv (hfev _ hpair)
       obtain ⟨kvs, vk, hm, hk, hlookup⟩ := Eval.hashmapGet_inv hscrut
       obtain ⟨_nn, _nfvs, hthreadsRef, hnodes⟩ := Eval.structGet_inv hm
@@ -581,8 +579,32 @@ theorem CommentThread.linearize.apply_inv {td : TypeDecls} {gs : Globals}
         (.cons (.varRef (by simp [lgtm_env, CommentThread.linearize]))
           (.cons (.varRef (by simp [lgtm_env, CommentThread.linearize]))
             (.cons (.varRef (by simp [lgtm_env, CommentThread.linearize])) .nil)))
-      exact ⟨node, cs, hnode, hrapply, fun x hx =>
-        List.mem_cons_of_mem _ (List.mem_flatten.mpr ⟨cs, (List.of_mem_zip hpair).2, hx⟩)⟩
+      exact ⟨node, hnode, hrapply⟩
+
+/-- One call to `linearize` taken apart: the list it returns holds the comment the manager has
+under the ref the node names, and one run per child, each the answer to a call on that child's
+node.
+
+The children are reached through the sort, which rearranges and nothing else —
+`Value.mem_sortWith` is the step — so nothing here is said about the order the runs come in. -/
+theorem CommentThread.linearize.apply_inv {td : TypeDecls} {gs : Globals}
+    {threads manager thread : Value} {comments : List Value}
+    (hDeclares : Model.Declares td gs)
+    (h : CommentThread.linearize.Apply td gs
+      [threads, manager, thread] (.list comments)) :
+    ∃ root c childRefs, thread.field? "value" = some root ∧
+      CommentManager.get? manager root = some c ∧ c ∈ comments ∧
+      thread.field? "children" = some (.list childRefs) ∧
+      ∀ r ∈ childRefs, ∃ node cs, CommentThreads.node? threads r = some node ∧
+        CommentThread.linearize.Apply td gs
+          [threads, manager, node] (.list cs) ∧ ∀ x ∈ cs, x ∈ comments := by
+  obtain ⟨root, c, childRefs, cmp, lists, hroot, hget, hchildren, rfl, hlen, hpairs⟩ :=
+    CommentThread.linearize.apply_inv_shape hDeclares h
+  refine ⟨root, c, childRefs, hroot, hget, by simp, hchildren, fun r hr => ?_⟩
+  obtain ⟨cs, hpair⟩ := exists_mem_zip_of_mem_left hlen (Value.mem_sortWith.mpr hr)
+  obtain ⟨node, hnode, happly⟩ := hpairs _ hpair
+  exact ⟨node, cs, hnode, happly, fun x hx =>
+    List.mem_cons_of_mem _ (List.mem_flatten.mpr ⟨cs, (List.of_mem_zip hpair).2, hx⟩)⟩
 
 /-! ## Existence: a call to `linearize` on a registered, well-founded thread pool returns
 
