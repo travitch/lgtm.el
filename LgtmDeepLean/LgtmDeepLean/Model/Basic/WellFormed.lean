@@ -56,6 +56,21 @@ structure Model.DeclaresTypes (td : TypeDecls) : Prop where
   *field's* type; this one is read to the bottom, which is what a comparison needs and a field read
   never does. -/
   commentRef : td.ss.lookup "CommentRef" = some CommentRef
+  /-- Added for `assembleCommentTrees.apply_exists`: `serverCommentIds` is keyed by `ServerId`, so
+  reading or rebinding that map is `Value.beq?` run along two of them.  Read to the bottom for the
+  reason `commentRef` is — one field holding a `string` is what makes the comparison answer. -/
+  serverId : td.ss.lookup "ServerId" = some ServerId
+  /-- Added for `assembleCommentTrees.apply_exists`: `locationRoots` is keyed by `ThreadLocation`,
+  the one key type of the model that is an inductive, and the declaration is what says a value of it
+  carries nothing a comparison could give up on. -/
+  threadLocation : td.is.lookup "ThreadLocation" = some ThreadLocation
+  /-- Added for `assembleCommentTrees.apply_exists`: the location a comment carries is what
+  `CommentLocation.asThreadLocation` matches on, so the declaration is what says those two
+  alternatives are the only two a well-typed location can reach. -/
+  commentLocation : td.is.lookup "CommentLocation" = some CommentLocation
+  /-- Added for `assembleCommentTrees.apply_exists`: `startLine` is the field the `FileLocation`
+  branch of `CommentLocation.asThreadLocation` reads off the location it carries. -/
+  commentFileLocation : td.ss.lookup "CommentFileLocation" = some CommentFileLocation
 
 /-- The comment `manager` binds `ref` to: what a call to `CommentManager.get` answers with, read off
 the value. -/

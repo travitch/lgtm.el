@@ -24,6 +24,7 @@ public import LgtmDeepLean.Model.CommentManager.Operations
 public import LgtmDeepLean.Model.CommentManager.Properties
 public import LgtmDeepLean.Model.CommentThreads.Operations
 public import LgtmDeepLean.Model.CommentThreads.Properties
+public import LgtmDeepLean.Model.CommentThreads.Properties.Assemble
 public import LgtmDeepLean.Model.CommentThreads.Properties.Sorted
 public import LgtmDeepLean.Model.Files.Operations
 public import LgtmDeepLean.Model.Location.Operations

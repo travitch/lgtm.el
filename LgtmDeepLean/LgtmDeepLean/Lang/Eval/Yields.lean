@@ -189,6 +189,37 @@ public theorem structGet {td : TypeDecls} {env : Env} {e : Expression} {v : Valu
   obtain ⟨name, fvs, rfl⟩ := Value.isStruct_of_field? hf
   exact Eval.EStructGet _ _ he (by simpa [Value.field?] using hf)
 
+/-- Rebinding the fields an update names.
+
+`FieldValues.update` rebinds in place, so what comes out carries the operand's own fields in the
+operand's own order; a caller with both lists written out reads that off by computation. -/
+public theorem structUpdate {td : TypeDecls} {env : Env} {e : Expression} {name : String}
+    {fvs : FieldValues} {fes : List (FieldName × Expression)} {us : FieldValues}
+    (he : Yields td env e (.struct name fvs)) (h : YieldsFields td env fes us) :
+    Yields td env (.structUpdate e fes) (.struct name (FieldValues.update fvs us)) :=
+  Eval.EStructUpdate _ _ he h.map_fst_eq h.forall_zip
+
+/-- Applying a constructor, with one hypothesis per argument the way `structNew` takes one per
+field. -/
+public theorem indNew {td : TypeDecls} {env : Env} {name : String} {c : CtorName}
+    {args : List Expression} {vs : List Value} (h : YieldsAll td env args vs) :
+    Yields td env (.indNew name c args) (.ind name c vs) :=
+  Eval.EIndNew _ _ _ h.length_eq h.forall_zip
+
+/-- A match on a value of an inductive type, at the alternative the constructor it carries resolves
+to.
+
+`halt` is the lookup that picks the alternative, which is `rfl` wherever the alternatives are
+written out; the alternatives this does not take are not mentioned, exactly as `optionMatch_some`
+does not mention the empty case. -/
+public theorem indMatch {td : TypeDecls} {env : Env} {scrut : Expression}
+    {alts : List (CtorName × List String × Expression)} {name : String} {c : CtorName}
+    {vs : List Value} {xs : List String} {body : Expression} {v : Value}
+    (hscrut : Yields td env scrut (.ind name c vs)) (halt : alts.lookup c = some (xs, body))
+    (hbody : Yields td ⟨xs.zip vs ++ env.bindings, env.globals⟩ body v) :
+    Yields td env (.indMatch scrut alts) v :=
+  Eval.EIndMatch _ _ hscrut halt hbody
+
 public theorem plus {td : TypeDecls} {env : Env} {e₁ e₂ : Expression} {n₁ n₂ : Int}
     (h₁ : Yields td env e₁ (.int n₁)) (h₂ : Yields td env e₂ (.int n₂)) :
     Yields td env (.plus e₁ e₂) (.int (n₁ + n₂)) := Eval.EPlus _ _ h₁ h₂
@@ -221,6 +252,23 @@ public theorem lcons {td : TypeDecls} {env : Env} {e₁ e₂ : Expression} {v : 
 
 public theorem lnil {td : TypeDecls} {env : Env} {ty : Ty} :
     Yields td env (.lnil ty) (.list []) := Eval.ENil _
+
+/-! A match on a list is two rules, as a match on an option is, and for the same reason: only the
+case that ran is mentioned.  Which of them a caller is building is decided by what its scrutinee came
+out holding, so neither is the `yields_step` default. -/
+
+public theorem listMatch_nil {td : TypeDecls} {env : Env} {scrut nbody : Expression}
+    {hd tl : String} {cbody : Expression} {v : Value}
+    (hscrut : Yields td env scrut (.list [])) (hbody : Yields td env nbody v) :
+    Yields td env (.listMatch scrut nbody hd tl cbody) v :=
+  Eval.EListMatchNil _ _ _ _ _ hscrut hbody
+
+public theorem listMatch_cons {td : TypeDecls} {env : Env} {scrut nbody : Expression}
+    {hd tl : String} {cbody : Expression} {w : Value} {ws : List Value} {v : Value}
+    (hscrut : Yields td env scrut (.list (w :: ws)))
+    (hbody : Yields td ⟨(hd, w) :: (tl, .list ws) :: env.bindings, env.globals⟩ cbody v) :
+    Yields td env (.listMatch scrut nbody hd tl cbody) v :=
+  Eval.EListMatchCons _ _ _ _ _ hscrut hbody
 
 /-- A match on an option that came out holding a value.
 
@@ -283,6 +331,18 @@ public theorem listIndex {td : TypeDecls} {env : Env} {l i : Expression} {vs : L
     {n : Int} {w : Value} (hl : Yields td env l (.list vs)) (hi : Yields td env i (.int n))
     (hw : Value.index? vs n = some w) : Yields td env (.listIndex l i) (.option (some w)) :=
   hw ▸ Eval.EListIndex _ _ hl hi
+
+public theorem hashmapEmpty {td : TypeDecls} {env : Env} {kt vt : Ty} :
+    Yields td env (.hashmapEmpty kt vt) (.hashmap []) := Eval.EHashmapEmpty _ _
+
+/-- A put, with the erase it rebinds over as the hypothesis: a key in the map that the new one
+cannot be compared with is what `KeyValues.erase?` has no answer for, and the one thing a caller has
+to bring. -/
+public theorem hashmapPut {td : TypeDecls} {env : Env} {m k v : Expression} {kvs kvs' : KeyValues}
+    {vk vv : Value} (hm : Yields td env m (.hashmap kvs)) (hk : Yields td env k vk)
+    (hv : Yields td env v vv) (herase : KeyValues.erase? kvs vk = some kvs') :
+    Yields td env (.hashmapPut m k v) (.hashmap ((vk, vv) :: kvs')) :=
+  Eval.EHashmapPut _ _ _ hm hk hv herase
 
 public theorem hashmapGet {td : TypeDecls} {env : Env} {m k : Expression} {kvs : KeyValues}
     {vk : Value} {o : Option Value} (hm : Yields td env m (.hashmap kvs))
