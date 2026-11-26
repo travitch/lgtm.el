@@ -20,8 +20,8 @@ theorem takes rather than something a constructor could have enforced.
 
 The clauses here are the ones the theorems proved so far spend, which is fewer than the shallow
 model's `CommentThreads` carries as fields: a clause nothing needs is a hypothesis every theorem
-would have to be handed and none would use, so the rest — that a node's children are registered,
-that the location roots are duplicate-free — belong here as the theorems that need them arrive. -/
+would have to be handed and none would use, so the rest belong here as the theorems that need them
+arrive. -/
 
 @[expose] public section
 
@@ -71,6 +71,9 @@ structure Model.DeclaresTypes (td : TypeDecls) : Prop where
   /-- Added for `assembleCommentTrees.apply_exists`: `startLine` is the field the `FileLocation`
   branch of `CommentLocation.asThreadLocation` reads off the location it carries. -/
   commentFileLocation : td.ss.lookup "CommentFileLocation" = some CommentFileLocation
+  /-- Added for `CommentThreads.nextThread.saturates`: the body compares the version it is given with
+  the selection's, and the declaration is what says that comparison answers. -/
+  fileVersion : td.is.lookup "FileVersion" = some FileVersion
 
 /-- The comment `manager` binds `ref` to: what a call to `CommentManager.get` answers with, read off
 the value. -/
@@ -136,6 +139,13 @@ def CommentThreads.ChildEdge (threads child parent : Value) : Prop :=
     parent.field? "children" = some (.list childRefs) ∧ childRef ∈ childRefs ∧
     CommentThreads.node? threads childRef = some child
 
+/-- The elements of every list-valued binding of `kvs`, bucket after bucket in the map's order: the
+thread roots a `locationRoots` map holds. -/
+def KeyValues.listItems (kvs : KeyValues) : List Value :=
+  kvs.flatMap fun p => match p.2 with
+    | .list vs => vs
+    | _ => []
+
 /-- What a `CommentThreads` value has to be: well typed, and a node bound to the ref of the comment
 it is the thread of. -/
 structure CommentThreads.WellFormed (td : TypeDecls) (threads : Value) : Prop where
@@ -165,6 +175,11 @@ structure CommentThreads.WellFormed (td : TypeDecls) (threads : Value) : Prop wh
     CommentThreads.node? threads ref₂ = some node₂ →
     node₂.field? "children" = some (.list childRefs₂) → child ∈ childRefs₂ →
     ref₁ = ref₂
+  /-- No thread root is recorded twice, whether in one bucket or in two.  Read off the assoc list
+  rather than through lookups, because `Map.toList` is what `toThreadsOrdered` walks, so a binding a
+  lookup would shadow still contributes its roots. -/
+  rootsNodup : ∀ kvs, threads.field? "locationRoots" = some (.hashmap kvs) →
+    (KeyValues.listItems kvs).Nodup
 
 /-- A rank function decreasing across every descent is enough to witness `childEdgeWf`: every future
 construction proof will have a rank in hand rather than a `WellFounded` already assembled. -/

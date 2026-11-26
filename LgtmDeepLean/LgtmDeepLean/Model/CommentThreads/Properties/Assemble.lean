@@ -253,6 +253,54 @@ theorem KeyValues.Models.put {td : TypeDecls} {kt vt : Ty} (hK : Value.KeyTy td 
       rw [KeyValues.lookup?, hx, hother k'' hk'' heq, h.lookup k'' hk'']
       simp [heq]
 
+/-- An erase that answers splits the assoc list: what it keeps, all keyed apart from `k`, and what it
+drops, all keyed at `k`.  Stated on the list itself, which is what `Map.toList` reads. -/
+theorem KeyValues.erase?_perm {kvs kvs' : KeyValues} {k : Value}
+    (h : KeyValues.erase? kvs k = some kvs') :
+    ∃ dropped, (kvs' ++ dropped).Perm kvs ∧ (∀ p ∈ dropped, Value.beq? p.1 k = some true) ∧
+      ∀ p ∈ kvs', Value.beq? p.1 k = some false := by
+  induction kvs generalizing kvs' with
+  | nil =>
+    obtain rfl : kvs' = [] := by simpa [KeyValues.erase?] using h.symm
+    exact ⟨[], by simp, by simp, by simp⟩
+  | cons p kvs ih =>
+    obtain ⟨a, w⟩ := p
+    unfold KeyValues.erase? at h
+    split at h
+    · rename_i rest hb hrest
+      obtain rfl : rest = kvs' := Option.some.inj h
+      obtain ⟨dropped, hperm, hdrop, hkeep⟩ := ih hrest
+      refine ⟨(a, w) :: dropped, List.perm_middle.trans (hperm.cons _), ?_, hkeep⟩
+      intro q hq
+      rcases List.mem_cons.mp hq with rfl | hq'
+      · exact hb
+      · exact hdrop q hq'
+    · rename_i rest hb hrest
+      obtain rfl : (a, w) :: rest = kvs' := Option.some.inj h
+      obtain ⟨dropped, hperm, hdrop, hkeep⟩ := ih hrest
+      refine ⟨dropped, hperm.cons _, hdrop, fun q hq => ?_⟩
+      rcases List.mem_cons.mp hq with rfl | hq'
+      · exact hb
+      · exact hkeep q hq'
+    · exact absurd h (by simp)
+
+/-- A lookup that finds a value found it at a binding whose key compares equal to `k`. -/
+theorem KeyValues.beq_of_lookup? {kvs : KeyValues} {k v : Value}
+    (h : KeyValues.lookup? kvs k = some (some v)) :
+    ∃ k', (k', v) ∈ kvs ∧ Value.beq? k' k = some true := by
+  induction kvs with
+  | nil => simp [KeyValues.lookup?] at h
+  | cons q kvs ih =>
+    obtain ⟨a, w⟩ := q
+    unfold KeyValues.lookup? at h
+    split at h
+    · rename_i hb
+      obtain rfl : w = v := by simpa using h
+      exact ⟨a, List.mem_cons_self, hb⟩
+    · obtain ⟨k', hmem, hb⟩ := ih h
+      exact ⟨k', List.mem_cons_of_mem _ hmem, hb⟩
+    · exact absurd h (by simp)
+
 /-- The model's three key types, read off the declarations `Model.DeclaresTypes` holds. -/
 theorem Model.DeclaresTypes.keyTyCommentRef {td : TypeDecls} (hd : Model.DeclaresTypes td) :
     Value.KeyTy td (.struct "CommentRef") := Value.keyTy_struct_string hd.commentRef rfl
@@ -731,7 +779,10 @@ private theorem linkReplies.eval_newRoots {td : TypeDecls} {gs : Globals}
           (.hashmap roots1)) ∧
       fr1 loc = some (.list (ref :: existing)) ∧
       (∀ w, fr loc = some w → w = .list existing) ∧
-      ∀ l, ¬l = loc → fr1 l = fr l := by
+      (∀ l, ¬l = loc → fr1 l = fr l) ∧
+      (∃ rootsE, roots1 = (loc, .list (ref :: existing)) :: rootsE ∧
+        KeyValues.erase? roots loc = some rootsE) ∧
+      (existing = [] ∨ fr loc = some (.list existing)) := by
   cases hfr : fr loc with
   | none =>
     have hvalTy : (Value.list [ref]).HasType td (.list (.struct "CommentRef")) := by
@@ -741,7 +792,7 @@ private theorem linkReplies.eval_newRoots {td : TypeDecls} {gs : Globals}
     obtain ⟨rootsE, fr1, herase, hroots1, hself, hother⟩ :=
       hroots.put hd.keyTyThreadLocation hlocTy hvalTy
     refine ⟨(loc, .list [ref]) :: rootsE, fr1, [], hroots1, fun env hEnv => ?_, hself,
-      fun w hw => absurd hw (by simp), hother⟩
+      fun w hw => absurd hw (by simp), hother, ⟨rootsE, rfl, herase⟩, .inl rfl⟩
     have hstate := hEnv.lookup (x := "state0") (v := threadsValue nodes sids roots) (by simp)
     have hlocLookup := hEnv.lookup (x := "threadLoc") (v := loc) (by simp)
     have hcomment := hEnv.lookup (x := "comment") (v := c) (by simp)
@@ -760,7 +811,7 @@ private theorem linkReplies.eval_newRoots {td : TypeDecls} {gs : Globals}
     obtain ⟨rootsE, fr1, herase, hroots1, hself, hother⟩ :=
       hroots.put hd.keyTyThreadLocation hlocTy hvalTy
     refine ⟨(loc, .list (ref :: refs)) :: rootsE, fr1, refs, hroots1, fun env hEnv => ?_, hself,
-      fun w hw => (Option.some.inj hw).symm, hother⟩
+      fun w hw => (Option.some.inj hw).symm, hother, ⟨rootsE, rfl, herase⟩, .inr rfl⟩
     have hstate := hEnv.lookup (x := "state0") (v := threadsValue nodes sids roots) (by simp)
     have hlocLookup := hEnv.lookup (x := "threadLoc") (v := loc) (by simp)
     have hcomment := hEnv.lookup (x := "comment") (v := c) (by simp)
@@ -804,6 +855,63 @@ private theorem ChildrenFresh.tail {c : Value} {rest : List Value} {fn : Value �
   fun ref ch hn => ⟨(h ref ch hn).1,
     fun child hch c' hc' => (h ref ch hn).2 child hch c' (List.mem_cons_of_mem _ hc')⟩
 
+/-- `ChildrenFresh`'s counterpart for `locationRoots`: the roots recorded are duplicate-free and
+include no ref of a comment still to be linked.  Read off the assoc list itself, since that is what
+`CommentThreads.WellFormed.rootsNodup` is about. -/
+private def RootsFresh (rest : List Value) (roots : KeyValues) : Prop :=
+  (KeyValues.listItems roots).Nodup ∧
+    ∀ r ∈ KeyValues.listItems roots, ∀ c ∈ rest, c.field? "ref" = some r → False
+
+private theorem RootsFresh.tail {c : Value} {rest : List Value} {roots : KeyValues}
+    (h : RootsFresh (c :: rest) roots) : RootsFresh rest roots :=
+  ⟨h.1, fun r hr c' hc' => h.2 r hr c' (List.mem_cons_of_mem _ hc')⟩
+
+/-- Putting a fresh `ref` on the front of the bucket at `loc` keeps the roots duplicate-free, and adds
+no root but `ref`: the erase drops the old bucket, and whatever else it drops only shrinks the list. -/
+private theorem listItems_put {roots rootsE : KeyValues} {loc ref : Value} {existing : List Value}
+    (herase : KeyValues.erase? roots loc = some rootsE)
+    (hold : existing = [] ∨ KeyValues.lookup? roots loc = some (some (.list existing)))
+    (hnd : (KeyValues.listItems roots).Nodup) (hfresh : ref ∉ KeyValues.listItems roots) :
+    (KeyValues.listItems ((loc, .list (ref :: existing)) :: rootsE)).Nodup ∧
+      ∀ r ∈ KeyValues.listItems ((loc, .list (ref :: existing)) :: rootsE),
+        r = ref ∨ r ∈ KeyValues.listItems roots := by
+  obtain ⟨dropped, hperm, hdrop, hkeep⟩ := KeyValues.erase?_perm herase
+  have hitems : (KeyValues.listItems rootsE ++ KeyValues.listItems dropped).Perm
+      (KeyValues.listItems roots) := by
+    simpa [KeyValues.listItems, List.flatMap_append] using hperm.flatMap_right _
+  -- the old bucket is among what was dropped, so it and what was kept are disjoint parts of `roots`
+  obtain ⟨extra, hP⟩ : ∃ extra, (existing ++ KeyValues.listItems rootsE ++ extra).Perm
+      (KeyValues.listItems roots) := by
+    rcases hold with rfl | hlk
+    · exact ⟨_, by simpa using hitems⟩
+    · obtain ⟨k', hmem, hb⟩ := KeyValues.beq_of_lookup? hlk
+      have hdmem : (k', Value.list existing) ∈ dropped := by
+        rcases List.mem_append.mp (hperm.mem_iff.mpr hmem) with hm | hm
+        · exact absurd (hkeep _ hm) (by simp [hb])
+        · exact hm
+      obtain ⟨s, t, rfl⟩ := List.append_of_mem hdmem
+      refine ⟨KeyValues.listItems s ++ KeyValues.listItems t, List.Perm.trans ?_ hitems⟩
+      have hd : KeyValues.listItems (s ++ (k', Value.list existing) :: t) =
+          KeyValues.listItems s ++ (existing ++ KeyValues.listItems t) := by
+        simp [KeyValues.listItems]
+      rw [hd]
+      simpa [List.append_assoc] using
+        (List.perm_append_comm (l₁ := existing)
+          (l₂ := KeyValues.listItems rootsE ++ KeyValues.listItems s)).append_right
+          (KeyValues.listItems t)
+  have hsub : ∀ r ∈ existing ++ KeyValues.listItems rootsE, r ∈ KeyValues.listItems roots :=
+    fun r hr => hP.subset (List.mem_append_left _ hr)
+  have hnd' : (existing ++ KeyValues.listItems rootsE).Nodup :=
+    (hP.nodup_iff.mpr hnd).sublist (List.sublist_append_left _ _)
+  have hshape : KeyValues.listItems ((loc, .list (ref :: existing)) :: rootsE) =
+      ref :: (existing ++ KeyValues.listItems rootsE) := by
+    simp [KeyValues.listItems]
+  rw [hshape]
+  refine ⟨List.nodup_cons.mpr ⟨fun hm => hfresh (hsub ref hm), hnd'⟩, fun r hr => ?_⟩
+  rcases List.mem_cons.mp hr with rfl | hr'
+  · exact .inl rfl
+  · exact .inr (hsub r hr')
+
 private theorem linkReplies.apply_exists {td : TypeDecls} {gs : Globals}
     (hDeclares : Model.Declares td gs) {comments : List Value}
     (hcTy : ∀ c ∈ comments, c.HasType td (.struct "Comment"))
@@ -819,19 +927,21 @@ private theorem linkReplies.apply_exists {td : TypeDecls} {gs : Globals}
     (hlinked : NodesLinked comments fs fn)
     (hdist : ∀ c ∈ comments, ∀ c' ∈ comments, ∀ ref,
       c.field? "ref" = some ref → c'.field? "ref" = some ref → c = c')
-    (hrestNodup : rest.Nodup) (hfresh : ChildrenFresh rest fn) :
+    (hrestNodup : rest.Nodup) (hfresh : ChildrenFresh rest fn)
+    (hrootsFresh : RootsFresh rest roots) :
     ∃ nodes' roots' fn' fr',
       linkReplies.Apply td gs [.hashmap sids, .list rest, threadsValue nodes sids roots]
         (threadsValue nodes' sids roots') ∧
       KeyValues.Models td (.struct "CommentRef") (.struct "CommentThread") nodes' fn' ∧
       KeyValues.Models td (.ind "ThreadLocation") (.list (.struct "CommentRef")) roots' fr' ∧
-      LinkedFrom comments rest fs fn fr fn' fr' := by
+      LinkedFrom comments rest fs fn fr fn' fr' ∧
+      (KeyValues.listItems roots').Nodup := by
   induction rest generalizing nodes roots fn fr with
   | nil =>
     refine ⟨nodes, roots, fn, fr, ?_, hnodes, hroots,
       ⟨hlinked, fun _ => Iff.rfl, fun _ ch child h hc => ⟨ch, h, hc⟩,
         fun _ refs r h hr => ⟨refs, h, hr⟩, by simp, by simp,
-        fun ref ch h => (hfresh ref ch h).1⟩⟩
+        fun ref ch h => (hfresh ref ch h).1⟩, hrootsFresh.1⟩
     refine .EApply _ (.cons "serverCommentIds" hsids.hashmapHasType
       (.cons "comments" (.list (by simp))
         (.cons "state0" (threadsValue_hasType hDeclares.toDeclaresTypes hnodes.hashmapHasType
@@ -852,14 +962,27 @@ private theorem linkReplies.apply_exists {td : TypeDecls} {gs : Globals}
       obtain ⟨locv, hlocField, hlocvTy⟩ := Comment.hasType_location hDeclares.toDeclaresTypes hcTyC
       obtain ⟨loc, hlocOf, hlocTy, hlocApply⟩ :=
         CommentLocation.asThreadLocation.apply_exists hDeclares hlocvTy
-      obtain ⟨roots1, fr1, existing, hroots1, hnewRoots, hfr1self, hfr1old, hfr1other⟩ :=
+      obtain ⟨roots1, fr1, existing, hroots1, hnewRoots, hfr1self, hfr1old, hfr1other,
+          ⟨rootsE, rfl, herase⟩, hold⟩ :=
         linkReplies.eval_newRoots (gs := gs) (nodes := nodes) (sids := sids)
           hDeclares.toDeclaresTypes hroots hlocTy hrefTy hrefField
-      obtain ⟨nodes', roots', fn', fr', happly, hnodes', hroots', hpost⟩ :=
+      -- the new root is fresh, so the roots stay duplicate-free and fresh for what is left
+      have hrootsFresh1 : RootsFresh rest ((loc, .list (ref :: existing)) :: rootsE) := by
+        obtain ⟨hnd, hnot⟩ := hrootsFresh
+        obtain ⟨hnd1, hsub1⟩ := listItems_put herase
+          (hold.imp_right fun h => by rw [hroots.lookup loc hlocTy, h]) hnd
+          (fun hm => hnot ref hm c List.mem_cons_self hrefField)
+        refine ⟨hnd1, fun r hr c' hc' hc'ref => ?_⟩
+        rcases hsub1 r hr with rfl | hr'
+        · obtain rfl : c' = c :=
+            hdist c' (hsub c' (List.mem_cons_of_mem _ hc')) c hcMem r hc'ref hrefField
+          exact (List.nodup_cons.mp hrestNodup).1 hc'
+        · exact hnot r hr' c' (List.mem_cons_of_mem _ hc') hc'ref
+      obtain ⟨nodes', roots', fn', fr', happly, hnodes', hroots', hpost, hrootsNodup'⟩ :=
         ih (fun c' hc' => hsub c' (List.mem_cons_of_mem _ hc'))
           (fun c' hc' => hparents c' (List.mem_cons_of_mem _ hc')) hnodes hroots1 hreg hlinked
-          hrestNodup.of_cons hfresh.tail
-      refine ⟨nodes', roots', fn', fr', ?_, hnodes', hroots', ?_⟩
+          hrestNodup.of_cons hfresh.tail hrootsFresh1
+      refine ⟨nodes', roots', fn', fr', ?_, hnodes', hroots', ?_, hrootsNodup'⟩
       · refine .EApply _ hargs ?_
         refine Eval.Yields.listMatch_cons (.varRef (by yields_lookup)) ?_
         refine .optionMatch_none (.structGet (.varRef (by yields_lookup)) hparentField) ?_
@@ -949,11 +1072,11 @@ private theorem linkReplies.apply_exists {td : TypeDecls} {gs : Globals}
           · exact hch child hchild'
         · rw [hfn1other r hr] at h
           exact hlinked r node h
-      obtain ⟨nodes', roots', fn', fr', happly, hnodes', hroots', hpost⟩ :=
+      obtain ⟨nodes', roots', fn', fr', happly, hnodes', hroots', hpost, hrootsNodup'⟩ :=
         ih (fun c' hc' => hsub c' (List.mem_cons_of_mem _ hc'))
           (fun c' hc' => hparents c' (List.mem_cons_of_mem _ hc')) hnodes1 hroots hreg1 hlinked1
-          hrestNodup.of_cons hfresh1
-      refine ⟨nodes', roots', fn', fr', ?_, hnodes', hroots', ?_⟩
+          hrestNodup.of_cons hfresh1 hrootsFresh.tail
+      refine ⟨nodes', roots', fn', fr', ?_, hnodes', hroots', ?_, hrootsNodup'⟩
       · refine .EApply _ hargs ?_
         refine Eval.Yields.listMatch_cons (.varRef (by yields_lookup)) ?_
         refine .optionMatch_some (.structGet (.varRef (by yields_lookup)) hparentField) ?_
@@ -1380,14 +1503,14 @@ theorem assembleCommentTrees.apply_exists {td : TypeDecls} {gs : Globals}
     · exact ⟨[], rfl, by simp⟩
     · exact absurd h' (by simp)
   -- the second walk: the children and the thread roots
-  obtain ⟨nodes2, roots2, fn2, fr2, hlinkApply, hnodes2, hroots2, hlinkPost⟩ :=
+  obtain ⟨nodes2, roots2, fn2, fr2, hlinkApply, hnodes2, hroots2, hlinkPost, hrootsNodup2⟩ :=
     linkReplies.apply_exists hDeclares hBatch.hasType hsids1 (fun c hc => hc) hparents hnodes1
       .empty hreg1 hlinked1 hBatch.refsDistinguish hBatch.nodup (by
         intro ref ch h
         rcases hregPost.nodeShape ref _ h with h' | h'
         · obtain rfl : ch = [] := nodeValue_children_inj h'
           simp
-        · exact absurd h' (by simp))
+        · exact absurd h' (by simp)) (by simp [RootsFresh, KeyValues.listItems])
   -- what a node read out of the pool is
   have hread : ∀ ref node,
       CommentThreads.node? (threadsValue nodes2 sids1 roots2) ref = some node →
@@ -1474,7 +1597,7 @@ theorem assembleCommentTrees.apply_exists {td : TypeDecls} {gs : Globals}
       (by exact hlinkApply)
   · -- well formed
     refine ⟨threadsValue_hasType hDeclares.toDeclaresTypes hnodes2.hashmapHasType
-      hsids1.hashmapHasType hroots2.hashmapHasType, ?_, ?_, ?_, ?_, ?_⟩
+      hsids1.hashmapHasType hroots2.hashmapHasType, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · intro ref node h
       obtain ⟨-, ch, rfl, -⟩ := hread ref node h
       rfl
@@ -1532,6 +1655,10 @@ theorem assembleCommentTrees.apply_exists {td : TypeDecls} {gs : Globals}
       obtain rfl : c₁ = c₂ := hBatch.refsDistinguish c₁ hc₁ c₂ hc₂ child hr₁ hr₂
       obtain rfl : pid₁ = pid₂ := by simpa using hp₁.symm.trans hp₂
       exact Option.some.inj (hf₁.symm.trans hf₂)
+    · intro kvs h
+      obtain rfl : kvs = roots2 := by
+        simpa [threadsValue, Value.field?, List.lookup_cons] using h.symm
+      exact hrootsNodup2
   · intro c hc ref href
     obtain ⟨ch, h⟩ := hhasNode c hc ref href
     exact ⟨nodeValue ref ch, h⟩

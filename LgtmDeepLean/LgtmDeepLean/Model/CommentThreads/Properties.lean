@@ -773,4 +773,537 @@ theorem CommentThreads.nextCommentInThread.selectsNext {td : TypeDecls} {gs : Gl
       show (0 : Int) ≤ pre'.length + 1 by omega] using hidx.symm
   exact ⟨hver, hthr, hcom⟩
 
+/-! ## Moving between threads
+
+`nextThread` and `previousThread` find the selected thread in `toThreadsOrdered` by comparing roots
+(`thread.value`), so the hypotheses name the ordered threads `ts` beside the roots `roots` read off
+them, and the answer is the thread of `ts` the index lands on rather than `selection.thread` itself.
+Where the search could stop at an earlier thread with the same root,
+`CommentThreads.toThreadsOrdered.rootsNodup` is what rules that out; `hVersionTy` is what makes the
+`version == selection.version` comparison answer. -/
+
+/-- A `FileVersion` compares equal to itself: both constructors carry nothing. -/
+private theorem FileVersion.beq?_self {td : TypeDecls} {v : Value}
+    (hd : td.is.lookup "FileVersion" = some FileVersion)
+    (hv : v.HasType td (.ind "FileVersion")) : Value.beq? v v = some true := by
+  cases hv with
+  | @ind _ d c ts vs hd' hc hlen htys =>
+    obtain rfl : d = FileVersion := Option.some.inj (hd'.symm.trans hd)
+    have hts : ts = [] := by
+      by_cases h1 : c = "Base"
+      · subst h1
+        simpa [FileVersion, List.lookup_cons] using hc.symm
+      · by_cases h2 : c = "Current"
+        · subst h2
+          simpa [FileVersion, List.lookup_cons] using hc.symm
+        · exfalso
+          have e1 : (c == "Base") = false := by simpa using h1
+          have e2 : (c == "Current") = false := by simpa using h2
+          simp [FileVersion, List.lookup, e1, e2] at hc
+    subst hts
+    obtain rfl : vs = [] := List.eq_nil_of_length_eq_zero (by simpa using hlen)
+    simp [Value.beq?, Value.beqList?]
+
+/-- Two splits of one list at a first element satisfying `P` are the same split. -/
+private theorem List.eq_of_append_cons_first {α : Type} {P : α → Prop} {A B C D : List α}
+    {x y : α} (h : A ++ x :: B = C ++ y :: D) (hx : P x) (hy : P y)
+    (hA : ∀ u ∈ A, ¬P u) (hC : ∀ u ∈ C, ¬P u) : A = C ∧ x = y ∧ B = D := by
+  induction A generalizing C with
+  | nil =>
+    cases C with
+    | nil => simpa using h
+    | cons z C => exact absurd (by simpa using (List.cons.inj h).1 ▸ hx) (hC z List.mem_cons_self)
+  | cons z A ih =>
+    cases C with
+    | nil => exact absurd (by simpa using (List.cons.inj h).1 ▸ hy) (hA z List.mem_cons_self)
+    | cons w C =>
+      obtain ⟨rfl, h'⟩ := List.cons.inj h
+      obtain ⟨rfl, rfl, rfl⟩ := ih h' (fun u hu => hA u (List.mem_cons_of_mem _ hu))
+        (fun u hu => hC u (List.mem_cons_of_mem _ hu))
+      exact ⟨rfl, rfl, rfl⟩
+
+/-- The body `nextThread` and `previousThread` share, with the index they read the answer at, the
+names they bind it and the thread at it to, and the branch for another version left open.
+`CommentThreads.thread.apply_inv` is applied to each at `rfl`, which is what holds this to them. -/
+private def CommentThreads.thread.body (idxName thrName : String)
+    (nextIndex otherVersion : Expression) : Expression :=
+  .let_ "orderedThreads"
+    (.app (.varRef "CommentThreads.toThreadsOrdered") [.varRef "threads", .varRef "manager"])
+    (.let_ "expectThreadAt"
+      (.lam [("idx", .int)]
+        (.optionMatch (.listIndex (.varRef "orderedThreads") (.varRef "idx"))
+          (.unreachable (.struct "CommentThread") "Thread indexing is required to be total") "thread"
+          (.varRef "thread")))
+      (.ite (.equals (.varRef "version") (.structGet (.varRef "selection") "version"))
+        (.optionMatch
+          (.listFindIndex (.varRef "orderedThreads")
+            (.lam [("thread", .struct "CommentThread")]
+              (.equals (.structGet (.varRef "thread") "value")
+                (.structGet (.structGet (.varRef "selection") "thread") "value"))))
+          (.optionNone (.struct "SelectedComment")) "currentIndex"
+          (.let_ idxName nextIndex
+            (.let_ thrName (.app (.varRef "expectThreadAt") [.varRef idxName])
+              (.optionSome (.structNew "SelectedComment"
+                [("version", .varRef "version"), ("thread", .varRef thrName),
+                  ("comment", .structGet (.varRef thrName) "value")])))))
+        otherVersion))
+
+/-- What the search's `==` compared at a thread `u`: its root against the selected thread's. -/
+private def CommentThreads.thread.Compared (selection u : Value) (b : Bool) : Prop :=
+  ∃ x s y, u.field? "value" = some x ∧ selection.field? "thread" = some s ∧
+    s.field? "value" = some y ∧ Value.beq? x y = some b
+
+/-- The search's `==` taken apart at one thread. -/
+private theorem CommentThreads.thread.compared_of_eval {td : TypeDecls} {env : Env}
+    {selection u : Value} {b : Bool}
+    (hsel : env.lookup "selection" = some selection) (hthread : env.lookup "thread" = some u)
+    (h : Eval td env (.equals (.structGet (.varRef "thread") "value")
+      (.structGet (.structGet (.varRef "selection") "thread") "value")) (.bool b)) :
+    CommentThreads.thread.Compared selection u b := by
+  cases h with
+  | EEquals _ _ h1 h2 hb =>
+    obtain ⟨_, _, hu, hx⟩ := Eval.structGet_inv h1
+    obtain ⟨_, _, hs, hy⟩ := Eval.structGet_inv h2
+    obtain ⟨_, _, hsv, hsf⟩ := Eval.structGet_inv hs
+    obtain rfl : u = _ := Option.some.inj (hthread.symm.trans (Eval.varRef_inv hu))
+    obtain rfl : selection = _ := Option.some.inj (hsel.symm.trans (Eval.varRef_inv hsv))
+    exact ⟨_, _, _, hx, hsf, hy, hb⟩
+
+/-- A call to either declaration at the selection's own version taken apart: the threads
+`toThreadsOrdered` returned, and either the search found the first thread whose root the `==`
+accepted and the answer selects the thread at `idxOf ts i`, or it found none and the answer is empty.
+
+`hIndex` is the caller's share, the inversion of the index expression the two bodies differ in. -/
+private theorem CommentThreads.thread.apply_inv {td : TypeDecls} {gs : Globals} {d : FuncDecl}
+    {idxName thrName : String} {nextIndex otherVersion : Expression}
+    {idxOf : List Value → Int → Int} {threads manager version selection v : Value}
+    (hparams : d.parameters = [("threads", Ty.struct "CommentThreads"),
+      ("manager", .struct "CommentManager"), ("version", .ind "FileVersion"),
+      ("selection", .struct "SelectedComment")])
+    (hbody : d.body = CommentThreads.thread.body idxName thrName nextIndex otherVersion)
+    (hidx₁ : idxName ≠ "expectThreadAt") (hidx₂ : idxName ≠ "version")
+    (hthr : thrName ≠ "version")
+    (hDeclares : Model.Declares td gs)
+    (hIndex : ∀ (ts : List Value) (i : Int) (env : Env) (w : Value),
+      env.lookup "orderedThreads" = some (.list ts) →
+      env.lookup "currentIndex" = some (.int i) →
+      Eval td env nextIndex w → w = .int (idxOf ts i))
+    (hVersion : selection.field? "version" = some version)
+    (hVersionEq : Value.beq? version version = some true)
+    (h : d.Apply td gs [threads, manager, version, selection] v) :
+    ∃ ts, CommentThreads.toThreadsOrdered.Apply td gs [threads, manager] (.list ts) ∧
+      ((∃ pre w post t a w', ts = pre ++ w :: post ∧
+          (∀ u ∈ pre, CommentThreads.thread.Compared selection u false) ∧
+          CommentThreads.thread.Compared selection w true ∧
+          Value.index? ts (idxOf ts pre.length) = some t ∧ t.field? "value" = some a ∧
+          v = .option (some w') ∧ w'.field? "version" = some version ∧
+          w'.field? "thread" = some t ∧ w'.field? "comment" = some a) ∨
+        ((∀ u ∈ ts, CommentThreads.thread.Compared selection u false) ∧ v = .option none)) := by
+  cases h with
+  | EApply _ hargs hev =>
+  rw [hbody] at hev
+  simp only [FuncDecl.callEnv, hparams, CommentThreads.thread.body] at hev
+  -- `orderedThreads`
+  obtain ⟨tsv, hord, hev⟩ := Eval.let_inv hev
+  obtain ⟨vs, hvlen, hvev, hordApply⟩ := FuncDecl.apply_of_eval_app
+    (by simpa [lgtm_env] using hDeclares.toThreadsOrdered) (by simp [lgtm_env]) hord
+  obtain rfl : vs = [threads, manager] := Eval.Yields.eq_of_args hvev hvlen
+    (.cons (.varRef (by simp [lgtm_env])) (.cons (.varRef (by simp [lgtm_env])) .nil))
+  -- `expectThreadAt`
+  obtain ⟨clo, hlam, hev⟩ := Eval.let_inv hev
+  obtain rfl := Eval.lam_inv hlam
+  -- the version comparison takes the first branch
+  cases hev with
+  | EIteFalse _ _ _ hc _ =>
+    exfalso
+    cases hc with
+    | EEquals _ _ h1 h2 hb =>
+      have e1 := Eval.varRef_inv h1
+      obtain ⟨_, _, hs, hf⟩ := Eval.structGet_inv h2
+      have e2 := Eval.varRef_inv hs
+      simp [lgtm_env] at e1 e2
+      subst e1 e2
+      obtain rfl : _ = version := Option.some.inj (hf.symm.trans (by simpa [Value.field?] using hVersion))
+      simp [hVersionEq] at hb
+  | EIteTrue _ _ _ _ hev =>
+  cases hev with
+  | EOptionMatchNone _ _ _ _ hscrut hnone =>
+    -- no thread's root matched
+    cases hnone
+    obtain ⟨vs2, fcb, fcg, fps, fbody, hl2, hf2, hcases⟩ := Eval.listFindIndex_inv hscrut
+    have hl2Eq := Eval.varRef_inv hl2
+    simp [lgtm_env] at hl2Eq
+    subst hl2Eq
+    have hf2Eq := Eval.lam_inv hf2
+    simp [Env.closure, Value.closure.injEq] at hf2Eq
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := hf2Eq
+    obtain ⟨hall, -⟩ := hcases.resolve_left (by rintro ⟨_, _, _, -, -, -, hv⟩; simp at hv)
+    refine ⟨vs2, by simpa using hordApply, .inr ⟨fun u hu => ?_, rfl⟩⟩
+    exact CommentThreads.thread.compared_of_eval (by simp [lgtm_env, Env.extend])
+      (by simp [lgtm_env, Env.extend]) (hall u hu)
+  | EOptionMatchSome _ _ _ _ hscrut hev =>
+    obtain ⟨vs2, fcb, fcg, fps, fbody, hl2, hf2, hcases⟩ := Eval.listFindIndex_inv hscrut
+    have hl2Eq := Eval.varRef_inv hl2
+    simp [lgtm_env] at hl2Eq
+    subst hl2Eq
+    have hf2Eq := Eval.lam_inv hf2
+    simp [Env.closure, Value.closure.injEq] at hf2Eq
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := hf2Eq
+    obtain ⟨pre, w, post, hsplit, hpre, hw, hv⟩ :=
+      hcases.resolve_right (by rintro ⟨-, hv⟩; simp at hv)
+    obtain rfl : _ = Value.int (pre.length : Int) := by simpa using hv
+    -- `idxName`: the caller's index
+    obtain ⟨nI, hnI, hev⟩ := Eval.let_inv hev
+    obtain rfl := hIndex vs2 pre.length _ nI (by simp [lgtm_env]) (by simp [lgtm_env]) hnI
+    -- `thrName`: the thread `expectThreadAt` reads at it
+    obtain ⟨t, happ, hev⟩ := Eval.let_inv hev
+    cases happ with
+    | EApp _ _ hf hlen hargs' _ hcall =>
+    have hfEq := Eval.varRef_inv hf
+    simp [lgtm_env, Ne.symm hidx₁, Value.closure.injEq] at hfEq
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := hfEq
+    obtain ⟨a₀, rfl⟩ : ∃ a₀, _ = [a₀] := List.length_eq_one_iff.mp (by simpa using hlen.symm)
+    obtain rfl : .int (idxOf vs2 pre.length) = a₀ := by
+      simpa [lgtm_env] using Eval.varRef_inv (hargs' (.varRef idxName, a₀) (by simp))
+    obtain ⟨t', hli, hthv⟩ := Eval.optionMatch_unreachable_inv hcall
+    obtain ⟨vs3, n, hl3, hn3, hidxEq⟩ := Eval.listIndex_inv hli
+    have hl3Eq := Eval.varRef_inv hl3
+    have hn3Eq := Eval.varRef_inv hn3
+    have hthvEq := Eval.varRef_inv hthv
+    simp [lgtm_env, Env.extend] at hl3Eq hn3Eq hthvEq
+    subst hl3Eq hn3Eq hthvEq
+    -- the selection the call answers with
+    cases hev with
+    | ESome _ hnew =>
+    cases hnew with
+    | @EStructNew fvs _ _ _ hnames hfields =>
+    rcases fvs with _ | ⟨⟨f₁, a₁⟩, _ | ⟨⟨f₂, a₂⟩, _ | ⟨⟨f₃, a₃⟩, _ | ⟨_, _⟩⟩⟩⟩ <;>
+      simp at hnames
+    obtain ⟨rfl, rfl, rfl⟩ := hnames
+    have hver := hfields (("version", .varRef "version"), ("version", a₁)) (by simp)
+    have hthr' := hfields (("thread", .varRef thrName), ("thread", a₂)) (by simp)
+    have hcom := hfields (("comment", .structGet (.varRef thrName) "value"), ("comment", a₃))
+      (by simp)
+    simp only at hver hthr' hcom
+    obtain ⟨_, _, hs₃, hf₃⟩ := Eval.structGet_inv hcom
+    have hverEq := Eval.varRef_inv hver
+    have hthrEq := Eval.varRef_inv hthr'
+    have hs₃Eq := Eval.varRef_inv hs₃
+    simp [lgtm_env, Ne.symm hthr, Ne.symm hidx₂] at hverEq hthrEq hs₃Eq
+    subst hverEq hthrEq
+    refine ⟨vs2, by simpa using hordApply, .inl ⟨pre, w, post, _, a₃, _, hsplit, fun u hu => ?_,
+      ?_, by simpa using hidxEq.symm, by rw [hs₃Eq]; exact hf₃, rfl, by simp [Value.field?],
+      by simp [Value.field?, List.lookup], by simp [Value.field?, List.lookup]⟩⟩
+    · exact CommentThreads.thread.compared_of_eval (by simp [lgtm_env, Env.extend])
+        (by simp [lgtm_env, Env.extend]) (hpre u hu)
+    · exact CommentThreads.thread.compared_of_eval (by simp [lgtm_env, Env.extend])
+        (by simp [lgtm_env, Env.extend]) hw
+
+/-- `CommentThreads.thread.apply_inv` at `nextThread`'s index, `min (i + 1) (length - 1)`. -/
+private theorem CommentThreads.nextThread.apply_inv {td : TypeDecls} {gs : Globals}
+    {threads manager version selection v : Value}
+    (hDeclares : Model.Declares td gs)
+    (hVersionTy : version.HasType td (.ind "FileVersion"))
+    (hVersion : selection.field? "version" = some version)
+    (h : CommentThreads.nextThread.Apply td gs [threads, manager, version, selection] v) :
+    ∃ ts, CommentThreads.toThreadsOrdered.Apply td gs [threads, manager] (.list ts) ∧
+      ((∃ pre w post t a w', ts = pre ++ w :: post ∧
+          (∀ u ∈ pre, CommentThreads.thread.Compared selection u false) ∧
+          CommentThreads.thread.Compared selection w true ∧
+          Value.index? ts (min ((pre.length : Int) + 1) ((ts.length : Int) - 1)) = some t ∧
+          t.field? "value" = some a ∧
+          v = .option (some w') ∧ w'.field? "version" = some version ∧
+          w'.field? "thread" = some t ∧ w'.field? "comment" = some a) ∨
+        ((∀ u ∈ ts, CommentThreads.thread.Compared selection u false) ∧ v = .option none)) :=
+  CommentThreads.thread.apply_inv (idxOf := fun ts i => min (i + 1) ((ts.length : Int) - 1))
+    rfl rfl (by decide) (by decide) (by decide) hDeclares
+    (fun ts i _ _ hts hidx hev => by
+      obtain ⟨a, b, ha, hb, rfl⟩ := Eval.min_inv hev
+      obtain ⟨a₁, a₂, ha₁, ha₂, ea⟩ := Eval.plus_inv ha
+      obtain ⟨b₁, b₂, hb₁, hb₂, eb⟩ := Eval.minus_inv hb
+      obtain ⟨vs, hvs, eb₁⟩ := Eval.listLength_inv hb₁
+      have e₁ := Eval.varRef_inv ha₁
+      have e₂ := Eval.intLit_inv ha₂
+      have e₃ := Eval.varRef_inv hvs
+      have e₄ := Eval.intLit_inv hb₂
+      rw [hidx] at e₁
+      rw [hts] at e₃
+      simp only [Value.int.injEq, Value.list.injEq, Option.some.injEq] at ea eb eb₁ e₁ e₂ e₃ e₄
+      subst ea eb eb₁ e₁ e₂ e₃ e₄
+      rfl)
+    hVersion (FileVersion.beq?_self hDeclares.fileVersion hVersionTy) h
+
+/-- `CommentThreads.thread.apply_inv` at `previousThread`'s index, `0` at `0` and `i - 1` past it. -/
+private theorem CommentThreads.previousThread.apply_inv {td : TypeDecls} {gs : Globals}
+    {threads manager version selection v : Value}
+    (hDeclares : Model.Declares td gs)
+    (hVersionTy : version.HasType td (.ind "FileVersion"))
+    (hVersion : selection.field? "version" = some version)
+    (h : CommentThreads.previousThread.Apply td gs [threads, manager, version, selection] v) :
+    ∃ ts, CommentThreads.toThreadsOrdered.Apply td gs [threads, manager] (.list ts) ∧
+      ((∃ pre w post t a w', ts = pre ++ w :: post ∧
+          (∀ u ∈ pre, CommentThreads.thread.Compared selection u false) ∧
+          CommentThreads.thread.Compared selection w true ∧
+          Value.index? ts (if (pre.length : Int) = 0 then 0 else (pre.length : Int) - 1) =
+            some t ∧
+          t.field? "value" = some a ∧
+          v = .option (some w') ∧ w'.field? "version" = some version ∧
+          w'.field? "thread" = some t ∧ w'.field? "comment" = some a) ∨
+        ((∀ u ∈ ts, CommentThreads.thread.Compared selection u false) ∧ v = .option none)) :=
+  CommentThreads.thread.apply_inv (idxOf := fun _ i => if i = 0 then 0 else i - 1)
+    rfl rfl (by decide) (by decide) (by decide) hDeclares
+    (fun ts i _ _ hts hidx hev => by
+      cases hev with
+      | EIteTrue _ _ _ hc hthn =>
+        cases hc with
+        | EEquals _ _ h1 h2 hb =>
+          have e₁ := Eval.varRef_inv h1
+          rw [hidx] at e₁
+          obtain rfl := Option.some.inj e₁
+          obtain rfl := Eval.intLit_inv h2
+          obtain rfl := Eval.intLit_inv hthn
+          obtain rfl : i = 0 := by simpa [Value.beq?] using hb
+          simp
+      | EIteFalse _ _ _ hc hels =>
+        cases hc with
+        | EEquals _ _ h1 h2 hb =>
+          have e₁ := Eval.varRef_inv h1
+          rw [hidx] at e₁
+          obtain rfl := Option.some.inj e₁
+          obtain rfl := Eval.intLit_inv h2
+          have hi : i ≠ 0 := by simpa [Value.beq?] using hb
+          obtain ⟨a₁, a₂, ha₁, ha₂, rfl⟩ := Eval.minus_inv hels
+          have e₂ := Eval.varRef_inv ha₁
+          rw [hidx] at e₂
+          obtain rfl : i = a₁ := by simpa using e₂
+          obtain rfl : a₂ = 1 := by simpa using Eval.intLit_inv ha₂
+          simp [hi])
+    hVersion (FileVersion.beq?_self hDeclares.fileVersion hVersionTy) h
+
+/-- A thread the search compared reads its root against the selected thread's. -/
+private theorem CommentThreads.thread.Compared.root {selection sel ref u : Value} {b : Bool}
+    (h : CommentThreads.thread.Compared selection u b)
+    (hThread : selection.field? "thread" = some sel) (hRoot : sel.field? "value" = some ref) :
+    ∃ x, u.field? "value" = some x ∧ Value.beq? x ref = some b := by
+  obtain ⟨x, s, y, hx, hs, hy, hb⟩ := h
+  obtain rfl : s = sel := Option.some.inj (hs.symm.trans hThread)
+  obtain rfl : y = ref := Option.some.inj (hy.symm.trans hRoot)
+  exact ⟨x, hx, hb⟩
+
+/-- So a thread whose root is the selected one is not one the `==` rejected. -/
+private theorem CommentThreads.thread.Compared.not_false {selection sel ref u : Value}
+    (h : CommentThreads.thread.Compared selection u false)
+    (hThread : selection.field? "thread" = some sel) (hRoot : sel.field? "value" = some ref)
+    (hu : u.field? "value" = some ref) : False := by
+  obtain ⟨x, hx, hb⟩ := h.root hThread hRoot
+  obtain rfl : x = ref := Option.some.inj (hx.symm.trans hu)
+  exact Value.ne_of_beq? hb rfl
+
+/-- And a thread the `==` accepted has the selected root, once its root is a `CommentRef`. -/
+private theorem CommentThreads.thread.Compared.eq_true {td : TypeDecls}
+    {selection sel ref u r : Value} (hd : Model.DeclaresTypes td)
+    (h : CommentThreads.thread.Compared selection u true)
+    (hThread : selection.field? "thread" = some sel) (hRoot : sel.field? "value" = some ref)
+    (hr : u.field? "value" = some r) (hrTy : r.HasType td (.struct "CommentRef")) :
+    u.field? "value" = some ref := by
+  obtain ⟨x, hx, hb⟩ := h.root hThread hRoot
+  obtain rfl : x = r := Option.some.inj (hx.symm.trans hr)
+  rw [hx, CommentRef.eq_of_beq? hd x ref hrTy hb]
+
+/-- `nextThread` saturates at the last thread: when the selected thread's root is the root of the
+last thread in `toThreadsOrdered` order, the answer selects that thread, at its root comment. -/
+theorem CommentThreads.nextThread.saturates {td : TypeDecls} {gs : Globals}
+    {threads manager version selection sel ref last v : Value} {ts roots init : List Value}
+    (hDeclares : Model.Declares td gs)
+    (hThreadsWF : CommentThreads.WellFormed td threads)
+    (hManagerWF : CommentManager.WellFormed td manager)
+    (hVersionTy : version.HasType td (.ind "FileVersion"))
+    (hVersion : selection.field? "version" = some version)
+    (hThread : selection.field? "thread" = some sel)
+    (hRoot : sel.field? "value" = some ref)
+    (hOrd : CommentThreads.toThreadsOrdered.Apply td gs [threads, manager] (.list ts))
+    (hRootsLen : ts.length = roots.length)
+    (hRoots : ∀ p ∈ ts.zip roots, p.1.field? "value" = some p.2)
+    (hSplit : ts = init ++ [last])
+    (hLast : last.field? "value" = some ref)
+    (h : CommentThreads.nextThread.Apply td gs [threads, manager, version, selection] v) :
+    ∃ w, v = .option (some w) ∧
+      w.field? "version" = some version ∧
+      w.field? "thread" = some last ∧
+      w.field? "comment" = some ref := by
+  obtain ⟨ts', hOrd', hcases⟩ := CommentThreads.nextThread.apply_inv hDeclares hVersionTy hVersion h
+  obtain rfl : ts = ts' := by simpa using hOrd.unique hOrd'
+  have hTy := CommentThreads.toThreadsOrdered.value_hasType hDeclares hThreadsWF hManagerWF hOrd
+  have hnd : (ts.map (·.field? "value")).Nodup := by
+    rw [map_eq_map_of_zip (f := (·.field? "value")) (g := some) hRootsLen hRoots]
+    exact (CommentThreads.toThreadsOrdered.rootsNodup hDeclares hThreadsWF hManagerWF hOrd
+      hRootsLen hRoots).map some fun _ _ h heq => h (Option.some.inj heq)
+  subst hSplit
+  rcases hcases with ⟨pre, w, post, t, a, w', hsplit, hpre, hw, hidx, ha, rfl, hver, hthr, hcom⟩ |
+    ⟨hall, -⟩
+  · -- the search stopped at `last`, since its root occurs once
+    obtain ⟨r, hr, hrTy⟩ := hTy w (by rw [hsplit]; simp)
+    have hwRef := hw.eq_true hDeclares.toDeclaresTypes hThread hRoot hr hrTy
+    have hinit : ∀ u ∈ init, ¬u.field? "value" = some ref := by
+      intro u hu hu'
+      rw [List.map_append] at hnd
+      exact (List.nodup_append.mp hnd).2.2 _ (List.mem_map_of_mem hu) _ (by simp [hLast]) hu'
+    obtain ⟨rfl, rfl, rfl⟩ := List.eq_of_append_cons_first (P := (·.field? "value" = some ref))
+      hsplit hLast hwRef hinit fun u hu hu' => (hpre u hu).not_false hThread hRoot hu'
+    -- and `min (i + 1) (length - 1)` is `i` there
+    have hmin : min ((init.length : Int) + 1) (((init ++ [last]).length : Int) - 1) =
+        init.length := by
+      simp; omega
+    rw [hmin] at hidx
+    obtain rfl : t = last := by simpa [Value.index?] using hidx.symm
+    obtain rfl : a = ref := Option.some.inj (ha.symm.trans hLast)
+    exact ⟨w', rfl, hver, hthr, hcom⟩
+  · exact ((hall last (by simp)).not_false hThread hRoot hLast).elim
+
+/-- `nextThread` steps forward one thread: when the selected thread's root is not the last root in
+`toThreadsOrdered` order, the answer selects the thread just after it, at its root comment. -/
+theorem CommentThreads.nextThread.selectsNext {td : TypeDecls} {gs : Globals}
+    {threads manager version selection sel ref cur next nextRef v : Value}
+    {ts roots pre post : List Value}
+    (hDeclares : Model.Declares td gs)
+    (hThreadsWF : CommentThreads.WellFormed td threads)
+    (hManagerWF : CommentManager.WellFormed td manager)
+    (hVersionTy : version.HasType td (.ind "FileVersion"))
+    (hVersion : selection.field? "version" = some version)
+    (hThread : selection.field? "thread" = some sel)
+    (hRoot : sel.field? "value" = some ref)
+    (hOrd : CommentThreads.toThreadsOrdered.Apply td gs [threads, manager] (.list ts))
+    (hRootsLen : ts.length = roots.length)
+    (hRoots : ∀ p ∈ ts.zip roots, p.1.field? "value" = some p.2)
+    (hSplit : ts = pre ++ cur :: next :: post)
+    (hCur : cur.field? "value" = some ref)
+    (hNext : next.field? "value" = some nextRef)
+    (h : CommentThreads.nextThread.Apply td gs [threads, manager, version, selection] v) :
+    ∃ w, v = .option (some w) ∧
+      w.field? "version" = some version ∧
+      w.field? "thread" = some next ∧
+      w.field? "comment" = some nextRef := by
+  obtain ⟨ts', hOrd', hcases⟩ := CommentThreads.nextThread.apply_inv hDeclares hVersionTy hVersion h
+  obtain rfl : ts = ts' := by simpa using hOrd.unique hOrd'
+  have hTy := CommentThreads.toThreadsOrdered.value_hasType hDeclares hThreadsWF hManagerWF hOrd
+  have hnd : (ts.map (·.field? "value")).Nodup := by
+    rw [map_eq_map_of_zip (f := (·.field? "value")) (g := some) hRootsLen hRoots]
+    exact (CommentThreads.toThreadsOrdered.rootsNodup hDeclares hThreadsWF hManagerWF hOrd
+      hRootsLen hRoots).map some fun _ _ h heq => h (Option.some.inj heq)
+  subst hSplit
+  rcases hcases with ⟨pre', w, post', t, a, w', hsplit, hpre', hw, hidx, ha, rfl, hver, hthr, hcom⟩ |
+    ⟨hall, -⟩
+  · -- the search stopped at `cur`, since its root occurs once
+    obtain ⟨r, hr, hrTy⟩ := hTy w (by rw [hsplit]; simp)
+    have hwRef := hw.eq_true hDeclares.toDeclaresTypes hThread hRoot hr hrTy
+    have hpre : ∀ u ∈ pre, ¬u.field? "value" = some ref := by
+      intro u hu hu'
+      rw [List.map_append] at hnd
+      exact (List.nodup_append.mp hnd).2.2 _ (List.mem_map_of_mem hu) _ (by simp [hCur]) hu'
+    obtain ⟨rfl, rfl, rfl⟩ := List.eq_of_append_cons_first (P := (·.field? "value" = some ref))
+      hsplit hCur hwRef hpre fun u hu hu' => (hpre' u hu).not_false hThread hRoot hu'
+    -- and `min (i + 1) (length - 1)` is `i + 1` there
+    have hmin : min ((pre.length : Int) + 1)
+        (((pre ++ cur :: next :: post).length : Int) - 1) = (pre.length : Int) + 1 := by
+      simp; omega
+    rw [hmin] at hidx
+    obtain rfl : t = next := by
+      have : ((pre.length : Int) + 1).toNat = pre.length + 1 := by omega
+      simpa [Value.index?, this, List.getElem?_append_right,
+        show ¬((pre.length : Int) + 1 < 0) by omega] using hidx.symm
+    obtain rfl : a = nextRef := Option.some.inj (ha.symm.trans hNext)
+    exact ⟨w', rfl, hver, hthr, hcom⟩
+  · exact ((hall cur (by simp)).not_false hThread hRoot hCur).elim
+
+/-- `previousThread` saturates at the first thread: when the selected thread's root is the root of
+the first thread in `toThreadsOrdered` order, the answer selects that thread, at its root comment.
+
+Unlike the other three this needs no well-formedness: the search stops at the first thread with the
+selected root, and here that is the first thread whatever follows it. -/
+theorem CommentThreads.previousThread.saturates {td : TypeDecls} {gs : Globals}
+    {threads manager version selection sel ref first v : Value} {rest : List Value}
+    (hDeclares : Model.Declares td gs)
+    (hVersionTy : version.HasType td (.ind "FileVersion"))
+    (hVersion : selection.field? "version" = some version)
+    (hThread : selection.field? "thread" = some sel)
+    (hRoot : sel.field? "value" = some ref)
+    (hOrd : CommentThreads.toThreadsOrdered.Apply td gs [threads, manager] (.list (first :: rest)))
+    (hFirst : first.field? "value" = some ref)
+    (h : CommentThreads.previousThread.Apply td gs [threads, manager, version, selection] v) :
+    ∃ w, v = .option (some w) ∧
+      w.field? "version" = some version ∧
+      w.field? "thread" = some first ∧
+      w.field? "comment" = some ref := by
+  obtain ⟨ts', hOrd', hcases⟩ :=
+    CommentThreads.previousThread.apply_inv hDeclares hVersionTy hVersion h
+  obtain rfl : first :: rest = ts' := by simpa using hOrd.unique hOrd'
+  rcases hcases with ⟨pre, w, post, t, a, w', hsplit, hpre, -, hidx, ha, rfl, hver, hthr, hcom⟩ |
+    ⟨hall, -⟩
+  · -- nothing the `==` rejected comes before `first`, whose root is the selected one
+    cases pre with
+    | cons u pre =>
+      obtain ⟨rfl, -⟩ := List.cons.inj hsplit
+      exact ((hpre first List.mem_cons_self).not_false hThread hRoot hFirst).elim
+    | nil =>
+    obtain rfl : t = first := by simpa [Value.index?] using hidx.symm
+    obtain rfl : a = ref := Option.some.inj (ha.symm.trans hFirst)
+    exact ⟨w', rfl, hver, hthr, hcom⟩
+  · exact ((hall first List.mem_cons_self).not_false hThread hRoot hFirst).elim
+
+/-- `previousThread` steps back one thread: when the selected thread's root is not the first root
+in `toThreadsOrdered` order, the answer selects the thread just before it, at its root comment. -/
+theorem CommentThreads.previousThread.selectsPrevious {td : TypeDecls} {gs : Globals}
+    {threads manager version selection sel ref prev prevRef cur v : Value}
+    {ts roots pre post : List Value}
+    (hDeclares : Model.Declares td gs)
+    (hThreadsWF : CommentThreads.WellFormed td threads)
+    (hManagerWF : CommentManager.WellFormed td manager)
+    (hVersionTy : version.HasType td (.ind "FileVersion"))
+    (hVersion : selection.field? "version" = some version)
+    (hThread : selection.field? "thread" = some sel)
+    (hRoot : sel.field? "value" = some ref)
+    (hOrd : CommentThreads.toThreadsOrdered.Apply td gs [threads, manager] (.list ts))
+    (hRootsLen : ts.length = roots.length)
+    (hRoots : ∀ p ∈ ts.zip roots, p.1.field? "value" = some p.2)
+    (hSplit : ts = pre ++ prev :: cur :: post)
+    (hPrev : prev.field? "value" = some prevRef)
+    (hCur : cur.field? "value" = some ref)
+    (h : CommentThreads.previousThread.Apply td gs [threads, manager, version, selection] v) :
+    ∃ w, v = .option (some w) ∧
+      w.field? "version" = some version ∧
+      w.field? "thread" = some prev ∧
+      w.field? "comment" = some prevRef := by
+  obtain ⟨ts', hOrd', hcases⟩ :=
+    CommentThreads.previousThread.apply_inv hDeclares hVersionTy hVersion h
+  obtain rfl : ts = ts' := by simpa using hOrd.unique hOrd'
+  have hTy := CommentThreads.toThreadsOrdered.value_hasType hDeclares hThreadsWF hManagerWF hOrd
+  have hnd : (ts.map (·.field? "value")).Nodup := by
+    rw [map_eq_map_of_zip (f := (·.field? "value")) (g := some) hRootsLen hRoots]
+    exact (CommentThreads.toThreadsOrdered.rootsNodup hDeclares hThreadsWF hManagerWF hOrd
+      hRootsLen hRoots).map some fun _ _ h heq => h (Option.some.inj heq)
+  have hSplit' : ts = (pre ++ [prev]) ++ cur :: post := by rw [hSplit]; simp
+  subst hSplit
+  rcases hcases with ⟨pre', w, post', t, a, w', hsplit, hpre', hw, hidx, ha, rfl, hver, hthr, hcom⟩ |
+    ⟨hall, -⟩
+  · -- the search stopped at `cur`, since its root occurs once
+    obtain ⟨r, hr, hrTy⟩ := hTy w (by rw [hsplit]; simp)
+    have hwRef := hw.eq_true hDeclares.toDeclaresTypes hThread hRoot hr hrTy
+    have hpre : ∀ u ∈ pre ++ [prev], ¬u.field? "value" = some ref := by
+      intro u hu hu'
+      rw [hSplit', List.map_append] at hnd
+      exact (List.nodup_append.mp hnd).2.2 _ (List.mem_map_of_mem hu) _ (by simp [hCur]) hu'
+    obtain ⟨rfl, rfl, rfl⟩ := List.eq_of_append_cons_first (P := (·.field? "value" = some ref))
+      (hSplit'.symm.trans hsplit) hCur hwRef hpre
+      fun u hu hu' => (hpre' u hu).not_false hThread hRoot hu'
+    -- and the index one back from `cur` is `prev`'s
+    have hif : (if (((pre ++ [prev]).length : Nat) : Int) = 0 then (0 : Int)
+        else (((pre ++ [prev]).length : Nat) : Int) - 1) = pre.length := by
+      simp; omega
+    rw [hif] at hidx
+    obtain rfl : t = prev := by
+      simpa [Value.index?, List.getElem?_append_right] using hidx.symm
+    obtain rfl : a = prevRef := Option.some.inj (ha.symm.trans hPrev)
+    exact ⟨w', rfl, hver, hthr, hcom⟩
+  · exact ((hall cur (by simp)).not_false hThread hRoot hCur).elim
+
 end

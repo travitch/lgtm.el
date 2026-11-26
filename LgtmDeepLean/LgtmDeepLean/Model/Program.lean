@@ -88,6 +88,9 @@ structure Model.Declares (td : TypeDecls) (gs : Globals) : Prop extends Model.De
   addChild : gs.lookup "CommentThread.addChild" = some CommentThread.addChild
   asThreadLocation : gs.lookup "CommentLocation.asThreadLocation" =
     some CommentLocation.asThreadLocation
+  /-- Added for `CommentThreads.nextThread.saturates`: both thread-navigation bodies call it. -/
+  toThreadsOrdered : gs.lookup "CommentThreads.toThreadsOrdered" =
+    some CommentThreads.toThreadsOrdered
 
 /-- The model's tables are the model's: what `Model.Declares` is a hypothesis about, discharged for
 the one pair of tables it is really wanted of.
@@ -97,7 +100,7 @@ over a literal list, all of them exposed, so each clause holds by `rfl` — the 
 computed, they are the declarations written down. -/
 theorem Model.declares_modelProgram :
     Model.Declares modelProgram.typeDecls modelProgram.globals :=
-  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-    rfl⟩
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    rfl, rfl, rfl⟩
 
 end
