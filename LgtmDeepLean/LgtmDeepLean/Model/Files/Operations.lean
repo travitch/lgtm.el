@@ -3,6 +3,8 @@ module
 public import LgtmDeepLean.Model.Basic
 meta import LgtmDeepLean.Lang.Syntax
 
+public import LgtmDeepLean.Model.CommentThreads.Operations
+
 @[expose] public section
 
 /-- Return the path of VERSION of the MODIFIED-FILE. -/
@@ -25,7 +27,13 @@ meta import LgtmDeepLean.Lang.Syntax
                           , state = newState
                           }
 
+@[lgtm] def ModifiedFileManager.modifiedFileCommentCount (manager : struct ModifiedFileManager) (fileRef : struct ModifiedFileRef) : int :=
+  let fileState := match manager.state[fileRef] with
+    | none => (unreachable "All modified files are required to be present in the ModifiedFileManager" : struct ModifiedFileState)
+    | some(s) => s;
+  CommentThreads.commentCount(fileState.baseThreads) + CommentThreads.commentCount(fileState.currentThreads)
+
 def Model.Files.funcDecls : List FuncDecl :=
-  [pathOfFileAtVersion, ModifiedFileState.resetFileState, ModifiedFileManager.resetCommentState]
+  [pathOfFileAtVersion, ModifiedFileState.resetFileState, ModifiedFileManager.resetCommentState, ModifiedFileManager.modifiedFileCommentCount]
 
 end
