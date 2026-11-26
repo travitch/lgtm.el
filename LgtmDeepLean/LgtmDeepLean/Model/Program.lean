@@ -78,8 +78,6 @@ structure Model.Declares (td : TypeDecls) (gs : Globals) : Prop extends Model.De
   sortThreadLists : gs.lookup "CommentThreads.asAlist.sortThreadLists" =
     some CommentThreads.asAlist.sortThreadLists
   linearize : gs.lookup "CommentThread.linearize" = some CommentThread.linearize
-  /-- The first of the six names `assembleCommentTrees` reaches: the two steps of the assembly, the
-  recursion each of those is, and the two one-line declarations their bodies call out to. -/
   assembleCommentTrees : gs.lookup "assembleCommentTrees" = some assembleCommentTrees
   bootstrapCommentTrees : gs.lookup "bootstrapCommentTrees" = some bootstrapCommentTrees
   registerServerCommentIds :
@@ -88,16 +86,11 @@ structure Model.Declares (td : TypeDecls) (gs : Globals) : Prop extends Model.De
   addChild : gs.lookup "CommentThread.addChild" = some CommentThread.addChild
   asThreadLocation : gs.lookup "CommentLocation.asThreadLocation" =
     some CommentLocation.asThreadLocation
-  /-- Added for `CommentThreads.nextThread.saturates`: both thread-navigation bodies call it. -/
   toThreadsOrdered : gs.lookup "CommentThreads.toThreadsOrdered" =
     some CommentThreads.toThreadsOrdered
 
-/-- The model's tables are the model's: what `Model.Declares` is a hypothesis about, discharged for
-the one pair of tables it is really wanted of.
-
-Every step from `modelProgram` to a declaration is a projection, a `List.map` or a `List.lookup`
-over a literal list, all of them exposed, so each clause holds by `rfl` — the tables are not
-computed, they are the declarations written down. -/
+/-- Prove the relationship between Lean-level declarations and
+the names they are referenced by in the model. -/
 theorem Model.declares_modelProgram :
     Model.Declares modelProgram.typeDecls modelProgram.globals :=
   ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
