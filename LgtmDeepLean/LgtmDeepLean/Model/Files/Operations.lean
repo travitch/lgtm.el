@@ -33,7 +33,12 @@ public import LgtmDeepLean.Model.CommentThreads.Operations
     | some(s) => s;
   CommentThreads.commentCount(fileState.baseThreads) + CommentThreads.commentCount(fileState.currentThreads)
 
+@[lgtm] def ModifiedFileState.threadsFor (modifiedFileState : struct ModifiedFileState) (v : inductive FileVersion) : struct CommentThreads :=
+  match v with
+    | Base => modifiedFileState.baseThreads
+    | Current => modifiedFileState.currentThreads
+
 def Model.Files.funcDecls : List FuncDecl :=
-  [pathOfFileAtVersion, ModifiedFileState.resetFileState, ModifiedFileManager.resetCommentState, ModifiedFileManager.modifiedFileCommentCount]
+  [pathOfFileAtVersion, ModifiedFileState.resetFileState, ModifiedFileManager.resetCommentState, ModifiedFileManager.modifiedFileCommentCount, ModifiedFileState.threadsFor]
 
 end
