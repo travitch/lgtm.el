@@ -55,4 +55,42 @@ theorem cancelCommentCreation.apply_hasType {td : TypeDecls} {gs : Globals} {arg
     v.HasType td (.except .string (.struct "State")) :=
   h.hasType hWellTyped (cancelCommentCreation.wellTyped hState)
 
+/-- Every call to `cancelCommentCreation` is the one `apply_eval` builds: its argument is a `State`
+struct, and the answer is `ok` of that struct with `commentBeingEdited` cleared. -/
+theorem cancelCommentCreation.apply_inv {td : TypeDecls} {gs : Globals} {state v : Value}
+    (h : cancelCommentCreation.Apply td gs [state] v) :
+    state.HasType td (.struct "State") ∧ ∃ fvs, state = .struct "State" fvs ∧
+      v = .except (.ok (.struct "State"
+        (FieldValues.update fvs [("commentBeingEdited", .option none)]))) := by
+  cases h with
+  | EApply _ hargs hbody =>
+    cases hargs with
+    | cons _ hstate _ =>
+      obtain ⟨fvs, rfl, happly⟩ := cancelCommentCreation.apply_eval (gs := gs) hstate
+      cases happly with
+      | EApply _ _ hbody' => exact ⟨hstate, fvs, rfl, Eval.unique hbody hbody'⟩
+
+/-- cancelCommentCreation always ensures that no comment is being edited in the resulting state. -/
+theorem cancelCommentCreation.clears_commentBeingEdited {td : TypeDecls} {gs : Globals}
+    {state v : Value} (hState : td.ss.lookup "State" = some State)
+    (h : cancelCommentCreation.Apply td gs [state] v) :
+    ∃ s, v = .except (.ok s) ∧ s.field? "commentBeingEdited" = some (.option none) := by
+  obtain ⟨hstate, fvs, rfl, rfl⟩ := cancelCommentCreation.apply_inv h
+  -- `State` declares the field, so the value carries it and the update rebinds it.
+  obtain ⟨w, hw, -⟩ := Value.hasType_field hstate hState
+    (f := "commentBeingEdited") (t := .option (.struct "Comment")) (by simp [State, List.lookup])
+  refine ⟨_, rfl, ?_⟩
+  simp only [Value.field?] at hw
+  simp [Value.field?, hw]
+
+/-- cancelCommentCreation leaves every field other than `commentBeingEdited` unchanged. -/
+theorem cancelCommentCreation.preserves_other_fields {td : TypeDecls} {gs : Globals}
+    {state s : Value} (h : cancelCommentCreation.Apply td gs [state] (.except (.ok s)))
+    {f : FieldName} (hf : f ≠ "commentBeingEdited") :
+    s.field? f = state.field? f := by
+  obtain ⟨-, fvs, rfl, hv⟩ := cancelCommentCreation.apply_inv h
+  cases hv
+  have hne : (f == "commentBeingEdited") = false := by simpa using hf
+  cases hl : fvs.lookup f <;> simp [Value.field?, hl, List.lookup, hne]
+
 end
