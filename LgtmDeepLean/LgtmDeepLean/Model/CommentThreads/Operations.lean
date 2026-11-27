@@ -43,7 +43,6 @@ public import LgtmDeepLean.Model.Location.Operations
 @[lgtm] def CommentThreads.toThreadsOrdered (threads : struct CommentThreads) (manager : struct CommentManager) : list (struct CommentThread) :=
   List.flatMap(CommentThreads.asAlist(threads, manager), fun (locThreads : tuple(inductive ThreadLocation, list (struct CommentThread))) => locThreads.1)
 
-
 @[lgtm] def CommentThreads.rootComments (threads : struct CommentThreads) (manager : struct CommentManager) : list (struct Comment) :=
   List.map(CommentThreads.toThreadsOrdered(threads, manager), fun (tree : struct CommentThread) => match CommentManager.get(manager, tree.value) with
     | none => (unreachable "Comments must be defined in the CommentManager" : struct Comment)
@@ -200,10 +199,6 @@ The MANAGER is required to get information about comments. -/
           let state1 := { state0 with commentTreeNodes := Map.insert(state0.commentTreeNodes, parentNodeRef, CommentThread.addChild(parentTreeNode, comment.ref)) };
           linkReplies(serverCommentIds, rest, state1)
 
-@[lgtm] def bootstrapCommentTrees (comments : list (struct Comment)) (state0 : struct CommentThreads) : struct CommentThreads :=
-  let state1 := registerServerCommentIds(comments, state0);
-  linkReplies(state1.serverCommentIds, comments, state1)
-
 /-- Assemble a list of COMMENTS into their respective threads.
 
 This creates trees of comments with each tree rooted at a comment with
@@ -221,7 +216,8 @@ server). -/
                                        , serverCommentIds = hashmap(struct ServerId, struct CommentRef)
                                        , locationRoots = hashmap(inductive ThreadLocation, list (struct CommentRef))
                                        };
-  bootstrapCommentTrees(comments, emptyState)
+  let state1 := registerServerCommentIds(comments, emptyState);
+  linkReplies(state1.serverCommentIds, comments, state1)
 
 def Model.CommentThreads.funcDecls : List FuncDecl :=
   [ CommentThreads.isEmpty
@@ -238,7 +234,6 @@ def Model.CommentThreads.funcDecls : List FuncDecl :=
   , CommentThread.linearize
   , CommentManager.topLevelUnpublishedComments
   , assembleCommentTrees
-  , bootstrapCommentTrees
   , registerServerCommentIds
   , linkReplies
   ]

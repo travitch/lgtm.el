@@ -1421,8 +1421,7 @@ private theorem reachable_of_assembled {td : TypeDecls} {comments : List Value} 
 
 /-! ## The theorem
 
-`bootstrapCommentTrees` is the two walks in sequence and `assembleCommentTrees` is that at the empty
-pool, so both are two forms apiece; everything they answer for is already proved of the walks, and
+`assembleCommentTrees` is the two walks in sequence, started at the empty pool; everything they answer for is already proved of the walks, and
 what is left here is to start them — the empty pool models the empty map — and to read the clauses of
 `CommentThreads.WellFormed` off `NodesLinked`. -/
 
@@ -1578,15 +1577,10 @@ theorem assembleCommentTrees.apply_exists {td : TypeDecls} {gs : Globals}
     obtain ⟨refs, hrefs, hmem⟩ := hlinkPost.rootOf c hc ref l href hparent hthreadLoc
     exact ⟨l, refs, by rw [rootsAt?_threadsValue hroots2 hlTy]; exact hrefs, hmem⟩
   refine ⟨threadsValue nodes2 sids1 roots2, ?_, ?_, ?_, ?_, hchildIsReply, ?_, ?_⟩
-  · -- the two calls `assembleCommentTrees` makes, through `bootstrapCommentTrees`
+  · -- the two calls `assembleCommentTrees` makes
     refine .EApply _ (.cons "comments" (.list hBatch.hasType) .nil) ?_
     refine Eval.Yields.let_ (.structNew (.cons "commentTreeNodes" .hashmapEmpty
       (.cons "serverCommentIds" .hashmapEmpty (.cons "locationRoots" .hashmapEmpty .nil)))) ?_
-    refine .app_global (by yields_lookup using hDeclares.bootstrapCommentTrees) (by yields_lookup)
-      (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup)) .nil)) ?_
-    refine .EApply _ (.cons "comments" (.list hBatch.hasType)
-      (.cons "state0" (threadsValue_hasType hDeclares.toDeclaresTypes (hemptyTy _ _)
-        (hemptyTy _ _) (hemptyTy _ _)) .nil)) ?_
     refine Eval.Yields.let_
       (.app_global (by yields_lookup using hDeclares.registerServerCommentIds) (by yields_lookup)
         (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup)) .nil))
