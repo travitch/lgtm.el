@@ -130,22 +130,21 @@ def KeyValues.listItems (kvs : KeyValues) : List Value :=
 /-- What a `CommentThreads` value has to be: well typed, and a node bound to the ref of the comment
 it is the thread of. -/
 structure CommentThreads.WellFormed (td : TypeDecls) (threads : Value) : Prop where
-  /-- The value is a `CommentThreads` under `td`; `CommentThreads.hasType_node?` is what it buys. -/
+  /-- The value is a `CommentThreads` under `td` -/
   hasType : threads.HasType td (.struct "CommentThreads")
   rootMatchesKey : ∀ ref node,
     CommentThreads.node? threads ref = some node → node.field? "value" = some ref
-  /-- No dangling child ref: a child of a registered node is itself registered.  Without this the
-  `none` branch of `threads.commentTreeNodes[childRef]` is reached, and `unreachable` has no value,
-  so the call has no derivation. -/
+  /-- There are no dangling child refs.  All children of registered nodes are themselves
+  registered. -/
   childrenRegistered : ∀ ref node childRefs child,
     CommentThreads.node? threads ref = some node →
     node.field? "children" = some (.list childRefs) → child ∈ childRefs →
     ∃ childNode, CommentThreads.node? threads child = some childNode
   /-- No cycle of child links.  This is what the fuel parameter stood in for: it is the measure the
-  recursion descends on, and so the reason a call to `linearize` has a derivation at all. -/
+  recursion descends on. -/
   childEdgeWf : WellFounded (CommentThreads.ChildEdge threads)
   /-- No node lists a child twice.  Together with `uniqueParent`, what makes the pool a forest
-  rather than a DAG, so that `linearize` visits each comment of a thread once. -/
+  rather than a DAG. -/
   childrenNodup : ∀ ref node childRefs,
     CommentThreads.node? threads ref = some node →
     node.field? "children" = some (.list childRefs) → childRefs.Nodup
@@ -156,14 +155,10 @@ structure CommentThreads.WellFormed (td : TypeDecls) (threads : Value) : Prop wh
     CommentThreads.node? threads ref₂ = some node₂ →
     node₂.field? "children" = some (.list childRefs₂) → child ∈ childRefs₂ →
     ref₁ = ref₂
-  /-- No thread root is recorded twice, whether in one bucket or in two.  Read off the assoc list
-  rather than through lookups, because `Map.toList` is what `toThreadsOrdered` walks, so a binding a
-  lookup would shadow still contributes its roots. -/
+  /-- No thread root is recorded twice, whether in one bucket or in two. -/
   rootsNodup : ∀ kvs, threads.field? "locationRoots" = some (.hashmap kvs) →
     (KeyValues.listItems kvs).Nodup
-  /-- A registered server id resolves to a ref with a node.  Added for
-  `CommentThreads.addComment.apply_exists`: a reply's parent is found through `serverCommentIds`
-  and then `commentTreeNodes`, and this rules out the second `unreachable` on that path. -/
+  /-- A registered server id resolves to a ref with a node. -/
   serverIdsRegistered : ∀ sid ref, CommentThreads.serverRef? threads sid = some ref →
     ∃ node, CommentThreads.node? threads ref = some node
 
