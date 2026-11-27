@@ -50,6 +50,14 @@ structure Model.DeclaresTypes (td : TypeDecls) : Prop where
   commentLocation : td.is.lookup "CommentLocation" = some CommentLocation
   commentFileLocation : td.ss.lookup "CommentFileLocation" = some CommentFileLocation
   fileVersion : td.is.lookup "FileVersion" = some FileVersion
+  state : td.ss.lookup "State" = some State
+  configuration : td.ss.lookup "Configuration" = some Configuration
+  modifiedFileManager : td.ss.lookup "ModifiedFileManager" = some ModifiedFileManager
+  modifiedFileState : td.ss.lookup "ModifiedFileState" = some ModifiedFileState
+  modifiedFileRef : td.ss.lookup "ModifiedFileRef" = some ModifiedFileRef
+  repositoryRef : td.ss.lookup "RepositoryRef" = some RepositoryRef
+  gitRevision : td.ss.lookup "GitRevision" = some GitRevision
+  modificationType : td.is.lookup "ModificationType" = some ModificationType
 
 /-- The comment `manager` binds `ref` to: what a call to `CommentManager.get` answers with, read off
 the value. -/

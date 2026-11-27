@@ -1560,6 +1560,96 @@ public theorem Stuck.not_listSortBy {td : TypeDecls} {env : Env} {e f : Expressi
   | listSortByCallNotBool hel hfl ha hb _ hev hn =>
     exact hn ((hcall _ _ _ _ _ hel hfl _ ha _ hb).2.2 _ hev)
 
+/-- Calling `f` on `vs` does not go wrong, where `f` is a closure: a hypothesis about a function
+value a body calls but does not define, such as one carried in a struct field. -/
+@[expose] public def Value.CallNotStuck (td : TypeDecls) (f : Value) (vs : List Value) : Prop :=
+  ∀ cb cg ps body, f = .closure cb cg ps body → ¬Stuck td (Env.extend ⟨cb, cg⟩ ps vs) body
+
+/-- And calling `f` on `vs` answers, where `f` is a closure. -/
+@[expose] public def Value.CallYields (td : TypeDecls) (f : Value) (vs : List Value) : Prop :=
+  ∀ cb cg ps body, f = .closure cb cg ps body → ∃ v, Eval td (Env.extend ⟨cb, cg⟩ ps vs) body v
+
+/-- A call that answers does not go wrong: evaluation is deterministic, so a derivation of the body's
+value rules out every `Stuck` derivation (`Eval.not_stuck`). -/
+public theorem Value.CallYields.callNotStuck {td : TypeDecls} {f : Value} {vs : List Value}
+    (h : Value.CallYields td f vs) : Value.CallNotStuck td f vs := fun cb cg ps body hf =>
+  let ⟨_, hv⟩ := h cb cg ps body hf; Eval.not_stuck hv
+
+/-! ### Forms whose operand has a known value
+
+Where a body's operand is determined, the lemmas below take its evaluation instead of a
+`∀ v, Eval … → …` hypothesis, and `Eval.unique` collapses the rules that mention another value. -/
+
+/-- A conditional whose condition evaluates to `false` is not stuck where its else branch is not. -/
+public theorem Stuck.not_ite_false {td : TypeDecls} {env : Env} {c thn els : Expression}
+    (hc : Eval td env c (.bool false)) (hels : ¬Stuck td env els) :
+    ¬Stuck td env (.ite c thn els) := by
+  rintro hs
+  cases hs with
+  | iteCond h => exact Eval.not_stuck hc h
+  | iteNotBool hev hn => exact hn (Eval.unique hev hc ▸ ⟨false, rfl⟩)
+  | iteThen hev _ => cases Eval.unique hev hc
+  | iteElse _ h => exact hels h
+
+/-- A match on an option is not stuck where its scrutinee is not stuck, produces options, and
+leaves whichever case ran not stuck. -/
+public theorem Stuck.not_optionMatch {td : TypeDecls} {env : Env} {scrut nbody : Expression}
+    {x : String} {sbody : Expression} (hscrut : ¬Stuck td env scrut)
+    (hopt : ∀ v, Eval td env scrut v → v.IsOption)
+    (hnone : Eval td env scrut (.option none) → ¬Stuck td env nbody)
+    (hsome : ∀ w, Eval td env scrut (.option (some w)) →
+      ¬Stuck td ⟨(x, w) :: env.bindings, env.globals⟩ sbody) :
+    ¬Stuck td env (.optionMatch scrut nbody x sbody) := by
+  rintro hs
+  cases hs with
+  | optionMatchScrut h => exact hscrut h
+  | optionMatchNotOption hev hn => exact hn (hopt _ hev)
+  | optionMatchNone hev h => exact hnone hev h
+  | optionMatchSome hev h => exact hsome _ hev h
+
+/-- A match on a value of an inductive type is not stuck where the alternative its constructor picks
+is not. -/
+public theorem Stuck.not_indMatch_of_eval {td : TypeDecls} {env : Env} {scrut : Expression}
+    {alts : List (CtorName × List String × Expression)} {name : String} {c : CtorName}
+    {vs : List Value} {xs : List String} {body : Expression}
+    (hscrut : Eval td env scrut (.ind name c vs)) (halt : alts.lookup c = some (xs, body))
+    (hbody : ¬Stuck td ⟨xs.zip vs ++ env.bindings, env.globals⟩ body) :
+    ¬Stuck td env (.indMatch scrut alts) := by
+  rintro hs
+  cases hs with
+  | indMatchScrut h => exact Eval.not_stuck hscrut h
+  | indMatchNotInd hev hn => exact hn (Eval.unique hev hscrut ▸ ⟨_, _, _, rfl⟩)
+  | indMatchNoAlt hev hnone =>
+    obtain ⟨rfl, rfl, rfl⟩ := Value.ind.inj (Eval.unique hscrut hev)
+    simp [halt] at hnone
+  | indMatchBody hev halt' h =>
+    obtain ⟨rfl, rfl, rfl⟩ := Value.ind.inj (Eval.unique hscrut hev)
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (halt.symm.trans halt'))
+    exact hbody h
+
+/-- A call whose function evaluates to a known closure, which is `Stuck.not_app_varRef` for a
+function that is not a name — a closure read out of a struct field, say. -/
+public theorem Stuck.not_app_of_eval {td : TypeDecls} {env : Env} {f : Expression}
+    {cb : Bindings} {cg : Globals} {ps : Context} {fbody : Expression} {args : List Expression}
+    (hf : Eval td env f (.closure cb cg ps fbody))
+    (hargs : ∀ a ∈ args, ¬Stuck td env a)
+    (hat : ∀ vs, args.length = vs.length → (∀ p ∈ args.zip vs, Eval td env p.1 p.2) →
+      ArgsHaveType td ps vs)
+    (hbody : ∀ vs, args.length = vs.length → (∀ p ∈ args.zip vs, Eval td env p.1 p.2) →
+      ¬Stuck td (Env.extend ⟨cb, cg⟩ ps vs) fbody) :
+    ¬Stuck td env (.app f args) := by
+  rintro hs
+  cases hs with
+  | appFn h => exact Eval.not_stuck hf h
+  | appFnNotClosure hev hnc => exact hnc (Eval.unique hev hf ▸ ⟨_, _, _, _, rfl⟩)
+  | appArgs hev hlen hvs hnat =>
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hev hf)
+    exact hnat (hat _ hlen hvs)
+  | appArg hmem h => exact hargs _ hmem h
+  | appBody hev hlen hvs _ h =>
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hev hf)
+    exact hbody _ hlen hvs h
+
 /-- Progress: no expression that checks goes wrong, under any environment the context it checks in
 describes.
 

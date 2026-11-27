@@ -88,12 +88,18 @@ structure Model.Declares (td : TypeDecls) (gs : Globals) : Prop extends Model.De
     some CommentLocation.asThreadLocation
   toThreadsOrdered : gs.lookup "CommentThreads.toThreadsOrdered" =
     some CommentThreads.toThreadsOrdered
+  addComment : gs.lookup "CommentThreads.addComment" = some CommentThreads.addComment
+  threadsFor : gs.lookup "ModifiedFileState.threadsFor" = some ModifiedFileState.threadsFor
+  finalizeTopLevel : gs.lookup "completeCommentWithContent.finalizeTopLevel" =
+    some completeCommentWithContent.finalizeTopLevel
+  finalizeFileScoped : gs.lookup "completeCommentWithContent.finalizeFileScoped" =
+    some completeCommentWithContent.finalizeFileScoped
 
 /-- Prove the relationship between Lean-level declarations and
 the names they are referenced by in the model. -/
 theorem Model.declares_modelProgram :
     Model.Declares modelProgram.typeDecls modelProgram.globals :=
-  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-    rfl, rfl⟩
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end

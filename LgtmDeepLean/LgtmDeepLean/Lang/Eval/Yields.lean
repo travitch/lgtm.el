@@ -441,6 +441,20 @@ public theorem app_closure {td : TypeDecls} {env cenv : Env} {x : String} {ps : 
     Yields td env (.app (.varRef x) args) v :=
   Eval.EApp _ _ (Eval.EVarRef _ hx) hargs.length_eq hargs.forall_zip hat hbody
 
+/-- A call whose function evaluates to a closure without being a name — read out of a struct field,
+say. -/
+public theorem app {td : TypeDecls} {env : Env} {f : Expression} {cb : Bindings} {cg : Globals}
+    {ps : Context} {fbody : Expression} {args : List Expression} {vs : List Value} {v : Value}
+    (hf : Yields td env f (.closure cb cg ps fbody)) (hargs : YieldsAll td env args vs)
+    (hat : ArgsHaveType td ps vs) (hbody : Yields td (Env.extend ⟨cb, cg⟩ ps vs) fbody v) :
+    Yields td env (.app f args) v :=
+  Eval.EApp _ _ hf hargs.length_eq hargs.forall_zip hat hbody
+
+/-- A tuple, with one hypothesis per element the way `indNew` takes one per argument. -/
+public theorem tupleNew {td : TypeDecls} {env : Env} {es : List Expression} {vs : List Value}
+    (h : YieldsAll td env es vs) : Yields td env (.tupleNew es) (.tuple vs) :=
+  Eval.ETupleNew _ h.length_eq h.forall_zip
+
 /-- A call to another declaration: the two lookups are what `Env.lookup` consults, in the order it
 consults them, and `happly` is the theorem about that declaration this proof is spending. -/
 public theorem app_global {td : TypeDecls} {env : Env} {x : String} {d : FuncDecl}
@@ -507,6 +521,37 @@ public theorem eq_of_args {td : TypeDecls} {env : Env} {es : List Expression}
         obtain rfl := hw.unique (hev (e, v) (by simp))
         exact congrArg (v :: ·)
           (ih (fun p hp => hev p (by simp [List.zip_cons_cons, hp])) (by simpa using hlen) hrest)
+
+/-! ## Having some value
+
+The forms a body branches through, read with an existential value: a proof that splits on what a
+scrutinee holds proves `∃ v` in each branch, and these carry it out past the form that branched. -/
+
+public theorem exists_let_ {td : TypeDecls} {env : Env} {x : String} {e body : Expression}
+    {w : Value} (he : Yields td env e w)
+    (h : ∃ v, Yields td ⟨(x, w) :: env.bindings, env.globals⟩ body v) :
+    ∃ v, Yields td env (.let_ x e body) v :=
+  let ⟨v, hv⟩ := h; ⟨v, let_ he hv⟩
+
+public theorem exists_optionMatch_some {td : TypeDecls} {env : Env} {scrut nbody : Expression}
+    {x : String} {sbody : Expression} {w : Value}
+    (hscrut : Yields td env scrut (.option (some w)))
+    (h : ∃ v, Yields td ⟨(x, w) :: env.bindings, env.globals⟩ sbody v) :
+    ∃ v, Yields td env (.optionMatch scrut nbody x sbody) v :=
+  let ⟨v, hv⟩ := h; ⟨v, optionMatch_some hscrut hv⟩
+
+public theorem exists_ite_false {td : TypeDecls} {env : Env} {c thn els : Expression}
+    (hc : Yields td env c (.bool false)) (h : ∃ v, Yields td env els v) :
+    ∃ v, Yields td env (.ite c thn els) v :=
+  let ⟨v, hv⟩ := h; ⟨v, Eval.EIteFalse _ _ _ hc hv⟩
+
+public theorem exists_indMatch {td : TypeDecls} {env : Env} {scrut : Expression}
+    {alts : List (CtorName × List String × Expression)} {name : String} {c : CtorName}
+    {vs : List Value} {xs : List String} {body : Expression}
+    (hscrut : Yields td env scrut (.ind name c vs)) (halt : alts.lookup c = some (xs, body))
+    (h : ∃ v, Yields td ⟨xs.zip vs ++ env.bindings, env.globals⟩ body v) :
+    ∃ v, Yields td env (.indMatch scrut alts) v :=
+  let ⟨v, hv⟩ := h; ⟨v, indMatch hscrut halt hv⟩
 
 end Eval.Yields
 

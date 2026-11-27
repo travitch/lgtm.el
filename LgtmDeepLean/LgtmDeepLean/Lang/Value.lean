@@ -2201,3 +2201,153 @@ public theorem Value.eq_list_of_hasType {td : TypeDecls} {v : Value} {t : Ty}
     (hv : v.HasType td (.list t)) : ∃ vs, v = .list vs ∧ ∀ w ∈ vs, w.HasType td t := by
   cases hv with
   | list hall => exact ⟨_, rfl, hall⟩
+
+/-! ## Types whose values always compare
+
+`Value.beq?` is partial; these say where typing makes it total, which is what a hashmap read or
+write at a key of such a type needs in order to answer. -/
+
+/-- Any two values of type `t` have an answer from `Value.beq?`. -/
+@[expose] public def Value.Comparable (td : TypeDecls) (t : Ty) : Prop :=
+  ∀ a b, a.HasType td t → b.HasType td t → ∃ x, Value.beq? a b = some x
+
+public theorem Value.comparable_string {td : TypeDecls} : Value.Comparable td .string := by
+  intro a b ha hb
+  obtain ⟨s, rfl⟩ := Value.hasType_string_iff.mp ha
+  obtain ⟨t, rfl⟩ := Value.hasType_string_iff.mp hb
+  exact ⟨_, rfl⟩
+
+/-- An inductive whose constructors carry nothing compares by constructor name alone. -/
+public theorem Value.comparable_ind_nullary {td : TypeDecls} {name : String} {d : InductiveDecl}
+    (hd : td.is.lookup name = some d) (hnull : ∀ c ts, d.constructors.lookup c = some ts → ts = []) :
+    Value.Comparable td (.ind name) := by
+  have hnil : ∀ v : Value, v.HasType td (.ind name) → ∃ c, v = .ind name c [] := by
+    intro v hv
+    cases hv with
+    | @ind _ d' c ts vs hd' hc hlen _ =>
+      obtain rfl : d' = d := Option.some.inj (hd'.symm.trans hd)
+      obtain rfl := hnull c ts hc
+      exact ⟨c, by simp [List.eq_nil_of_length_eq_zero hlen]⟩
+  intro a b ha hb
+  obtain ⟨c, rfl⟩ := hnil a ha
+  obtain ⟨c', rfl⟩ := hnil b hb
+  by_cases h : c = c' <;> simp [Value.beq?, Value.beqList?, h]
+
+/-- Extracting a field a value binds answers, with a binding it has and the rest of its fields. -/
+public theorem FieldValues.extract?_spec {fvs : FieldValues} {f : FieldName}
+    (h : f ∈ fvs.map Prod.fst) :
+    ∃ b rest, FieldValues.extract? f fvs = some (b, rest) ∧ (f, b) ∈ fvs ∧
+      (∀ p ∈ rest, p ∈ fvs) ∧ rest.map Prod.fst = (fvs.map Prod.fst).erase f := by
+  induction fvs with
+  | nil => simp at h
+  | cons p fvs ih =>
+    obtain ⟨g, b⟩ := p
+    by_cases hfg : f = g
+    · subst hfg
+      exact ⟨b, fvs, by simp [FieldValues.extract?], by simp, fun q hq => by simp [hq],
+        by simp⟩
+    · have hmem : f ∈ fvs.map Prod.fst := by
+        simp only [List.map_cons, List.mem_cons] at h
+        exact h.resolve_left hfg
+      obtain ⟨b', rest, hex, hb', hrest, hnames⟩ := ih hmem
+      refine ⟨b', (g, b) :: rest, by simp [FieldValues.extract?, hfg, hex], by simp [hb'],
+        fun q hq => ?_, ?_⟩
+      · rcases List.mem_cons.mp hq with rfl | hq
+        · simp
+        · simp [hrest q hq]
+      · simp [hnames, Ne.symm hfg]
+
+/-- Two field lists over the same distinct names compare wherever each same-named pair does. -/
+public theorem Value.beqFields?_isSome {fas fbs : FieldValues}
+    (hnodup : (fas.map Prod.fst).Nodup) (hperm : (fas.map Prod.fst).Perm (fbs.map Prod.fst))
+    (hcmp : ∀ f a b, (f, a) ∈ fas → (f, b) ∈ fbs → ∃ x, Value.beq? a b = some x) :
+    ∃ x, Value.beqFields? fas fbs = some x := by
+  induction fas generalizing fbs with
+  | nil =>
+    obtain rfl : fbs = [] := by simpa using hperm.symm
+    exact ⟨true, by simp [Value.beqFields?]⟩
+  | cons p fas ih =>
+    obtain ⟨f, a⟩ := p
+    have hf : f ∈ fbs.map Prod.fst := hperm.subset (by simp)
+    obtain ⟨b, rest, hex, hb, hrest, hnames⟩ := FieldValues.extract?_spec hf
+    obtain ⟨x, hx⟩ := hcmp f a b (by simp) hb
+    obtain ⟨y, hy⟩ := ih (List.nodup_cons.mp hnodup).2
+      (by rw [hnames]; simpa using hperm.erase f)
+      (fun g a' b' ha' hb' => hcmp g a' b' (by simp [ha']) (hrest _ hb'))
+    exact ⟨x && y, by simp [Value.beqFields?, hex, hx, hy]⟩
+
+/-- With distinct keys, a member pair is what `lookup` finds. -/
+public theorem List.lookup_of_mem_nodup {α β : Type} [BEq α] [LawfulBEq α] {l : List (α × β)} {a : α} {b : β}
+    (hnodup : (l.map Prod.fst).Nodup) (h : (a, b) ∈ l) : l.lookup a = some b := by
+  induction l with
+  | nil => simp at h
+  | cons p l ih =>
+    obtain ⟨a', b'⟩ := p
+    simp only [List.map_cons, List.nodup_cons] at hnodup
+    rcases List.mem_cons.mp h with h | h
+    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
+      simp
+    · have hne : a ≠ a' := fun he => hnodup.1 (he ▸ List.mem_map_of_mem (f := Prod.fst) h)
+      have hne' : (a == a') = false := by simpa using hne
+      simp [List.lookup, hne', ih hnodup.2 h]
+
+/-- A struct whose field names are distinct and whose fields are all comparable is comparable. -/
+public theorem Value.comparable_struct {td : TypeDecls} {name : String} {sd : StructDecl}
+    (hsd : td.ss.lookup name = some sd) (hnodup : (sd.fields.map Prod.fst).Nodup)
+    (hf : ∀ p ∈ sd.fields, Value.Comparable td p.2) : Value.Comparable td (.struct name) := by
+  intro a b ha hb
+  obtain ⟨fas, rfl⟩ := Value.eq_struct_of_hasType ha
+  obtain ⟨fbs, rfl⟩ := Value.eq_struct_of_hasType hb
+  obtain ⟨sd', hsd', hna, hta, -⟩ := Value.hasType_struct_iff.mp ha
+  obtain rfl : sd' = sd := Option.some.inj (hsd'.symm.trans hsd)
+  obtain ⟨sd'', hsd'', hnb, htb, -⟩ := Value.hasType_struct_iff.mp hb
+  obtain rfl : sd'' = sd' := Option.some.inj (hsd''.symm.trans hsd)
+  have hnda : (fas.map Prod.fst).Nodup := hna.nodup_iff.mpr hnodup
+  have hndb : (fbs.map Prod.fst).Nodup := hnb.nodup_iff.mpr hnodup
+  have hx := Value.beqFields?_isSome hnda (hna.trans hnb.symm) fun f a b ha' hb' => by
+    have hfm : f ∈ sd''.fields.map Prod.fst := hna.subset (List.mem_map_of_mem (f := Prod.fst) ha')
+    obtain ⟨⟨g, t⟩, hgt, rfl⟩ := List.mem_map.mp hfm
+    have ht := List.lookup_of_mem_nodup hnodup hgt
+    exact hf (g, t) hgt a b (hta g t a ht (List.lookup_of_mem_nodup hnda ha'))
+      (htb g t b ht (List.lookup_of_mem_nodup hndb hb'))
+  simpa [Value.beq?] using hx
+
+/-- A lookup at a key of a comparable key type answers. -/
+public theorem KeyValues.lookup?_of_comparable {td : TypeDecls} {kt : Ty} (hK : Value.Comparable td kt)
+    {kvs : KeyValues} (hkeys : ∀ p ∈ kvs, p.1.HasType td kt) {k : Value}
+    (hk : k.HasType td kt) : ∃ o, KeyValues.lookup? kvs k = some o := by
+  induction kvs with
+  | nil => exact ⟨none, rfl⟩
+  | cons p kvs ih =>
+    obtain ⟨a, w⟩ := p
+    obtain ⟨b, hb⟩ := hK a k (hkeys (a, w) List.mem_cons_self) hk
+    cases b with
+    | true => exact ⟨some w, by simp [KeyValues.lookup?, hb]⟩
+    | false =>
+      obtain ⟨o, ho⟩ := ih fun q hq => hkeys q (List.mem_cons_of_mem _ hq)
+      exact ⟨o, by simp [KeyValues.lookup?, hb, ho]⟩
+
+/-- And so does an erase. -/
+public theorem KeyValues.erase?_of_comparable {td : TypeDecls} {kt : Ty} (hK : Value.Comparable td kt)
+    {kvs : KeyValues} (hkeys : ∀ p ∈ kvs, p.1.HasType td kt) {k : Value}
+    (hk : k.HasType td kt) : ∃ kvs', KeyValues.erase? kvs k = some kvs' := by
+  induction kvs with
+  | nil => exact ⟨[], rfl⟩
+  | cons p kvs ih =>
+    obtain ⟨a, w⟩ := p
+    obtain ⟨b, hb⟩ := hK a k (hkeys (a, w) List.mem_cons_self) hk
+    obtain ⟨r, hr⟩ := ih fun q hq => hkeys q (List.mem_cons_of_mem _ hq)
+    cases b with
+    | true => exact ⟨r, by simp [KeyValues.erase?, hb, hr]⟩
+    | false => exact ⟨(a, w) :: r, by simp [KeyValues.erase?, hb, hr]⟩
+
+/-- An update of a well-typed struct value at declared fields of their declared types is well typed. -/
+public theorem Value.hasType_struct_update {td : TypeDecls} {name : String} {sd : StructDecl}
+    {fvs us : FieldValues} (hsd : td.ss.lookup name = some sd)
+    (hv : (Value.struct name fvs).HasType td (.struct name))
+    (hus : ∀ f t w, sd.fields.lookup f = some t → us.lookup f = some w → w.HasType td t) :
+    (Value.struct name (FieldValues.update fvs us)).HasType td (.struct name) := by
+  obtain ⟨sd', hsd', hnames, htys, -⟩ := Value.hasType_struct_iff.mp hv
+  obtain rfl : sd' = sd := Option.some.inj (hsd'.symm.trans hsd)
+  exact .struct hsd (by simpa using hnames) fun f t w hft hfw =>
+    FieldValues.hasType_update (htys) hus hft hfw
