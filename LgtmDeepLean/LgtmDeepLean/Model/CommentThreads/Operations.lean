@@ -219,6 +219,37 @@ server). -/
   let state1 := registerServerCommentIds(comments, emptyState);
   linkReplies(state1.serverCommentIds, comments, state1)
 
+/-- Add COMMENT to COMMENT-THREADS.
+
+    This is an incremental update to the `lgtm--comment-threads' structure
+    while maintaining all of the required invariants. -/
+@[lgtm] def CommentThreads.addComment (commentThreads : struct CommentThreads) (comment : struct Comment) : struct CommentThreads :=
+  let commentThread := new CommentThread { value = comment.ref, children = [:struct CommentRef] };
+  let updatedTreeNodes := Map.insert(commentThreads.commentTreeNodes, comment.ref, commentThread);
+  let threadLoc := CommentLocation.asThreadLocation(comment.location);
+  let serverId := match comment.backendId with
+    | none => (unreachable "Comments must exist on the server before being added to a comment tree" : struct ServerId)
+    | some(serverId) => serverId;
+  match comment.parent with
+    | none =>
+      let newRootsAt := match commentThreads.locationRoots[threadLoc] with
+        | none => Map.insert(commentThreads.locationRoots, threadLoc, [comment.ref : struct CommentRef])
+        | some(refs) => Map.insert(commentThreads.locationRoots, threadLoc, comment.ref :: refs);
+      { commentThreads with commentTreeNodes := updatedTreeNodes,
+                            serverCommentIds := Map.insert(commentThreads.serverCommentIds, serverId, comment.ref),
+                            locationRoots := newRootsAt }
+    | some(parentServerId) =>
+      let parentThreadRef := match commentThreads.serverCommentIds[parentServerId] with
+        | none => (unreachable "All server ids must be registered in serverCommentIds" : struct CommentRef)
+        | some(ref) => ref;
+      let parentThread := match commentThreads.commentTreeNodes[parentThreadRef] with
+        | none => (unreachable "All comments must have an entry in commentTreeNodes" : struct CommentThread)
+        | some(thread) => thread;
+      let updatedParentThread := new CommentThread { value = parentThread.value, children = comment.ref :: parentThread.children };
+      { commentThreads with commentTreeNodes := Map.insert(updatedTreeNodes, parentThreadRef, updatedParentThread),
+                            serverCommentIds := Map.insert(commentThreads.serverCommentIds, serverId, comment.ref),
+                            locationRoots := commentThreads.locationRoots }
+
 def Model.CommentThreads.funcDecls : List FuncDecl :=
   [ CommentThreads.isEmpty
   , CommentThreads.commentCount
@@ -236,6 +267,7 @@ def Model.CommentThreads.funcDecls : List FuncDecl :=
   , assembleCommentTrees
   , registerServerCommentIds
   , linkReplies
+  , CommentThreads.addComment
   ]
 
 end

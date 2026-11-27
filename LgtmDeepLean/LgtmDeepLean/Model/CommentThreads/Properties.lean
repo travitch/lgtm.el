@@ -11,6 +11,7 @@ public import LgtmDeepLean.Model.CommentThreads.Properties.Assemble
 public import LgtmDeepLean.Model.CommentThreads.Properties.Nodup
 public import LgtmDeepLean.Model.CommentThreads.Properties.Sorted
 public import LgtmDeepLean.Model.Program
+public import LgtmDeepLean.Model.WellTyped
 
 /-! # Progress for `CommentThreads.nextCommentInThread` and `previousCommentInThread`
 
@@ -494,5 +495,374 @@ theorem CommentThreads.previousThread.selectsPrevious {td : TypeDecls} {gs : Glo
     obtain rfl : a = prevRef := Option.some.inj (ha.symm.trans hPrev)
     exact ⟨w', rfl, hver, hthr, hcom⟩
   · exact ((hall cur (by simp)).not_false hThread hRoot hCur).elim
+
+/-! ## Adding a comment: `CommentThreads.addComment`
+
+A reply resolves its parent through `serverCommentIds` and then `commentTreeNodes`.
+`CommentThreads.WellFormed.serverIdsRegistered` makes the second lookup succeed whenever the first
+does, but the first is about the comment rather than the pool: its parent's server id has to be
+registered, which is `hParent` below.  Without it a call can reach an `unreachable` and have no
+value, but it still cannot go wrong, which is `CommentThreads.addComment.not_stuck`. -/
+
+/-- A lookup at a key of a key type answers. -/
+theorem KeyValues.lookup?_of_keyTy {td : TypeDecls} {kt : Ty} (hK : Value.KeyTy td kt)
+    {kvs : KeyValues} (hkeys : ∀ p ∈ kvs, p.1.HasType td kt) {k : Value}
+    (hk : k.HasType td kt) : ∃ o, KeyValues.lookup? kvs k = some o := by
+  induction kvs with
+  | nil => exact ⟨none, rfl⟩
+  | cons p kvs ih =>
+    obtain ⟨a, w⟩ := p
+    obtain ⟨b, hb, -⟩ := hK a k (hkeys (a, w) List.mem_cons_self) hk
+    cases b with
+    | true => exact ⟨some w, by simp [KeyValues.lookup?, hb]⟩
+    | false =>
+      obtain ⟨o, ho⟩ := ih fun q hq => hkeys q (List.mem_cons_of_mem _ hq)
+      exact ⟨o, by simp [KeyValues.lookup?, hb, ho]⟩
+
+/-- A well-typed map over a key type models its own lookups. -/
+theorem KeyValues.Models.ofHasType {td : TypeDecls} {kt vt : Ty} {kvs : KeyValues}
+    (hK : Value.KeyTy td kt) (h : (Value.hashmap kvs).HasType td (.hashmap kt vt)) :
+    KeyValues.Models td kt vt kvs (fun k => (KeyValues.lookup? kvs k).join) := by
+  cases h with
+  | hashmap hkeys hvals =>
+    refine ⟨hkeys, hvals, fun k hk => ?_⟩
+    obtain ⟨o, ho⟩ := KeyValues.lookup?_of_keyTy hK hkeys hk
+    simp [ho]
+
+/-- A well-typed `CommentThreads` value is a struct carrying its three maps, each modelling its own
+lookups. -/
+theorem CommentThreads.hashmapFields {td : TypeDecls} {threads : Value}
+    (hd : Model.DeclaresTypes td) (h : threads.HasType td (.struct "CommentThreads")) :
+    ∃ fvs nodes sids roots, threads = .struct "CommentThreads" fvs ∧
+      threads.field? "commentTreeNodes" = some (.hashmap nodes) ∧
+      threads.field? "serverCommentIds" = some (.hashmap sids) ∧
+      threads.field? "locationRoots" = some (.hashmap roots) ∧
+      KeyValues.Models td (.struct "CommentRef") (.struct "CommentThread") nodes
+        (fun k => (KeyValues.lookup? nodes k).join) ∧
+      KeyValues.Models td (.struct "ServerId") (.struct "CommentRef") sids
+        (fun k => (KeyValues.lookup? sids k).join) ∧
+      KeyValues.Models td (.ind "ThreadLocation") (.list (.struct "CommentRef")) roots
+        (fun k => (KeyValues.lookup? roots k).join) := by
+  obtain ⟨fvs, rfl⟩ := Value.eq_struct_of_hasType h
+  obtain ⟨n, hn, hnTy⟩ := Value.hasType_field h hd.commentThreads
+    (f := "commentTreeNodes") (t := .hashmap (.struct "CommentRef") (.struct "CommentThread")) rfl
+  obtain ⟨s, hs, hsTy⟩ := Value.hasType_field h hd.commentThreads
+    (f := "serverCommentIds") (t := .hashmap (.struct "ServerId") (.struct "CommentRef")) rfl
+  obtain ⟨r, hr, hrTy⟩ := Value.hasType_field h hd.commentThreads
+    (f := "locationRoots") (t := .hashmap (.ind "ThreadLocation") (.list (.struct "CommentRef"))) rfl
+  obtain ⟨nodes, rfl⟩ := Value.eq_hashmap_of_hasType hnTy
+  obtain ⟨sids, rfl⟩ := Value.eq_hashmap_of_hasType hsTy
+  obtain ⟨roots, rfl⟩ := Value.eq_hashmap_of_hasType hrTy
+  exact ⟨fvs, nodes, sids, roots, rfl, hn, hs, hr,
+    .ofHasType hd.keyTyCommentRef hnTy, .ofHasType hd.keyTyServerId hsTy,
+    .ofHasType hd.keyTyThreadLocation hrTy⟩
+
+/-- A `let` whose bound expression has a value is not stuck where its body is not, under that
+value. -/
+theorem Stuck.not_let_of_yields {td : TypeDecls} {env : Env} {x : String} {e body : Expression}
+    {w : Value} (he : Eval.Yields td env e w)
+    (hbody : ¬Stuck td ⟨(x, w) :: env.bindings, env.globals⟩ body) :
+    ¬Stuck td env (.let_ x e body) :=
+  Stuck.not_let (Eval.not_stuck he) fun _ hv => he.unique hv ▸ hbody
+
+/-- A match on an option holding `w` is not stuck where the `some` case is not, under `w`. -/
+theorem Stuck.not_optionMatch_of_yields_some {td : TypeDecls} {env : Env}
+    {scrut nbody sbody : Expression} {x : String} {w : Value}
+    (hscrut : Eval.Yields td env scrut (.option (some w)))
+    (hbody : ¬Stuck td ⟨(x, w) :: env.bindings, env.globals⟩ sbody) :
+    ¬Stuck td env (.optionMatch scrut nbody x sbody) := by
+  rintro hs
+  cases hs with
+  | optionMatchScrut h => exact Eval.not_stuck hscrut h
+  | optionMatchNotOption hev hn => exact hn ⟨_, hscrut.unique hev⟩
+  | optionMatchNone hev _ => cases hscrut.unique hev
+  | optionMatchSome hev h =>
+    cases hscrut.unique hev
+    exact hbody h
+
+/-- The model's `let x := match o with | none => unreachable | some(y) => y; body`: not stuck where
+the body is not under whatever `o` holds.  An empty `o` reaches the `unreachable`, which is not
+stuck, and leaves the body unevaluated. -/
+theorem Stuck.not_let_optionMatch_unreachable {td : TypeDecls} {env : Env}
+    {x y why : String} {t : Ty} {scrut body : Expression} {o : Option Value}
+    (hscrut : Eval.Yields td env scrut (.option o))
+    (hbody : ∀ w, o = some w → ¬Stuck td ⟨(x, w) :: env.bindings, env.globals⟩ body) :
+    ¬Stuck td env (.let_ x (.optionMatch scrut (.unreachable t why) y (.varRef y)) body) := by
+  refine Stuck.not_let (Stuck.not_optionMatch_unreachable (Eval.not_stuck hscrut)
+    (fun v hv => ⟨_, hscrut.unique hv⟩) fun w _ => Stuck.not_varRef (v := w) (by simp [lgtm_env]))
+    ?_
+  intro v hv
+  obtain ⟨w, hs, hb⟩ := Eval.optionMatch_unreachable_inv hv
+  have hv' : v = w := by simpa [lgtm_env] using (Eval.varRef_inv hb).symm
+  subst hv'
+  cases hscrut.unique hs
+  exact hbody v rfl
+
+/-- `addComment` never goes wrong on a well-formed pool and a comment with a server id, whether or
+not its parent is registered.
+
+`hThreadsWF` gives the three maps their types, which is what makes every get and put on them
+answer; `hComment` gives the fields the body reads; `hBackendId` rules out the first `unreachable`,
+which is what gives the root branch a value.  The reply branch's two `unreachable`s are not ruled
+out — nothing here says the parent is registered — and reaching one is not being stuck. -/
+theorem CommentThreads.addComment.not_stuck {td : TypeDecls} {gs : Globals}
+    {threads comment sid : Value}
+    (hDeclares : Model.Declares td gs)
+    (hThreadsWF : CommentThreads.WellFormed td threads)
+    (hComment : comment.HasType td (.struct "Comment"))
+    (hBackendId : comment.field? "backendId" = some (.option (some sid))) :
+    ¬Stuck td (CommentThreads.addComment.callEnv gs [threads, comment])
+      CommentThreads.addComment.body := by
+  have hd := hDeclares.toDeclaresTypes
+  obtain ⟨fvs, nodes, sids, roots, rfl, hnF, hsF, hrF, hnodes, hsids, hroots⟩ :=
+    CommentThreads.hashmapFields hd hThreadsWF.hasType
+  obtain ⟨ref, hrefF, hrefTy⟩ := Comment.hasType_ref hd hComment
+  obtain ⟨locv, hlocF, hlocvTy⟩ := Comment.hasType_location hd hComment
+  obtain ⟨loc, -, hlocTy, hlocApply⟩ := CommentLocation.asThreadLocation.apply_exists hDeclares hlocvTy
+  have hsidTy := Comment.hasType_backendId hd hComment hBackendId
+  have hnodeTy := nodeValue_hasType (children := []) hd hrefTy (by simp)
+  obtain ⟨nodes1, _, herase1, hnodes1, -, -⟩ := hnodes.put hd.keyTyCommentRef hrefTy hnodeTy
+  obtain ⟨sids1, -, herases, -⟩ := hsids.put hd.keyTyServerId hsidTy hrefTy
+  show ¬Stuck td _ (.let_ _ _ _)
+  -- the four `let`s before the match on `parent` all have values
+  refine Stuck.not_let_of_yields
+    (.structNew (.cons "value" (.structGet (.varRef (by yields_lookup)) hrefF)
+      (.cons "children" .lnil .nil))) ?_
+  refine Stuck.not_let_of_yields
+    (.hashmapPut (.structGet (.varRef (by yields_lookup)) hnF)
+      (.structGet (.varRef (by yields_lookup)) hrefF) (.varRef (by yields_lookup)) herase1) ?_
+  refine Stuck.not_let_of_yields
+    (.app_global (by yields_lookup using hDeclares.asThreadLocation) (by yields_lookup)
+      (.cons (.structGet (.varRef (by yields_lookup)) hlocF) .nil) (by exact hlocApply)) ?_
+  refine Stuck.not_let_of_yields
+    (.optionMatch_some (.structGet (.varRef (by yields_lookup)) hBackendId)
+      (.varRef (by yields_lookup))) ?_
+  obtain ⟨rootsE, hrerase, -⟩ := KeyValues.erase?_of_keyTy hd.keyTyThreadLocation hroots.keys hlocTy
+  rcases Comment.parent_cases hd hComment with hparentF | ⟨pid, hparentF⟩
+  · -- a root comment: no `unreachable` is left, so the branch has a value
+    cases hfr : (KeyValues.lookup? roots loc).join with
+    | none =>
+      exact Eval.not_stuck (Eval.Yields.optionMatch_none
+        (.structGet (.varRef (by yields_lookup)) hparentF)
+        (.let_ (.optionMatch_none
+            (.hashmapGet (.structGet (.varRef (by yields_lookup)) hrF) (.varRef (by yields_lookup))
+              (by rw [hroots.lookup loc hlocTy, hfr]))
+            (.hashmapPut (.structGet (.varRef (by yields_lookup)) hrF) (.varRef (by yields_lookup))
+              (.lcons (.structGet (.varRef (by yields_lookup)) hrefF) .lnil) hrerase))
+          (.structUpdate (.varRef (by yields_lookup))
+            (.cons "commentTreeNodes" (.varRef (by yields_lookup))
+              (.cons "serverCommentIds"
+                (.hashmapPut (.structGet (.varRef (by yields_lookup)) hsF)
+                  (.varRef (by yields_lookup)) (.structGet (.varRef (by yields_lookup)) hrefF)
+                  herases)
+                (.cons "locationRoots" (.varRef (by yields_lookup)) .nil))))))
+    | some w =>
+      obtain ⟨refs, rfl, -⟩ := Value.eq_list_of_hasType (hroots.valueHasType hlocTy hfr)
+      exact Eval.not_stuck (Eval.Yields.optionMatch_none
+        (.structGet (.varRef (by yields_lookup)) hparentF)
+        (.let_ (.optionMatch_some
+            (.hashmapGet (.structGet (.varRef (by yields_lookup)) hrF) (.varRef (by yields_lookup))
+              (by rw [hroots.lookup loc hlocTy, hfr]))
+            (.hashmapPut (.structGet (.varRef (by yields_lookup)) hrF) (.varRef (by yields_lookup))
+              (.lcons (.structGet (.varRef (by yields_lookup)) hrefF) (.varRef (by yields_lookup)))
+              hrerase))
+          (.structUpdate (.varRef (by yields_lookup))
+            (.cons "commentTreeNodes" (.varRef (by yields_lookup))
+              (.cons "serverCommentIds"
+                (.hashmapPut (.structGet (.varRef (by yields_lookup)) hsF)
+                  (.varRef (by yields_lookup)) (.structGet (.varRef (by yields_lookup)) hrefF)
+                  herases)
+                (.cons "locationRoots" (.varRef (by yields_lookup)) .nil))))))
+  · -- a reply: either a lookup misses and an `unreachable` is reached, or the branch has a value
+    have hpidTy := Comment.hasType_parent hd hComment hparentF
+    refine Stuck.not_optionMatch_of_yields_some
+      (.structGet (.varRef (by yields_lookup)) hparentF) ?_
+    obtain ⟨o1, ho1⟩ := KeyValues.lookup?_of_keyTy hd.keyTyServerId hsids.keys hpidTy
+    refine Stuck.not_let_optionMatch_unreachable
+      (.hashmapGet (.structGet (.varRef (by yields_lookup)) hsF) (.varRef (by yields_lookup)) ho1)
+      fun pref hpref => ?_
+    have hprefTy : pref.HasType td (.struct "CommentRef") :=
+      hsids.valueHasType hpidTy (by simp [ho1, hpref])
+    obtain ⟨o2, ho2⟩ := KeyValues.lookup?_of_keyTy hd.keyTyCommentRef hnodes.keys hprefTy
+    refine Stuck.not_let_optionMatch_unreachable
+      (.hashmapGet (.structGet (.varRef (by yields_lookup)) hnF) (.varRef (by yields_lookup)) ho2)
+      fun pnode hpnode => ?_
+    have hpnodeTy : pnode.HasType td (.struct "CommentThread") :=
+      hnodes.valueHasType hprefTy (by simp [ho2, hpnode])
+    obtain ⟨pv, hpv, -⟩ := Value.hasType_field hpnodeTy hd.commentThread
+      (f := "value") (t := .struct "CommentRef") rfl
+    obtain ⟨chv, hch, hchTy⟩ := Value.hasType_field hpnodeTy hd.commentThread
+      (f := "children") (t := .list (.struct "CommentRef")) rfl
+    obtain ⟨chs, rfl, -⟩ := Value.eq_list_of_hasType hchTy
+    obtain ⟨nodes2, herase2, -⟩ := KeyValues.erase?_of_keyTy hd.keyTyCommentRef hnodes1.keys hprefTy
+    exact Eval.not_stuck (Eval.Yields.let_
+      (.structNew (.cons "value" (.structGet (.varRef (by yields_lookup)) hpv)
+        (.cons "children" (.lcons (.structGet (.varRef (by yields_lookup)) hrefF)
+          (.structGet (.varRef (by yields_lookup)) hch)) .nil)))
+      (.structUpdate (.varRef (by yields_lookup))
+        (.cons "commentTreeNodes"
+          (.hashmapPut (.varRef (by yields_lookup)) (.varRef (by yields_lookup))
+            (.varRef (by yields_lookup)) herase2)
+          (.cons "serverCommentIds"
+            (.hashmapPut (.structGet (.varRef (by yields_lookup)) hsF)
+              (.varRef (by yields_lookup)) (.structGet (.varRef (by yields_lookup)) hrefF) herases)
+            (.cons "locationRoots" (.structGet (.varRef (by yields_lookup)) hrF) .nil)))))
+
+/-- A call to `addComment` has a value: a well-formed pool, a comment with a server id, and — for a
+reply — a parent whose server id the pool has registered.
+
+`hBackendId` rules out the first `unreachable`, `hParent` the second, and
+`hThreadsWF.serverIdsRegistered` the third. -/
+theorem CommentThreads.addComment.apply_exists {td : TypeDecls} {gs : Globals}
+    {threads comment sid : Value}
+    (hDeclares : Model.Declares td gs)
+    (hThreadsWF : CommentThreads.WellFormed td threads)
+    (hComment : comment.HasType td (.struct "Comment"))
+    (hBackendId : comment.field? "backendId" = some (.option (some sid)))
+    (hParent : ∀ pid, comment.field? "parent" = some (.option (some pid)) →
+      ∃ ref, CommentThreads.serverRef? threads pid = some ref) :
+    ∃ v, CommentThreads.addComment.Apply td gs [threads, comment] v := by
+  have hd := hDeclares.toDeclaresTypes
+  have hargs : ArgsHaveType td CommentThreads.addComment.parameters [threads, comment] :=
+    .cons "commentThreads" hThreadsWF.hasType (.cons "comment" hComment .nil)
+  obtain ⟨fvs, nodes, sids, roots, rfl, hnF, hsF, hrF, hnodes, hsids, hroots⟩ :=
+    CommentThreads.hashmapFields hd hThreadsWF.hasType
+  obtain ⟨ref, hrefF, hrefTy⟩ := Comment.hasType_ref hd hComment
+  obtain ⟨locv, hlocF, hlocvTy⟩ := Comment.hasType_location hd hComment
+  obtain ⟨loc, -, hlocTy, hlocApply⟩ := CommentLocation.asThreadLocation.apply_exists hDeclares hlocvTy
+  have hsidTy := Comment.hasType_backendId hd hComment hBackendId
+  have hnodeTy := nodeValue_hasType (children := []) hd hrefTy (by simp)
+  obtain ⟨nodes1, _, herase1, hnodes1, -, -⟩ := hnodes.put hd.keyTyCommentRef hrefTy hnodeTy
+  obtain ⟨sids1, -, herases, -⟩ := hsids.put hd.keyTyServerId hsidTy hrefTy
+  obtain ⟨rootsE, hrerase, -⟩ := KeyValues.erase?_of_keyTy hd.keyTyThreadLocation hroots.keys hlocTy
+  rcases Comment.parent_cases hd hComment with hparentF | ⟨pid, hparentF⟩
+  · -- a root comment: its ref goes on the front of the bucket at its location
+    obtain ⟨existing, hold⟩ : ∃ existing, (existing = [] ∧
+        (KeyValues.lookup? roots loc).join = none) ∨
+        (KeyValues.lookup? roots loc).join = some (.list existing) := by
+      cases hfr : (KeyValues.lookup? roots loc).join with
+      | none => exact ⟨[], .inl ⟨rfl, rfl⟩⟩
+      | some w =>
+        obtain ⟨refs, rfl, -⟩ := Value.eq_list_of_hasType (hroots.valueHasType hlocTy hfr)
+        exact ⟨refs, .inr rfl⟩
+    refine ⟨.struct "CommentThreads" (FieldValues.update fvs
+      [("commentTreeNodes", .hashmap ((ref, nodeValue ref []) :: nodes1)),
+        ("serverCommentIds", .hashmap ((sid, ref) :: sids1)),
+        ("locationRoots", .hashmap ((loc, .list (ref :: existing)) :: rootsE))]),
+      .EApply _ hargs ?_⟩
+    show Eval.Yields td _ (.let_ _ _ _) _
+    refine .let_ (.structNew (.cons "value" (.structGet (.varRef (by yields_lookup)) hrefF)
+      (.cons "children" .lnil .nil))) ?_
+    refine .let_ (.hashmapPut (.structGet (.varRef (by yields_lookup)) hnF)
+      (.structGet (.varRef (by yields_lookup)) hrefF) (.varRef (by yields_lookup)) herase1) ?_
+    refine .let_ (.app_global (by yields_lookup using hDeclares.asThreadLocation) (by yields_lookup)
+      (.cons (.structGet (.varRef (by yields_lookup)) hlocF) .nil) (by exact hlocApply)) ?_
+    refine .let_ (.optionMatch_some (.structGet (.varRef (by yields_lookup)) hBackendId)
+      (.varRef (by yields_lookup))) ?_
+    refine Eval.Yields.optionMatch_none (.structGet (.varRef (by yields_lookup)) hparentF) ?_
+    refine .let_ (w := .hashmap ((loc, .list (ref :: existing)) :: rootsE)) ?_ ?_
+    · rcases hold with ⟨rfl, hfr⟩ | hfr
+      · exact .optionMatch_none
+          (.hashmapGet (.structGet (.varRef (by yields_lookup)) hrF) (.varRef (by yields_lookup))
+            (by rw [hroots.lookup loc hlocTy, hfr]))
+          (.hashmapPut (.structGet (.varRef (by yields_lookup)) hrF) (.varRef (by yields_lookup))
+            (.lcons (.structGet (.varRef (by yields_lookup)) hrefF) .lnil) hrerase)
+      · exact .optionMatch_some
+          (.hashmapGet (.structGet (.varRef (by yields_lookup)) hrF) (.varRef (by yields_lookup))
+            (by rw [hroots.lookup loc hlocTy, hfr]))
+          (.hashmapPut (.structGet (.varRef (by yields_lookup)) hrF) (.varRef (by yields_lookup))
+            (.lcons (.structGet (.varRef (by yields_lookup)) hrefF) (.varRef (by yields_lookup)))
+            hrerase)
+    · exact .structUpdate (.varRef (by yields_lookup))
+        (.cons "commentTreeNodes" (.varRef (by yields_lookup))
+          (.cons "serverCommentIds"
+            (.hashmapPut (.structGet (.varRef (by yields_lookup)) hsF)
+              (.varRef (by yields_lookup)) (.structGet (.varRef (by yields_lookup)) hrefF) herases)
+            (.cons "locationRoots" (.varRef (by yields_lookup)) .nil)))
+  · -- a reply: the parent's server id is registered, and its ref has a node
+    have hpidTy := Comment.hasType_parent hd hComment hparentF
+    obtain ⟨pref, hpref⟩ := hParent pid hparentF
+    obtain ⟨pnode, hpnode⟩ := hThreadsWF.serverIdsRegistered pid pref hpref
+    have hfs : (KeyValues.lookup? sids pid).join = some pref := by
+      simpa [CommentThreads.serverRef?, Value.lookupField?, hsF] using hpref
+    have hfn : (KeyValues.lookup? nodes pref).join = some pnode := by
+      simpa [CommentThreads.node?, Value.lookupField?, hnF] using hpnode
+    have hprefTy : pref.HasType td (.struct "CommentRef") := hsids.valueHasType hpidTy hfs
+    have hpnodeTy : pnode.HasType td (.struct "CommentThread") := hnodes.valueHasType hprefTy hfn
+    obtain ⟨pv, hpv, -⟩ := Value.hasType_field hpnodeTy hd.commentThread
+      (f := "value") (t := .struct "CommentRef") rfl
+    obtain ⟨chv, hch, hchTy⟩ := Value.hasType_field hpnodeTy hd.commentThread
+      (f := "children") (t := .list (.struct "CommentRef")) rfl
+    obtain ⟨chs, rfl, -⟩ := Value.eq_list_of_hasType hchTy
+    obtain ⟨nodes2, herase2, -⟩ := KeyValues.erase?_of_keyTy hd.keyTyCommentRef hnodes1.keys hprefTy
+    refine ⟨.struct "CommentThreads" (FieldValues.update fvs
+      [("commentTreeNodes", .hashmap ((pref, nodeValue pv (ref :: chs)) :: nodes2)),
+        ("serverCommentIds", .hashmap ((sid, ref) :: sids1)),
+        ("locationRoots", .hashmap roots)]),
+      .EApply _ hargs ?_⟩
+    show Eval.Yields td _ (.let_ _ _ _) _
+    refine .let_ (.structNew (.cons "value" (.structGet (.varRef (by yields_lookup)) hrefF)
+      (.cons "children" .lnil .nil))) ?_
+    refine .let_ (.hashmapPut (.structGet (.varRef (by yields_lookup)) hnF)
+      (.structGet (.varRef (by yields_lookup)) hrefF) (.varRef (by yields_lookup)) herase1) ?_
+    refine .let_ (.app_global (by yields_lookup using hDeclares.asThreadLocation) (by yields_lookup)
+      (.cons (.structGet (.varRef (by yields_lookup)) hlocF) .nil) (by exact hlocApply)) ?_
+    refine .let_ (.optionMatch_some (.structGet (.varRef (by yields_lookup)) hBackendId)
+      (.varRef (by yields_lookup))) ?_
+    refine Eval.Yields.optionMatch_some (.structGet (.varRef (by yields_lookup)) hparentF) ?_
+    refine .let_ (.optionMatch_some
+        (.hashmapGet (.structGet (.varRef (by yields_lookup)) hsF) (.varRef (by yields_lookup))
+          (by rw [hsids.lookup pid hpidTy, hfs]))
+        (.varRef (by yields_lookup))) ?_
+    refine .let_ (.optionMatch_some
+        (.hashmapGet (.structGet (.varRef (by yields_lookup)) hnF) (.varRef (by yields_lookup))
+          (by rw [hnodes.lookup pref hprefTy, hfn]))
+        (.varRef (by yields_lookup))) ?_
+    refine .let_
+      (.structNew (.cons "value" (.structGet (.varRef (by yields_lookup)) hpv)
+        (.cons "children" (.lcons (.structGet (.varRef (by yields_lookup)) hrefF)
+          (.structGet (.varRef (by yields_lookup)) hch)) .nil))) ?_
+    exact .structUpdate (.varRef (by yields_lookup))
+      (.cons "commentTreeNodes"
+        (.hashmapPut (.varRef (by yields_lookup)) (.varRef (by yields_lookup))
+          (.varRef (by yields_lookup)) herase2)
+        (.cons "serverCommentIds"
+          (.hashmapPut (.structGet (.varRef (by yields_lookup)) hsF)
+            (.varRef (by yields_lookup)) (.structGet (.varRef (by yields_lookup)) hrefF) herases)
+          (.cons "locationRoots" (.structGet (.varRef (by yields_lookup)) hrF) .nil)))
+
+/-- `addComment` never goes wrong and always answers, under `apply_exists`'s hypotheses. -/
+theorem CommentThreads.addComment.progress {td : TypeDecls} {gs : Globals}
+    {threads comment sid : Value}
+    (hDeclares : Model.Declares td gs)
+    (hThreadsWF : CommentThreads.WellFormed td threads)
+    (hComment : comment.HasType td (.struct "Comment"))
+    (hBackendId : comment.field? "backendId" = some (.option (some sid)))
+    (hParent : ∀ pid, comment.field? "parent" = some (.option (some pid)) →
+      ∃ ref, CommentThreads.serverRef? threads pid = some ref) :
+    ¬Stuck td (CommentThreads.addComment.callEnv gs [threads, comment])
+        CommentThreads.addComment.body ∧
+      ∃ v, CommentThreads.addComment.Apply td gs [threads, comment] v :=
+  ⟨CommentThreads.addComment.not_stuck hDeclares hThreadsWF hComment hBackendId,
+    CommentThreads.addComment.apply_exists hDeclares hThreadsWF hComment hBackendId hParent⟩
+
+/-- `addComment` checks against the model's tables. -/
+theorem CommentThreads.addComment.wellTyped :
+    CommentThreads.addComment.WellTyped modelProgram.typeDecls modelProgram.globals :=
+  modelProgram.wellTyped "CommentThreads.addComment" _ rfl
+
+/-- Whatever `addComment` returns is a `CommentThreads`, under any well-typed globals holding it. -/
+theorem CommentThreads.addComment.apply_hasType {td : TypeDecls} {gs : Globals}
+    {args : List Value} {v : Value} (hWellTyped : Globals.WellTyped td gs)
+    (hAddComment : gs.lookup "CommentThreads.addComment" = some CommentThreads.addComment)
+    (h : CommentThreads.addComment.Apply td gs args v) :
+    v.HasType td (.struct "CommentThreads") :=
+  h.hasType hWellTyped (hWellTyped _ _ hAddComment)
+
+/-- And under the model's own tables, with nothing left to assume. -/
+theorem CommentThreads.addComment.apply_hasType_modelProgram {args : List Value} {v : Value}
+    (h : CommentThreads.addComment.Apply modelProgram.typeDecls modelProgram.globals args v) :
+    v.HasType modelProgram.typeDecls (.struct "CommentThreads") :=
+  h.hasType modelProgram.wellTyped CommentThreads.addComment.wellTyped
 
 end

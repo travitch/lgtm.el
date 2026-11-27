@@ -85,6 +85,11 @@ read off the value. -/
 def CommentThreads.node? (threads ref : Value) : Option Value :=
   threads.lookupField? "commentTreeNodes" ref
 
+/-- The comment ref `threads` binds the server id `sid` to: what `threads.serverCommentIds[sid]`
+answers with, read off the value. -/
+def CommentThreads.serverRef? (threads sid : Value) : Option Value :=
+  threads.lookupField? "serverCommentIds" sid
+
 /-- The timestamp `manager` records for the root comment of the thread node `thread`, where it
 records one: the node's `value` resolved to a comment and that comment's `createdTimestamp`.
 
@@ -180,6 +185,11 @@ structure CommentThreads.WellFormed (td : TypeDecls) (threads : Value) : Prop wh
   lookup would shadow still contributes its roots. -/
   rootsNodup : ∀ kvs, threads.field? "locationRoots" = some (.hashmap kvs) →
     (KeyValues.listItems kvs).Nodup
+  /-- A registered server id resolves to a ref with a node.  Added for
+  `CommentThreads.addComment.apply_exists`: a reply's parent is found through `serverCommentIds`
+  and then `commentTreeNodes`, and this rules out the second `unreachable` on that path. -/
+  serverIdsRegistered : ∀ sid ref, CommentThreads.serverRef? threads sid = some ref →
+    ∃ node, CommentThreads.node? threads ref = some node
 
 /-- A rank function decreasing across every descent is enough to witness `childEdgeWf`: every future
 construction proof will have a rank in hand rather than a `WellFounded` already assembled. -/

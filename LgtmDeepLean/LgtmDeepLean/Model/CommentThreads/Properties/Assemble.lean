@@ -1194,6 +1194,12 @@ theorem CommentRef.eq_of_beq? {td : TypeDecls} (hd : Model.DeclaresTypes td) (a 
   obtain ⟨s, rfl⟩ := Value.eq_struct_string_of_hasType hd.commentRef rfl ha
   exact (Value.eq_of_beq?_struct_string h).symm
 
+/-- And so is a `ServerId`. -/
+theorem ServerId.eq_of_beq? {td : TypeDecls} (hd : Model.DeclaresTypes td) (a b : Value)
+    (ha : a.HasType td (.struct "ServerId")) (h : Value.beq? a b = some true) : a = b := by
+  obtain ⟨s, rfl⟩ := Value.eq_struct_string_of_hasType hd.serverId rfl ha
+  exact (Value.eq_of_beq?_struct_string h).symm
+
 /-- A lookup that found something was at a key of the key type, provided the key type is rigid: the
 comparison that answered `true` was against a key the map holds. -/
 theorem KeyValues.keyHasType_of_lookup? {td : TypeDecls} {kt : Ty} {kvs : KeyValues}
@@ -1591,7 +1597,7 @@ theorem assembleCommentTrees.apply_exists {td : TypeDecls} {gs : Globals}
       (by exact hlinkApply)
   · -- well formed
     refine ⟨threadsValue_hasType hDeclares.toDeclaresTypes hnodes2.hashmapHasType
-      hsids1.hashmapHasType hroots2.hashmapHasType, ?_, ?_, ?_, ?_, ?_, ?_⟩
+      hsids1.hashmapHasType hroots2.hashmapHasType, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · intro ref node h
       obtain ⟨-, ch, rfl, -⟩ := hread ref node h
       rfl
@@ -1653,6 +1659,18 @@ theorem assembleCommentTrees.apply_exists {td : TypeDecls} {gs : Globals}
       obtain rfl : kvs = roots2 := by
         simpa [threadsValue, Value.field?, List.lookup_cons] using h.symm
       exact hrootsNodup2
+    · -- a registered server id was registered with a node, which linking keeps
+      intro sid ref h
+      have hl : KeyValues.lookup? sids1 sid = some (some ref) := by
+        simp only [CommentThreads.serverRef?, Value.lookupField?, threadsValue, Value.field?,
+          List.lookup_cons] at h
+        simpa [Option.join_eq_some_iff] using h
+      have hsidTy := KeyValues.keyHasType_of_lookup? (ServerId.eq_of_beq? hDeclares.toDeclaresTypes)
+        hsids1.keys hl
+      have hfs : fs1 sid = some ref := by
+        simpa [hsids1.lookup sid hsidTy] using hl
+      obtain ⟨node, hnode⟩ := Option.isSome_iff_exists.mp ((hlinkPost.keys ref).mp (hreg1 sid ref hfs))
+      exact ⟨node, by rw [node?_threadsValue hnodes2 (hsids1.valueHasType hsidTy hfs)]; exact hnode⟩
   · intro c hc ref href
     obtain ⟨ch, h⟩ := hhasNode c hc ref href
     exact ⟨nodeValue ref ch, h⟩
