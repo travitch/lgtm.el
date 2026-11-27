@@ -210,6 +210,11 @@ forms differ on. -/
   | let_ : String → Expression → Expression → Expression
   /-- A variable reference. -/
   | varRef : String → Expression
+  /-- Return the length of the given string.
+
+  > String.length : string → int
+  -/
+  | stringLength : Expression → Expression
   /-- Create a new instance of the struct with the given name, binding each
     field to the given values. All fields must be initialized. -/
   | structNew : String → List (FieldName × Expression) → Expression
@@ -219,7 +224,7 @@ forms differ on. -/
 
 The list of fields is not permitted to be empty.
 
-Example: { x with field1 = value1, field2 = value2 } -/
+Example: { x with field1 := value1, field2 := value2 } -/
   | structUpdate : Expression → List (FieldName × Expression) → Expression
   /-- Create a new instance of an inductive type using the given constructor name. -/
   | indNew : String → CtorName → List Expression → Expression

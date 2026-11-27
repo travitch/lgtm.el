@@ -119,6 +119,9 @@ rules over one operand can be.  No short circuit to read as a failure, unlike th
 is no second operand for a value to make unreachable. -/
   | boolNotOperand : Stuck td env e → Stuck td env (.boolNot e)
   | boolNotNotBool : Eval td env e v → ¬v.IsBool → Stuck td env (.boolNot e)
+  /-- A string length is stuck in its operand or on an operand that is not a `string`. -/
+  | stringLengthOperand : Stuck td env e → Stuck td env (.stringLength e)
+  | stringLengthNotString : Eval td env e v → ¬v.IsString → Stuck td env (.stringLength e)
   /-- A comparison is stuck in either operand — both are always evaluated, so neither rule mentions
 the other operand — or on a pair of values `Value.beq?` has no answer for.  That is a closure on
 either side, or two values that disagree about the type they carry, and `Ty.comparable` is the type
@@ -782,6 +785,11 @@ public theorem Eval.not_stuck {td : TypeDecls} {env : Env} {e : Expression} {v :
     | maxRight h => exact ih₂ h
     | maxRightNotInt hev hn => obtain rfl := Eval.unique h₂ hev; exact hn ⟨_, rfl⟩
   | EStringLit s => rintro hs; cases hs
+  | EStringLength e he ihe =>
+    rintro hs
+    cases hs with
+    | stringLengthOperand h => exact ihe h
+    | stringLengthNotString hev hn => obtain rfl := Eval.unique he hev; exact hn ⟨_, rfl⟩
   | ENone ty => rintro hs; cases hs
   | ESome e he ihe =>
     rintro hs
@@ -1311,6 +1319,15 @@ public theorem Stuck.not_boolNot {td : TypeDecls} {env : Env} {e : Expression}
   cases hs with
   | boolNotOperand h => exact he h
   | boolNotNotBool hev hn => exact hn (hb _ hev)
+
+/-- A string length is not stuck where its operand is not stuck and produces `string`s. -/
+public theorem Stuck.not_stringLength {td : TypeDecls} {env : Env} {e : Expression}
+    (he : ¬Stuck td env e) (hs : ∀ v, Eval td env e v → v.IsString) :
+    ¬Stuck td env (.stringLength e) := by
+  rintro h
+  cases h with
+  | stringLengthOperand h => exact he h
+  | stringLengthNotString hev hn => exact hn (hs _ hev)
 
 /-- A match on an option whose empty case is an `unreachable` is not stuck where its scrutinee is not
 stuck, produces options, and leaves the other case not stuck under whatever it bound.

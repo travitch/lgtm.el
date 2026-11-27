@@ -2033,6 +2033,9 @@ their predicates answered. -/
 its index. -/
 @[expose] public def Value.IsInt (v : Value) : Prop := ∃ i, v = .int i
 
+/-- `v` is a `string`: what `stringLength` asks of its operand. -/
+@[expose] public def Value.IsString (v : Value) : Prop := ∃ s, v = .string s
+
 /-- `v` is an option: what `optionMatch` asks of its scrutinee. -/
 @[expose] public def Value.IsOption (v : Value) : Prop := ∃ o, v = .option o
 

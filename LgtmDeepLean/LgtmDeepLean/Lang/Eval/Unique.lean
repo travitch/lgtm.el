@@ -277,6 +277,11 @@ public theorem Eval.unique {td : TypeDecls} {env : Env} {e : Expression} {v w : 
       obtain rfl := Value.int.inj (ih2 h2')
       rfl
   | EStringLit s => cases h₂; rfl
+  | EStringLength e he ihe =>
+    cases h₂ with
+    | EStringLength _ he' =>
+      obtain rfl := Value.string.inj (ihe he')
+      rfl
   | ENone ty => cases h₂; rfl
   | ESome e he ihe =>
     cases h₂ with

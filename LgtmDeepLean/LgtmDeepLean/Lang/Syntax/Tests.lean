@@ -591,6 +591,16 @@ example :
       Expression.equals (.listLength (.varRef "xs")) (.listLength (.varRef "ys")) :=
   rfl
 
+-- `String.length` is written the way `List.length` is.
+example : [lgtm| String.length(s)] = Expression.stringLength (.varRef "s") :=
+  rfl
+
+example : [lgtm| String.length("hi")] = Expression.stringLength (.stringLit "hi") :=
+  rfl
+
+example : [lgtm| String.length(s) + 1] = Expression.plus (.stringLength (.varRef "s")) (.intLit 1) :=
+  rfl
+
 -- `length` is no keyword, so the name is an ordinary variable, which `var` reaches as it reaches
 -- any other.
 example : [lgtm| var"length"] = Expression.varRef "length" :=
@@ -825,6 +835,11 @@ example :
 #guard_msgs (error) in
 @[lgtm] def chkLengthArity(xs : list int) : int :=
   List.length(xs, xs)
+
+/-- error: 'String.length' takes 1 argument(s), but 2 are given here -/
+#guard_msgs (error) in
+@[lgtm] def chkStringLengthArity(s : string) : int :=
+  String.length(s, s)
 
 /-- Whether `xs` is empty or is `ys`: the shortest declaration the two boolean operators are in,
 and the one place their being looser than `==` is what keeps a comparison on either side

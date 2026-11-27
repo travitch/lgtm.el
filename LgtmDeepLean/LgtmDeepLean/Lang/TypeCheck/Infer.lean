@@ -539,6 +539,9 @@ comes out of a nest of forms names the innermost expression that nothing could b
     (r.inferE td ctx).expect .int "the second operand of `max`"
     .ok .int
   | .stringLit _ => .ok .string
+  | .stringLength e => do
+    (e.inferE td ctx).expect .string "the operand of `String.length`"
+    .ok .int
   | .optionNone t => .ok (.option t)
   | .optionSome e => do
     let t ← e.inferE td ctx
@@ -865,6 +868,15 @@ public theorem Expression.infer_intLit {td : TypeDecls} {ctx : Context} {i : Int
 public theorem Expression.infer_stringLit {td : TypeDecls} {ctx : Context} {s : String} :
     (Expression.stringLit s).infer td ctx = some .string := by
   simp [Expression.infer, Expression.inferE]
+
+/-- A `stringLength` is typeable exactly when its operand is a `string`, and then it is an `int`. -/
+@[simp, grind =]
+public theorem Expression.infer_stringLength_eq_some {td : TypeDecls} {ctx : Context}
+    {e : Expression} {t : Ty} :
+    (Expression.stringLength e).infer td ctx = some t ↔
+      e.infer td ctx = some .string ∧ t = .int := by
+  simp [Expression.infer, Expression.inferE]
+  grind
 
 @[simp, grind =]
 public theorem Expression.infer_lnil {td : TypeDecls} {ctx : Context} {t : Ty} :

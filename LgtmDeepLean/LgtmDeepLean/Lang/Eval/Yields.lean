@@ -321,6 +321,10 @@ public theorem listLength {td : TypeDecls} {env : Env} {e : Expression} {vs : Li
     (he : Yields td env e (.list vs)) : Yields td env (.listLength e) (.int (vs.length : Int)) :=
   Eval.EListLength _ he
 
+public theorem stringLength {td : TypeDecls} {env : Env} {e : Expression} {s : String}
+    (he : Yields td env e (.string s)) : Yields td env (.stringLength e) (.int (s.length : Int)) :=
+  Eval.EStringLength _ he
+
 /-- An index, with the element the position holds as the hypothesis rather than the option
 `Value.index?` answered with.
 
@@ -583,6 +587,7 @@ macro_rules
       | apply Eval.Yields.min
       | apply Eval.Yields.max
       | apply Eval.Yields.listLength
+      | apply Eval.Yields.stringLength
       | apply Eval.Yields.listIndex
       | apply Eval.Yields.hashmapGet
       | apply Eval.Yields.optionMatch_some

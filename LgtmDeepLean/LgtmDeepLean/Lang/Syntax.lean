@@ -1161,16 +1161,16 @@ private meta def checkCallArity (ref : Syntax) (f : Expression) (arity : Nat) : 
     reportAt ref
       s!"'{name}' takes {d.parameters.length} argument(s), but {arity} are given here"
 
-/-- The operation the name `name` is, if it is one of the thirteen written as a call of a name of its
-own — the list's eight under `List.`, the hashmap's three under `Map.` and the `int`'s two under
-`Comparable.`: what it builds from one operand, from two, or from three.
+/-- The operation the name `name` is, if it is one of the fourteen written as a call of a name of its
+own — the list's eight under `List.`, the hashmap's three under `Map.`, the `int`'s two under
+`Comparable.` and the string's one under `String.`: what it builds from one operand, from two, or from three.
 
 `List.map(xs, f)` is the call form over the dotted identifier `List.map`, since a keyword spelled as
-an identifier is one the identifier wins — so this is where the thirteen are told from a call of
+an identifier is one the identifier wins — so this is where the fourteen are told from a call of
 anything else, and the name is the whole of what tells them.  What that costs is a *call* of a
 declaration named `List.map`, which `var "List.map"(xs, f)` is the escape hatch for.  The name on its
 own is an identifier like any other: `List.map` with nothing after it is the field `map` read off a
-variable `List`, exactly as it was before the thirteen were written this way. -/
+variable `List`, exactly as it was before the fourteen were written this way. -/
 private meta def namedOpOf? (name : String) :
     Option ((Expression → Expression) ⊕ (Expression → Expression → Expression) ⊕
       (Expression → Expression → Expression → Expression)) :=
@@ -1188,6 +1188,7 @@ private meta def namedOpOf? (name : String) :
   | "Map.toList" => some (.inl .hashmapToList)
   | "Comparable.min" => some (.inr (.inl .min))
   | "Comparable.max" => some (.inr (.inl .max))
+  | "String.length" => some (.inl .stringLength)
   | _ => none
 
 /-- How many operands the operation `op` takes, for the report when a call of one is given another

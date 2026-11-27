@@ -195,6 +195,10 @@ settles the answer. -/
     Eval td env e₁ (.int n₁) →
       Eval td env e₂ (.int n₂) → Eval td env (.max e₁ e₂) (.int (max n₁ n₂))
   | EStringLit (s : String) : Eval td env (.stringLit s) (.string s)
+  /-- A string's length is its count of characters, cast to an `Int` as `EListLength`'s is. -/
+  |
+  EStringLength (e : Expression) :
+    Eval td env e (.string s) → Eval td env (.stringLength e) (.int (s.length : Int))
   /-- An empty option evaluates to the empty value, and its annotation goes nowhere: a value carries no
 type, so what the annotation is for is `Expression.infer` alone — exactly as `ENil` drops `lnil`'s. -/
   | ENone (ty : Ty) : Eval td env (.optionNone ty) (.option none)
@@ -775,6 +779,13 @@ the equation it stands in. -/
   cases h with
   | EListLength _ he => exact ⟨_, he, rfl⟩
 
+/-- A string length inverted: the string its operand produced, and its length. -/
+@[grind →] public theorem Eval.stringLength_inv {td : TypeDecls} {env : Env} {e : Expression}
+    {v : Value} (h : Eval td env (.stringLength e) v) :
+    ∃ s, Eval td env e (.string s) ∧ v = .int (s.length : Int) := by
+  cases h with
+  | EStringLength _ he => exact ⟨_, he, rfl⟩
+
 /-- A filter inverted: the list, the predicate's answer at every element, and the value as the
 filtering of the one by the other.
 
@@ -890,7 +901,8 @@ constructor rather than passing one through. -/
 @[expose] public def Expression.shape : Expression → Option Value.Shape
   | .lam .. => some .closure
   | .boolLit _ | .boolAnd .. | .boolOr .. | .boolNot _ | .equals .. | .lt .. | .le .. => some .bool
-  | .intLit _ | .plus .. | .minus .. | .min .. | .max .. | .listLength _ => some .int
+  | .intLit _ | .plus .. | .minus .. | .min .. | .max .. | .listLength _ | .stringLength _ =>
+    some .int
   | .stringLit _ => some .string
   | .optionNone _ | .optionSome _ | .listIndex .. | .listFindIndex .. | .hashmapGet .. =>
     some .option
