@@ -9,6 +9,11 @@ name = "LgtmDeepLean"
 name = "lgtmdeeplean"
 root = "Main"
 
+[[lean_exe]]
+name = "checkaxioms"
+root = "CheckAxioms"
+needs = ["LgtmDeepLean"]
+
 [[require]]
 name = "lean-fmt"
 scope = "jcreinhold"
