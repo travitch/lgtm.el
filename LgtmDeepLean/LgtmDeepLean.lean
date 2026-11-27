@@ -28,7 +28,10 @@ public import LgtmDeepLean.Model.CommentThreads.Properties
 public import LgtmDeepLean.Model.CommentThreads.Properties.Assemble
 public import LgtmDeepLean.Model.CommentThreads.Properties.Nodup
 public import LgtmDeepLean.Model.CommentThreads.Properties.Sorted
+public import LgtmDeepLean.Model.Files.Lemmas
 public import LgtmDeepLean.Model.Files.Operations
+public import LgtmDeepLean.Model.Interface.Helpers
+public import LgtmDeepLean.Model.Interface.Lemmas
 public import LgtmDeepLean.Model.Interface.Operations
 public import LgtmDeepLean.Model.Interface.Properties
 public import LgtmDeepLean.Model.Location.Operations
