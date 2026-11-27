@@ -42,37 +42,13 @@ structure Model.DeclaresTypes (td : TypeDecls) : Prop where
   commentManager : td.ss.lookup "CommentManager" = some CommentManager
   comment : td.ss.lookup "Comment" = some Comment
   commentThreads : td.ss.lookup "CommentThreads" = some CommentThreads
-  /-- Added for `CommentThread.linearize.apply_exists`: that proof reads `thread`'s own `value`
-  and `children` fields at their declared types, where every theorem before it only ever read a
-  `CommentThread` back out of a `CommentThreads` or `CommentManager` value without opening it up. -/
   commentThread : td.ss.lookup "CommentThread" = some CommentThread
-  /-- Added for `CommentThreads.nextCommentInThread.progress`: a selection is the argument that
-  declaration opens up, and its `thread` and `comment` fields are what the body reads. -/
   selectedComment : td.ss.lookup "SelectedComment" = some SelectedComment
-  /-- Added for `CommentThreads.nextCommentInThread.progress`: the `==` the search in that body
-  runs compares two `CommentRef`s, and nothing about a value typed `struct CommentRef` says what
-  `Value.beq?` makes of two of them until the declaration is read — one field holding a `string`,
-  which is what `CommentRef.beq?_eq_some` turns into an answer.  Every clause above is read to find a
-  *field's* type; this one is read to the bottom, which is what a comparison needs and a field read
-  never does. -/
   commentRef : td.ss.lookup "CommentRef" = some CommentRef
-  /-- Added for `assembleCommentTrees.apply_exists`: `serverCommentIds` is keyed by `ServerId`, so
-  reading or rebinding that map is `Value.beq?` run along two of them.  Read to the bottom for the
-  reason `commentRef` is — one field holding a `string` is what makes the comparison answer. -/
   serverId : td.ss.lookup "ServerId" = some ServerId
-  /-- Added for `assembleCommentTrees.apply_exists`: `locationRoots` is keyed by `ThreadLocation`,
-  the one key type of the model that is an inductive, and the declaration is what says a value of it
-  carries nothing a comparison could give up on. -/
   threadLocation : td.is.lookup "ThreadLocation" = some ThreadLocation
-  /-- Added for `assembleCommentTrees.apply_exists`: the location a comment carries is what
-  `CommentLocation.asThreadLocation` matches on, so the declaration is what says those two
-  alternatives are the only two a well-typed location can reach. -/
   commentLocation : td.is.lookup "CommentLocation" = some CommentLocation
-  /-- Added for `assembleCommentTrees.apply_exists`: `startLine` is the field the `FileLocation`
-  branch of `CommentLocation.asThreadLocation` reads off the location it carries. -/
   commentFileLocation : td.ss.lookup "CommentFileLocation" = some CommentFileLocation
-  /-- Added for `CommentThreads.nextThread.saturates`: the body compares the version it is given with
-  the selection's, and the declaration is what says that comparison answers. -/
   fileVersion : td.is.lookup "FileVersion" = some FileVersion
 
 /-- The comment `manager` binds `ref` to: what a call to `CommentManager.get` answers with, read off
