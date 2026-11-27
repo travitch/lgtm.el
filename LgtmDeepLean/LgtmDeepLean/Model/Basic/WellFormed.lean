@@ -170,6 +170,49 @@ structure CommentThreads.WellFormed (td : TypeDecls) (threads : Value) : Prop wh
   serverIdsRegistered : ∀ sid ref, CommentThreads.serverRef? threads sid = some ref →
     ∃ node, CommentThreads.node? threads ref = some node
 
+/-- The thread pool of `state` that the comment `c` is added to: the top-level pool for a `TopLevel`
+comment, and otherwise the pool for its version in the state of its file.  `none` for a file the
+manager does not track. -/
+def State.threadsFor? (state c : Value) : Option Value :=
+  match c.field? "location" with
+  | some (.ind "CommentLocation" "TopLevel" []) =>
+    (state.field? "commentManager").bind (·.field? "topLevelThreads")
+  | some (.ind "CommentLocation" "FileLocation" [loc]) =>
+    match state.field? "fileManager", loc.field? "fileRef" with
+    | some fm, some fileRef =>
+      match fm.field? "state" with
+      | some (.hashmap kvs) =>
+        match KeyValues.lookup? kvs fileRef, loc.field? "version" with
+        | some (some fs), some (.ind "FileVersion" "Base" []) => fs.field? "baseThreads"
+        | some (some fs), some (.ind "FileVersion" "Current" []) => fs.field? "currentThreads"
+        | _, _ => none
+      | _ => none
+    | _, _ => none
+  | _ => none
+
+/-- What a `State` value has to be: well typed, with a well-formed comment manager and thread pools,
+and a comment being edited that can be added to its pool. -/
+structure State.WellFormed (td : TypeDecls) (state : Value) : Prop where
+  hasType : state.HasType td (.struct "State")
+  commentManager : ∀ cm, state.field? "commentManager" = some cm → CommentManager.WellFormed td cm
+  /-- The top-level thread pool is well formed. -/
+  topLevel : ∀ cm t, state.field? "commentManager" = some cm →
+    cm.field? "topLevelThreads" = some t → CommentThreads.WellFormed td t
+  /-- Both thread pools of every tracked file are well formed. -/
+  files : ∀ fm kvs, state.field? "fileManager" = some fm → fm.field? "state" = some (.hashmap kvs) →
+    ∀ p ∈ kvs, ∀ t, p.2.field? "baseThreads" = some t ∨ p.2.field? "currentThreads" = some t →
+      CommentThreads.WellFormed td t
+  /-- A reply being edited replies to a comment registered in its pool: what keeps
+  `CommentThreads.addComment` off its `unreachable`s. -/
+  parentRegistered : ∀ c t pid, state.field? "commentBeingEdited" = some (.option (some c)) →
+    State.threadsFor? state c = some t → c.field? "parent" = some (.option (some pid)) →
+    ∃ ref, CommentThreads.serverRef? t pid = some ref
+  /-- Adding a registered ref again would overwrite its node, or record it twice as a root. -/
+  editedFresh : ∀ c t ref, state.field? "commentBeingEdited" = some (.option (some c)) →
+    State.threadsFor? state c = some t → c.field? "ref" = some ref →
+    CommentThreads.node? t ref = none ∧
+      ∀ kvs, t.field? "locationRoots" = some (.hashmap kvs) → ref ∉ KeyValues.listItems kvs
+
 /-- A rank function decreasing across every descent is enough to witness `childEdgeWf`: every future
 construction proof will have a rank in hand rather than a `WellFounded` already assembled. -/
 theorem CommentThreads.wellFounded_childEdge_of_rank {threads : Value} (rank : Value → Nat)

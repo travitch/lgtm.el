@@ -708,12 +708,228 @@ theorem CommentThreads.addComment.not_stuck {td : TypeDecls} {gs : Globals}
               (.varRef (by yields_lookup)) (.structGet (.varRef (by yields_lookup)) hrefF) herases)
             (.cons "locationRoots" (.structGet (.varRef (by yields_lookup)) hrF) .nil)))))
 
+/-- A node is read out of a pool exactly where its map models one. -/
+theorem CommentThreads.node?_iff_models {td : TypeDecls} {threads : Value} {nodes : KeyValues}
+    {fn : Value → Option Value} (hd : Model.DeclaresTypes td)
+    (hF : threads.field? "commentTreeNodes" = some (.hashmap nodes))
+    (hn : KeyValues.Models td (.struct "CommentRef") (.struct "CommentThread") nodes fn)
+    (r n : Value) :
+    CommentThreads.node? threads r = some n ↔ r.HasType td (.struct "CommentRef") ∧ fn r = some n := by
+  simp only [CommentThreads.node?, Value.lookupField?, hF]
+  constructor
+  · intro h
+    have hl : KeyValues.lookup? nodes r = some (some n) := by
+      simpa [Option.join_eq_some_iff] using h
+    have hr := KeyValues.keyHasType_of_lookup? (CommentRef.eq_of_beq? hd) hn.keys hl
+    rw [hn.lookup r hr] at hl
+    exact ⟨hr, Option.some.inj hl⟩
+  · rintro ⟨hr, hf⟩
+    rw [hn.lookup r hr, hf]
+    rfl
+
+/-- And a server id's ref out of its map. -/
+theorem CommentThreads.serverRef?_iff_models {td : TypeDecls} {threads : Value} {sids : KeyValues}
+    {fs : Value → Option Value} (hd : Model.DeclaresTypes td)
+    (hF : threads.field? "serverCommentIds" = some (.hashmap sids))
+    (hs : KeyValues.Models td (.struct "ServerId") (.struct "CommentRef") sids fs)
+    (s r : Value) :
+    CommentThreads.serverRef? threads s = some r ↔ s.HasType td (.struct "ServerId") ∧ fs s = some r := by
+  simp only [CommentThreads.serverRef?, Value.lookupField?, hF]
+  constructor
+  · intro h
+    have hl : KeyValues.lookup? sids s = some (some r) := by
+      simpa [Option.join_eq_some_iff] using h
+    have hsTy := KeyValues.keyHasType_of_lookup? (ServerId.eq_of_beq? hd) hs.keys hl
+    rw [hs.lookup s hsTy] at hl
+    exact ⟨hsTy, Option.some.inj hl⟩
+  · rintro ⟨hsTy, hf⟩
+    rw [hs.lookup s hsTy, hf]
+    rfl
+
+/-- Putting a fresh ref on the front of the bucket a lookup found keeps the roots duplicate-free. -/
+theorem KeyValues.listItems_put_cons_nodup {roots rootsE : KeyValues} {loc ref : Value}
+    {existing : List Value} (herase : KeyValues.erase? roots loc = some rootsE)
+    (hex : existing = [] ∨ KeyValues.lookup? roots loc = some (some (.list existing)))
+    (hnd : (KeyValues.listItems roots).Nodup) (hfresh : ref ∉ KeyValues.listItems roots) :
+    (KeyValues.listItems ((loc, .list (ref :: existing)) :: rootsE)).Nodup := by
+  obtain ⟨dropped, hperm, -, hkeep⟩ := KeyValues.erase?_perm herase
+  have hpermI : List.Perm (KeyValues.listItems roots)
+      (KeyValues.listItems rootsE ++ KeyValues.listItems dropped) := by
+    unfold KeyValues.listItems
+    rw [← List.flatMap_append]
+    exact (hperm.flatMap_right _).symm
+  -- what is kept, with the bucket found, is a sublist of the old items up to order
+  have hsub : List.Sublist (KeyValues.listItems rootsE ++ existing)
+      (KeyValues.listItems rootsE ++ KeyValues.listItems dropped) := by
+    rcases hex with rfl | hl
+    · simp
+    · obtain ⟨k', hmem, hb⟩ := KeyValues.beq_of_lookup? hl
+      have hmem' := hperm.symm.mem_iff.mp hmem
+      rcases List.mem_append.mp hmem' with h | h
+      · cases (hkeep _ h).symm.trans hb
+      · obtain ⟨d1, d2, rfl⟩ := List.append_of_mem h
+        refine List.Sublist.append (List.Sublist.refl _) ?_
+        simp only [KeyValues.listItems, List.flatMap_append, List.flatMap_cons]
+        exact (List.sublist_append_left _ _).trans (List.sublist_append_right _ _)
+  have hnd' := (hsub.nodup (hpermI.nodup hnd))
+  have hfresh' : ref ∉ KeyValues.listItems rootsE ++ existing := fun h =>
+    hfresh (hpermI.symm.mem_iff.mp (hsub.subset h))
+  simp only [KeyValues.listItems, List.flatMap_cons]
+  refine List.nodup_cons.mpr ⟨fun h => hfresh' ?_, ?_⟩
+  · exact List.perm_append_comm.mem_iff.mp h
+  · exact (List.perm_append_comm.nodup_iff).mp hnd'
+
+/-- A pool that gains only a childless node at a fresh `ref`, with `ref` added as a child of at most
+the node at `pref?`, is well formed if the old one was. -/
+theorem CommentThreads.WellFormed.extend {td : TypeDecls} {T T' ref : Value} {pref? : Option Value}
+    (hWF : CommentThreads.WellFormed td T)
+    (hTy : T'.HasType td (.struct "CommentThreads"))
+    (hFresh : CommentThreads.node? T ref = none)
+    (hLeaf : CommentThreads.node? T' ref = some (nodeValue ref []))
+    (hOld : ∀ r n, CommentThreads.node? T r = some n → ∃ n', CommentThreads.node? T' r = some n')
+    (hNew : ∀ r n', CommentThreads.node? T' r = some n' → r ≠ ref →
+      ∃ n chs, CommentThreads.node? T r = some n ∧ n'.field? "value" = n.field? "value" ∧
+        n.field? "children" = some (.list chs) ∧
+        (n'.field? "children" = some (.list chs) ∨
+          (pref? = some r ∧ n'.field? "children" = some (.list (ref :: chs)))))
+    (hRoots : ∀ kvs, T'.field? "locationRoots" = some (.hashmap kvs) →
+      (KeyValues.listItems kvs).Nodup)
+    (hSids : ∀ s r, CommentThreads.serverRef? T' s = some r →
+      r = ref ∨ CommentThreads.serverRef? T s = some r) :
+    CommentThreads.WellFormed td T' := by
+  have hLeafV : (nodeValue ref []).field? "value" = some ref := by
+    simp [nodeValue, Value.field?, List.lookup]
+  have hLeafC : (nodeValue ref []).field? "children" = some (.list []) := by
+    simp [nodeValue, Value.field?, List.lookup]
+  -- a child of a node of the new pool is an old child of the old node, or `ref` under `pref?`
+  have hmem : ∀ r n' chs' c, CommentThreads.node? T' r = some n' →
+      n'.field? "children" = some (.list chs') → c ∈ chs' →
+      ∃ n chs, CommentThreads.node? T r = some n ∧ n.field? "children" = some (.list chs) ∧
+        (c ∈ chs ∨ (pref? = some r ∧ c = ref)) := by
+    intro r n' chs' c hn' hch hc
+    by_cases hr : r = ref
+    · subst hr
+      rw [hLeaf] at hn'
+      cases hn'
+      rw [hLeafC] at hch
+      cases hch
+      cases hc
+    · obtain ⟨n, chs, hn, -, hchs, hor⟩ := hNew r n' hn' hr
+      refine ⟨n, chs, hn, hchs, ?_⟩
+      rcases hor with h | ⟨hp, h⟩
+      · rw [hch] at h
+        cases h
+        exact .inl hc
+      · rw [hch] at h
+        cases h
+        rcases List.mem_cons.mp hc with rfl | hc
+        · exact .inr ⟨hp, rfl⟩
+        · exact .inl hc
+  have hRootKey : ∀ r n', CommentThreads.node? T' r = some n' → n'.field? "value" = some r := by
+    intro r n' hn'
+    by_cases hr : r = ref
+    · subst hr
+      rw [hLeaf] at hn'
+      cases hn'
+      exact hLeafV
+    · obtain ⟨n, _, hn, hv, -⟩ := hNew r n' hn' hr
+      rw [hv]
+      exact hWF.rootMatchesKey r n hn
+  -- an old child is never `ref`, which has no old node
+  have hOldChild : ∀ r n chs, CommentThreads.node? T r = some n →
+      n.field? "children" = some (.list chs) → ref ∉ chs := by
+    intro r n chs hn hchs hc
+    obtain ⟨m, hm⟩ := hWF.childrenRegistered r n chs ref hn hchs hc
+    rw [hFresh] at hm
+    cases hm
+  have hLeafAcc : Acc (CommentThreads.ChildEdge T') (nodeValue ref []) := by
+    constructor
+    rintro y ⟨pr, chs, cr, hpr, hch, hcr, -⟩
+    rw [hLeafC] at hch
+    cases hch
+    cases hcr
+  have hAcc : ∀ n, Acc (CommentThreads.ChildEdge T) n → ∀ r n', CommentThreads.node? T r = some n →
+      CommentThreads.node? T' r = some n' → Acc (CommentThreads.ChildEdge T') n' := by
+    intro n hacc
+    induction hacc with
+    | intro n _ ih =>
+      intro r n' hn hn'
+      constructor
+      rintro y ⟨pr, chs', cr, hpr, hch, hcr, hy⟩
+      obtain rfl : pr = r := by
+        have h1 := hRootKey pr n' hpr
+        rw [hRootKey r n' hn'] at h1
+        exact (Option.some.inj h1).symm
+      obtain ⟨n0, chs, hn0, hchs, hc | ⟨-, rfl⟩⟩ := hmem pr n' chs' cr hpr hch hcr
+      · rw [hn] at hn0
+        cases hn0
+        obtain ⟨m, hm⟩ := hWF.childrenRegistered pr n chs cr hn hchs hc
+        exact ih m ⟨pr, chs, cr, hn, hchs, hc, hm⟩ cr y hm hy
+      · rw [hLeaf] at hy
+        cases hy
+        exact hLeafAcc
+  refine ⟨hTy, hRootKey, fun r n' chs' c hn' hch hc => ?_, ⟨fun x => Acc.intro x fun y hy => ?_⟩,
+    fun r n' chs' hn' hch => ?_, ?_, hRoots, fun s r hs => ?_⟩
+  · -- childrenRegistered
+    obtain ⟨n, chs, hn, hchs, hc | ⟨-, rfl⟩⟩ := hmem r n' chs' c hn' hch hc
+    · obtain ⟨m, hm⟩ := hWF.childrenRegistered r n chs c hn hchs hc
+      exact hOld c m hm
+    · exact ⟨_, hLeaf⟩
+  · -- childEdgeWf
+    obtain ⟨pr, chs', cr, hpr, hch, hcr, hy'⟩ := hy
+    by_cases hr : pr = ref
+    · subst hr
+      rw [hLeaf] at hpr
+      cases hpr
+      rw [hLeafC] at hch
+      cases hch
+      cases hcr
+    · obtain ⟨n, -, hn, -⟩ := hNew pr x hpr hr
+      exact (hAcc n (hWF.childEdgeWf.apply n) pr x hn hpr).inv ⟨pr, chs', cr, hpr, hch, hcr, hy'⟩
+  · -- childrenNodup
+    by_cases hr : r = ref
+    · subst hr
+      rw [hLeaf] at hn'
+      cases hn'
+      rw [hLeafC] at hch
+      cases hch
+      exact List.nodup_nil
+    · obtain ⟨n, chs, hn, -, hchs, hor⟩ := hNew r n' hn' hr
+      have hnd := hWF.childrenNodup r n chs hn hchs
+      rcases hor with h | ⟨-, h⟩
+      · rw [hch] at h
+        cases h
+        exact hnd
+      · rw [hch] at h
+        cases h
+        exact List.nodup_cons.mpr ⟨hOldChild r n chs hn hchs, hnd⟩
+  · -- uniqueParent
+    intro r₁ n₁ chs₁ r₂ n₂ chs₂ c h₁ hch₁ hc₁ h₂ hch₂ hc₂
+    obtain ⟨m₁, os₁, hm₁, hos₁, ho₁⟩ := hmem _ _ _ _ h₁ hch₁ hc₁
+    obtain ⟨m₂, os₂, hm₂, hos₂, ho₂⟩ := hmem _ _ _ _ h₂ hch₂ hc₂
+    rcases ho₁ with ho₁ | ⟨hp₁, rfl⟩ <;> rcases ho₂ with ho₂ | ⟨hp₂, hc⟩
+    · exact hWF.uniqueParent r₁ m₁ os₁ r₂ m₂ os₂ c hm₁ hos₁ ho₁ hm₂ hos₂ ho₂
+    · exact absurd (hc ▸ ho₁) (hOldChild _ _ _ hm₁ hos₁)
+    · exact absurd ho₂ (hOldChild _ _ _ hm₂ hos₂)
+    · exact Option.some.inj (hp₁.symm.trans hp₂)
+  · -- serverIdsRegistered
+    rcases hSids s r hs with rfl | hs
+    · exact ⟨_, hLeaf⟩
+    · obtain ⟨n, hn⟩ := hWF.serverIdsRegistered s r hs
+      exact hOld r n hn
+
+/-- `comment` is new to `threads`: its ref has no node and is no thread root. -/
+def CommentThreads.Fresh (threads comment : Value) : Prop :=
+  ∀ ref, comment.field? "ref" = some ref → CommentThreads.node? threads ref = none ∧
+    ∀ kvs, threads.field? "locationRoots" = some (.hashmap kvs) → ref ∉ KeyValues.listItems kvs
+
 /-- A call to `addComment` has a value: a well-formed pool, a comment with a server id, and — for a
-reply — a parent whose server id the pool has registered.
+reply — a parent whose server id the pool has registered.  The value is a well-formed pool when the
+comment is new to it.
 
 `hBackendId` rules out the first `unreachable`, `hParent` the second, and
 `hThreadsWF.serverIdsRegistered` the third. -/
-theorem CommentThreads.addComment.apply_exists {td : TypeDecls} {gs : Globals}
+theorem CommentThreads.addComment.apply_wellFormed {td : TypeDecls} {gs : Globals}
     {threads comment sid : Value}
     (hDeclares : Model.Declares td gs)
     (hThreadsWF : CommentThreads.WellFormed td threads)
@@ -721,7 +937,8 @@ theorem CommentThreads.addComment.apply_exists {td : TypeDecls} {gs : Globals}
     (hBackendId : comment.field? "backendId" = some (.option (some sid)))
     (hParent : ∀ pid, comment.field? "parent" = some (.option (some pid)) →
       ∃ ref, CommentThreads.serverRef? threads pid = some ref) :
-    ∃ v, CommentThreads.addComment.Apply td gs [threads, comment] v := by
+    ∃ v, CommentThreads.addComment.Apply td gs [threads, comment] v ∧
+      (CommentThreads.Fresh threads comment → CommentThreads.WellFormed td v) := by
   have hd := hDeclares.toDeclaresTypes
   have hargs : ArgsHaveType td CommentThreads.addComment.parameters [threads, comment] :=
     .cons "commentThreads" hThreadsWF.hasType (.cons "comment" hComment .nil)
@@ -732,9 +949,80 @@ theorem CommentThreads.addComment.apply_exists {td : TypeDecls} {gs : Globals}
   obtain ⟨loc, -, hlocTy, hlocApply⟩ := CommentLocation.asThreadLocation.apply_exists hDeclares hlocvTy
   have hsidTy := Comment.hasType_backendId hd hComment hBackendId
   have hnodeTy := nodeValue_hasType (children := []) hd hrefTy (by simp)
-  obtain ⟨nodes1, _, herase1, hnodes1, -, -⟩ := hnodes.put hd.keyTyCommentRef hrefTy hnodeTy
-  obtain ⟨sids1, -, herases, -⟩ := hsids.put hd.keyTyServerId hsidTy hrefTy
-  obtain ⟨rootsE, hrerase, -⟩ := KeyValues.erase?_of_keyTy hd.keyTyThreadLocation hroots.keys hlocTy
+  obtain ⟨nodes1, fn1, herase1, hnodes1, hfn1ref, hfn1⟩ :=
+    hnodes.put hd.keyTyCommentRef hrefTy hnodeTy
+  obtain ⟨sids1, fs1, herases, hsids1, hfs1sid, hfs1⟩ := hsids.put hd.keyTyServerId hsidTy hrefTy
+  obtain ⟨rootsE, hrerase, hrmem, -⟩ :=
+    KeyValues.erase?_of_keyTy hd.keyTyThreadLocation hroots.keys hlocTy
+  -- the pool the body builds, read off its three maps
+  have hnL : fvs.lookup "commentTreeNodes" = some (.hashmap nodes) := hnF
+  have hsL : fvs.lookup "serverCommentIds" = some (.hashmap sids) := hsF
+  have hrL : fvs.lookup "locationRoots" = some (.hashmap roots) := hrF
+  have hTyOf : ∀ N S R,
+      (Value.hashmap N).HasType td (.hashmap (.struct "CommentRef") (.struct "CommentThread")) →
+      (Value.hashmap S).HasType td (.hashmap (.struct "ServerId") (.struct "CommentRef")) →
+      (Value.hashmap R).HasType td (.hashmap (.ind "ThreadLocation") (.list (.struct "CommentRef"))) →
+      (Value.struct "CommentThreads" (FieldValues.update fvs [("commentTreeNodes", .hashmap N),
+        ("serverCommentIds", .hashmap S), ("locationRoots", .hashmap R)])).HasType td
+        (.struct "CommentThreads") := by
+    intro N S R hN hS hR
+    refine Value.hasType_struct_update hd.commentThreads hThreadsWF.hasType fun f t w hft hw => ?_
+    by_cases h1 : f = "commentTreeNodes"
+    · subst h1
+      simp [List.lookup] at hw
+      subst hw
+      simp [CommentThreads] at hft
+      subst hft
+      exact hN
+    by_cases h2 : f = "serverCommentIds"
+    · subst h2
+      simp [List.lookup] at hw
+      subst hw
+      simp [CommentThreads, List.lookup] at hft
+      subst hft
+      exact hS
+    by_cases h3 : f = "locationRoots"
+    · subst h3
+      simp [List.lookup] at hw
+      subst hw
+      simp [CommentThreads, List.lookup] at hft
+      subst hft
+      exact hR
+    have h1' : (f == "commentTreeNodes") = false := by simpa using h1
+    have h2' : (f == "serverCommentIds") = false := by simpa using h2
+    have h3' : (f == "locationRoots") = false := by simpa using h3
+    simp [List.lookup, h1', h2', h3'] at hw
+  have hOldNode := CommentThreads.node?_iff_models hd hnF hnodes
+  have hOldSid := CommentThreads.serverRef?_iff_models hd hsF hsids
+  have hFieldsOf : ∀ N S R, (Value.struct "CommentThreads" (FieldValues.update fvs
+      [("commentTreeNodes", .hashmap N), ("serverCommentIds", .hashmap S),
+        ("locationRoots", .hashmap R)])).field? "commentTreeNodes" = some (.hashmap N) ∧
+      (Value.struct "CommentThreads" (FieldValues.update fvs
+      [("commentTreeNodes", .hashmap N), ("serverCommentIds", .hashmap S),
+        ("locationRoots", .hashmap R)])).field? "serverCommentIds" = some (.hashmap S) ∧
+      (Value.struct "CommentThreads" (FieldValues.update fvs
+      [("commentTreeNodes", .hashmap N), ("serverCommentIds", .hashmap S),
+        ("locationRoots", .hashmap R)])).field? "locationRoots" = some (.hashmap R) := by
+    intro N S R
+    simp [Value.field?, List.lookup, hnL, hsL, hrL]
+  -- the new server ids resolve to the comment's ref or as they did
+  have hSidsOf : ∀ T', T'.field? "serverCommentIds" = some (.hashmap ((sid, ref) :: sids1)) →
+      ∀ s r, CommentThreads.serverRef? T' s = some r →
+        r = ref ∨ CommentThreads.serverRef? (.struct "CommentThreads" fvs) s = some r := by
+    intro T' hF s r h
+    obtain ⟨hsTy, hf⟩ := (CommentThreads.serverRef?_iff_models hd hF hsids1 s r).mp h
+    by_cases hs : s = sid
+    · subst hs
+      exact .inl (Option.some.inj (hf.symm.trans hfs1sid))
+    · exact .inr ((hOldSid s r).mpr ⟨hsTy, (hfs1 s hs) ▸ hf⟩)
+  -- an old node's children, as a list
+  have hChildren : ∀ r n, (KeyValues.lookup? nodes r).join = some n → r.HasType td (.struct "CommentRef") →
+      ∃ chs, n.field? "children" = some (.list chs) := by
+    intro r n hn hr
+    obtain ⟨chv, hch, hchTy⟩ := Value.hasType_field (hnodes.valueHasType hr hn) hd.commentThread
+      (f := "children") (t := .list (.struct "CommentRef")) rfl
+    obtain ⟨chs, rfl, -⟩ := Value.eq_list_of_hasType hchTy
+    exact ⟨chs, hch⟩
   rcases Comment.parent_cases hd hComment with hparentF | ⟨pid, hparentF⟩
   · -- a root comment: its ref goes on the front of the bucket at its location
     obtain ⟨existing, hold⟩ : ∃ existing, (existing = [] ∧
@@ -749,7 +1037,7 @@ theorem CommentThreads.addComment.apply_exists {td : TypeDecls} {gs : Globals}
       [("commentTreeNodes", .hashmap ((ref, nodeValue ref []) :: nodes1)),
         ("serverCommentIds", .hashmap ((sid, ref) :: sids1)),
         ("locationRoots", .hashmap ((loc, .list (ref :: existing)) :: rootsE))]),
-      .EApply _ hargs ?_⟩
+      .EApply _ hargs ?_, fun hFresh => ?_⟩
     show Eval.Yields td _ (.let_ _ _ _) _
     refine .let_ (.structNew (.cons "value" (.structGet (.varRef (by yields_lookup)) hrefF)
       (.cons "children" .lnil .nil))) ?_
@@ -779,6 +1067,52 @@ theorem CommentThreads.addComment.apply_exists {td : TypeDecls} {gs : Globals}
             (.hashmapPut (.structGet (.varRef (by yields_lookup)) hsF)
               (.varRef (by yields_lookup)) (.structGet (.varRef (by yields_lookup)) hrefF) herases)
             (.cons "locationRoots" (.varRef (by yields_lookup)) .nil)))
+    · -- a new root: a childless node, a server id, and the ref on the front of its bucket
+      obtain ⟨hfresh, hrfresh⟩ := hFresh ref hrefF
+      obtain ⟨hNF, hSF, hRF⟩ := hFieldsOf ((ref, nodeValue ref []) :: nodes1)
+        ((sid, ref) :: sids1) ((loc, .list (ref :: existing)) :: rootsE)
+      have hNewNode := CommentThreads.node?_iff_models hd hNF hnodes1
+      have hexTy : ∀ w ∈ existing, w.HasType td (.struct "CommentRef") := by
+        rcases hold with ⟨rfl, -⟩ | hfr
+        · simp
+        · obtain ⟨vs, hvs, hall⟩ := Value.eq_list_of_hasType (hroots.valueHasType hlocTy hfr)
+          cases hvs
+          exact hall
+      have hrootsTy : (Value.hashmap ((loc, .list (ref :: existing)) :: rootsE)).HasType td
+          (.hashmap (.ind "ThreadLocation") (.list (.struct "CommentRef"))) := by
+        refine .hashmap (fun p hp => ?_) (fun p hp => ?_)
+        · rcases List.mem_cons.mp hp with rfl | hp
+          · exact hlocTy
+          · exact hroots.keys p (hrmem p hp)
+        · rcases List.mem_cons.mp hp with rfl | hp
+          · exact .list fun w hw => by
+              rcases List.mem_cons.mp hw with rfl | hw
+              · exact hrefTy
+              · exact hexTy w hw
+          · exact hroots.values p (hrmem p hp)
+      refine CommentThreads.WellFormed.extend (pref? := none) hThreadsWF
+        (hTyOf _ _ _ hnodes1.hashmapHasType hsids1.hashmapHasType hrootsTy) hfresh
+        ((hNewNode _ _).mpr ⟨hrefTy, hfn1ref⟩) ?_ ?_ ?_ (hSidsOf _ hSF)
+      · intro r n h
+        obtain ⟨hrT, hf0⟩ := (hOldNode r n).mp h
+        have hne : r ≠ ref := by
+          rintro rfl
+          rw [hfresh] at h
+          cases h
+        exact ⟨n, (hNewNode r n).mpr ⟨hrT, (hfn1 r hne).trans hf0⟩⟩
+      · intro r n' h hne
+        obtain ⟨hrT, hf1⟩ := (hNewNode r n').mp h
+        have hf0 : (KeyValues.lookup? nodes r).join = some n' := (hfn1 r hne).symm.trans hf1
+        obtain ⟨chs, hchs⟩ := hChildren r n' hf0 hrT
+        exact ⟨n', chs, (hOldNode r n').mpr ⟨hrT, hf0⟩, rfl, hchs, .inl hchs⟩
+      · intro kvs hk
+        rw [hRF] at hk
+        cases hk
+        refine KeyValues.listItems_put_cons_nodup hrerase ?_ (hThreadsWF.rootsNodup roots hrF)
+          (hrfresh roots hrF)
+        rcases hold with ⟨rfl, -⟩ | hfr
+        · exact .inl rfl
+        · exact .inr (by simpa [Option.join_eq_some_iff] using hfr)
   · -- a reply: the parent's server id is registered, and its ref has a node
     have hpidTy := Comment.hasType_parent hd hComment hparentF
     obtain ⟨pref, hpref⟩ := hParent pid hparentF
@@ -789,17 +1123,64 @@ theorem CommentThreads.addComment.apply_exists {td : TypeDecls} {gs : Globals}
       simpa [CommentThreads.node?, Value.lookupField?, hnF] using hpnode
     have hprefTy : pref.HasType td (.struct "CommentRef") := hsids.valueHasType hpidTy hfs
     have hpnodeTy : pnode.HasType td (.struct "CommentThread") := hnodes.valueHasType hprefTy hfn
-    obtain ⟨pv, hpv, -⟩ := Value.hasType_field hpnodeTy hd.commentThread
+    obtain ⟨pv, hpv, hpvTy⟩ := Value.hasType_field hpnodeTy hd.commentThread
       (f := "value") (t := .struct "CommentRef") rfl
     obtain ⟨chv, hch, hchTy⟩ := Value.hasType_field hpnodeTy hd.commentThread
       (f := "children") (t := .list (.struct "CommentRef")) rfl
-    obtain ⟨chs, rfl, -⟩ := Value.eq_list_of_hasType hchTy
-    obtain ⟨nodes2, herase2, -⟩ := KeyValues.erase?_of_keyTy hd.keyTyCommentRef hnodes1.keys hprefTy
+    obtain ⟨chs, rfl, hchsTy⟩ := Value.eq_list_of_hasType hchTy
+    have hpnewTy := nodeValue_hasType (children := ref :: chs) hd hpvTy fun w hw => by
+      rcases List.mem_cons.mp hw with rfl | hw
+      · exact hrefTy
+      · exact hchsTy w hw
+    obtain ⟨nodes2, fn2, herase2, hnodes2, hfn2p, hfn2⟩ :=
+      hnodes1.put hd.keyTyCommentRef hprefTy hpnewTy
     refine ⟨.struct "CommentThreads" (FieldValues.update fvs
       [("commentTreeNodes", .hashmap ((pref, nodeValue pv (ref :: chs)) :: nodes2)),
         ("serverCommentIds", .hashmap ((sid, ref) :: sids1)),
         ("locationRoots", .hashmap roots)]),
-      .EApply _ hargs ?_⟩
+      .EApply _ hargs ?_, fun hFresh => ?_⟩
+    rotate_left
+    · -- a reply: a childless node, a server id, and the ref on the front of its parent's children
+      obtain ⟨hfresh, -⟩ := hFresh ref hrefF
+      have hpne : pref ≠ ref := by
+        rintro rfl
+        rw [hfresh] at hpnode
+        cases hpnode
+      obtain ⟨hNF, hSF, hRF⟩ := hFieldsOf ((pref, nodeValue pv (ref :: chs)) :: nodes2)
+        ((sid, ref) :: sids1) roots
+      have hNewNode := CommentThreads.node?_iff_models hd hNF hnodes2
+      have hfn2ref : fn2 ref = some (nodeValue ref []) := (hfn2 ref (Ne.symm hpne)).trans hfn1ref
+      refine CommentThreads.WellFormed.extend (pref? := some pref) hThreadsWF
+        (hTyOf _ _ _ hnodes2.hashmapHasType hsids1.hashmapHasType hroots.hashmapHasType) hfresh
+        ((hNewNode _ _).mpr ⟨hrefTy, hfn2ref⟩) ?_ ?_ ?_ (hSidsOf _ hSF)
+      · intro r n h
+        obtain ⟨hrT, hf0⟩ := (hOldNode r n).mp h
+        by_cases hr : r = pref
+        · subst hr
+          exact ⟨_, (hNewNode _ _).mpr ⟨hrT, hfn2p⟩⟩
+        · have hne : r ≠ ref := by
+            rintro rfl
+            rw [hfresh] at h
+            cases h
+          exact ⟨n, (hNewNode r n).mpr ⟨hrT, (hfn2 r hr).trans ((hfn1 r hne).trans hf0)⟩⟩
+      · intro r n' h hne
+        obtain ⟨hrT, hf2⟩ := (hNewNode r n').mp h
+        by_cases hr : r = pref
+        · subst hr
+          rw [hfn2p] at hf2
+          cases hf2
+          refine ⟨pnode, chs, hpnode, ?_, hch, .inr ⟨rfl, ?_⟩⟩
+          · rw [hpv]
+            simp [nodeValue, Value.field?, List.lookup]
+          · simp [nodeValue, Value.field?, List.lookup]
+        · have hf0 : (KeyValues.lookup? nodes r).join = some n' :=
+            (hfn1 r hne).symm.trans ((hfn2 r hr).symm.trans hf2)
+          obtain ⟨chs', hchs⟩ := hChildren r n' hf0 hrT
+          exact ⟨n', chs', (hOldNode r n').mpr ⟨hrT, hf0⟩, rfl, hchs, .inl hchs⟩
+      · intro kvs hk
+        rw [hRF] at hk
+        cases hk
+        exact hThreadsWF.rootsNodup roots hrF
     show Eval.Yields td _ (.let_ _ _ _) _
     refine .let_ (.structNew (.cons "value" (.structGet (.varRef (by yields_lookup)) hrefF)
       (.cons "children" .lnil .nil))) ?_
@@ -830,6 +1211,37 @@ theorem CommentThreads.addComment.apply_exists {td : TypeDecls} {gs : Globals}
           (.hashmapPut (.structGet (.varRef (by yields_lookup)) hsF)
             (.varRef (by yields_lookup)) (.structGet (.varRef (by yields_lookup)) hrefF) herases)
           (.cons "locationRoots" (.structGet (.varRef (by yields_lookup)) hrF) .nil)))
+
+/-- A call to `addComment` has a value, under `apply_wellFormed`'s hypotheses. -/
+theorem CommentThreads.addComment.apply_exists {td : TypeDecls} {gs : Globals}
+    {threads comment sid : Value}
+    (hDeclares : Model.Declares td gs)
+    (hThreadsWF : CommentThreads.WellFormed td threads)
+    (hComment : comment.HasType td (.struct "Comment"))
+    (hBackendId : comment.field? "backendId" = some (.option (some sid)))
+    (hParent : ∀ pid, comment.field? "parent" = some (.option (some pid)) →
+      ∃ ref, CommentThreads.serverRef? threads pid = some ref) :
+    ∃ v, CommentThreads.addComment.Apply td gs [threads, comment] v :=
+  let ⟨v, h, _⟩ := CommentThreads.addComment.apply_wellFormed hDeclares hThreadsWF hComment
+    hBackendId hParent
+  ⟨v, h⟩
+
+/-- Adding a comment new to a well-formed pool gives a well-formed pool. -/
+theorem CommentThreads.addComment.wellFormed {td : TypeDecls} {gs : Globals}
+    {threads comment sid v : Value}
+    (hDeclares : Model.Declares td gs)
+    (hThreadsWF : CommentThreads.WellFormed td threads)
+    (hComment : comment.HasType td (.struct "Comment"))
+    (hBackendId : comment.field? "backendId" = some (.option (some sid)))
+    (hParent : ∀ pid, comment.field? "parent" = some (.option (some pid)) →
+      ∃ ref, CommentThreads.serverRef? threads pid = some ref)
+    (hFresh : CommentThreads.Fresh threads comment)
+    (h : CommentThreads.addComment.Apply td gs [threads, comment] v) :
+    CommentThreads.WellFormed td v := by
+  obtain ⟨v', h', hwf⟩ := CommentThreads.addComment.apply_wellFormed hDeclares hThreadsWF hComment
+    hBackendId hParent
+  rw [h.unique h']
+  exact hwf hFresh
 
 /-- `addComment` never goes wrong and always answers, under `apply_exists`'s hypotheses. -/
 theorem CommentThreads.addComment.progress {td : TypeDecls} {gs : Globals}

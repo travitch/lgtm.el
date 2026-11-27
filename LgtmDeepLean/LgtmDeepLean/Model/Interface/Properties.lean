@@ -308,40 +308,6 @@ theorem completeCommentWithContent.finalizeFileScoped.not_stuck {td : TypeDecls}
                   (.cons "commentManager" (.varRef (by yields_lookup))
                     (.cons "fileManager" (.varRef (by yields_lookup)) .nil)))))))))
 
-/-- The thread pool of `state` that `completeCommentWithContent` adds the comment `c` to: the
-top-level pool for a `TopLevel` comment, and otherwise the pool for its version in the state of its
-file.  `none` where the body answers an error instead (a file the manager does not track). -/
-def State.threadsFor? (state c : Value) : Option Value :=
-  match c.field? "location" with
-  | some (.ind "CommentLocation" "TopLevel" []) =>
-    (state.field? "commentManager").bind (·.field? "topLevelThreads")
-  | some (.ind "CommentLocation" "FileLocation" [loc]) =>
-    match state.field? "fileManager", loc.field? "fileRef" with
-    | some fm, some fileRef =>
-      match fm.field? "state" with
-      | some (.hashmap kvs) =>
-        match KeyValues.lookup? kvs fileRef, loc.field? "version" with
-        | some (some fs), some (.ind "FileVersion" "Base" []) => fs.field? "baseThreads"
-        | some (some fs), some (.ind "FileVersion" "Current" []) => fs.field? "currentThreads"
-        | _, _ => none
-      | _ => none
-    | _, _ => none
-  | _ => none
-
-/-- The thread pools of a `State` a comment can be added to are well formed: the top-level pool, and
-both pools of every file the file manager tracks.  And the comment being edited, if it is a reply,
-replies to a comment registered in the pool it will be added to — what keeps
-`CommentThreads.addComment` off its `unreachable`s. -/
-structure State.ThreadsWellFormed (td : TypeDecls) (state : Value) : Prop where
-  topLevel : ∀ cm t, state.field? "commentManager" = some cm →
-    cm.field? "topLevelThreads" = some t → CommentThreads.WellFormed td t
-  files : ∀ fm kvs, state.field? "fileManager" = some fm → fm.field? "state" = some (.hashmap kvs) →
-    ∀ p ∈ kvs, ∀ t, p.2.field? "baseThreads" = some t ∨ p.2.field? "currentThreads" = some t →
-      CommentThreads.WellFormed td t
-  parentRegistered : ∀ c t pid, state.field? "commentBeingEdited" = some (.option (some c)) →
-    State.threadsFor? state c = some t → c.field? "parent" = some (.option (some pid)) →
-    ∃ ref, CommentThreads.serverRef? t pid = some ref
-
 /-- The configuration's `createComment` never goes wrong on a `Comment`. -/
 def State.CreateCommentNotStuck (td : TypeDecls) (state : Value) : Prop :=
   ∀ cfg f, state.field? "configuration" = some cfg → cfg.field? "createComment" = some f →
@@ -353,13 +319,13 @@ pools are well formed and the server call does not go wrong.  It may still have 
 theorem completeCommentWithContent.not_stuck {td : TypeDecls} {gs : Globals}
     {state content : Value}
     (hDeclares : Model.Declares td gs)
-    (hstate : state.HasType td (.struct "State"))
+    (hWF : State.WellFormed td state)
     (hcontent : content.HasType td .string)
-    (hThreadsWF : State.ThreadsWellFormed td state)
     (hCreate : State.CreateCommentNotStuck td state) :
     ¬Stuck td (completeCommentWithContent.callEnv gs [state, content])
       completeCommentWithContent.body := by
   have hd := hDeclares.toDeclaresTypes
+  have hstate := hWF.hasType
   obtain ⟨s, rfl⟩ := Value.hasType_string_iff.mp hcontent
   obtain ⟨cbe, hcbeF, hcbeTy⟩ := Value.hasType_field hstate hd.state
     (f := "commentBeingEdited") (t := .option (.struct "Comment")) rfl
@@ -478,7 +444,7 @@ theorem completeCommentWithContent.not_stuck {td : TypeDecls} {gs : Globals}
       obtain rfl := Eval.Yields.eq_of_args hvs hlen
         (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup)) .nil))
       exact completeCommentWithContent.finalizeTopLevel.not_stuck hDeclares hstate
-        hThreadsWF.topLevel hc2 hb2
+        hWF.topLevel hc2 hb2
     · refine Eval.not_stuck (Eval.Yields.exceptOk (Eval.ETupleNew (vs := [v, .struct "Comment"
         (FieldValues.update (FieldValues.update cfvs0 [("content", .string s)])
           [("backendId", .option (some w))])]) _ rfl ?_))
@@ -522,7 +488,7 @@ theorem completeCommentWithContent.not_stuck {td : TypeDecls} {gs : Globals}
           (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup))
             (.cons (.varRef (by yields_lookup)) .nil)))))
       exact completeCommentWithContent.finalizeFileScoped.not_stuck hDeclares hstate hc2 hb2 hl
-        hfrTy hfsTy (hThreadsWF.files _ _ hfmF hfsF _ hmem)
+        hfrTy hfsTy (hWF.files _ _ hfmF hfsF _ hmem)
     · refine Eval.not_stuck (Eval.Yields.exceptOk (Eval.ETupleNew (vs := [v, .struct "Comment"
         (FieldValues.update (FieldValues.update cfvs0 [("content", .string s)])
           [("backendId", .option (some w))])]) _ rfl ?_))
@@ -645,12 +611,12 @@ pools (including the parent of the comment being edited being registered where i
 theorem completeCommentWithContent.apply_exists {td : TypeDecls} {gs : Globals}
     {state content : Value}
     (hDeclares : Model.Declares td gs)
-    (hstate : state.HasType td (.struct "State"))
+    (hWF : State.WellFormed td state)
     (hcontent : content.HasType td .string)
-    (hThreadsWF : State.ThreadsWellFormed td state)
     (hReturns : State.CreateCommentReturns td state) :
     ∃ v, completeCommentWithContent.Apply td gs [state, content] v := by
   have hd := hDeclares.toDeclaresTypes
+  have hstate := hWF.hasType
   have hargs : ArgsHaveType td completeCommentWithContent.parameters [state, content] :=
     .cons "state0" hstate (.cons "newContent" hcontent .nil)
   suffices h : ∃ v, Eval.Yields td (completeCommentWithContent.callEnv gs [state, content])
@@ -755,8 +721,8 @@ theorem completeCommentWithContent.apply_exists {td : TypeDecls} {gs : Globals}
   rcases CommentLocation.eq_of_hasType hd.commentLocation hlocTy with rfl | ⟨l, rfl, hl⟩
   · refine Eval.Yields.exists_indMatch (.structGet (.varRef (by yields_lookup)) hlocF) rfl ?_
     obtain ⟨st, happ⟩ := completeCommentWithContent.finalizeTopLevel.apply_exists (gs := gs)
-      hDeclares hstate hThreadsWF.topLevel hc2 hb2 fun cm t pid hcm ht hp =>
-        hThreadsWF.parentRegistered _ t pid hcbeF
+      hDeclares hstate hWF.topLevel hc2 hb2 fun cm t pid hcm ht hp =>
+        hWF.parentRegistered _ t pid hcbeF
           (by simp [State.threadsFor?, hloc0F, hcm, ht]) (hparent _ hp)
     exact ⟨_, .let_ (.app_global (by yields_lookup using hDeclares.finalizeTopLevel)
         (by yields_lookup) (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup))
@@ -784,9 +750,9 @@ theorem completeCommentWithContent.apply_exists {td : TypeDecls} {gs : Globals}
       (.hashmapGet (.structGet (.structGet (.varRef (by yields_lookup)) hfmF) (by exact hfsF))
         (.varRef (by yields_lookup)) ho) ?_
     obtain ⟨st, happ⟩ := completeCommentWithContent.finalizeFileScoped.apply_exists (gs := gs)
-      hDeclares hstate hc2 hb2 hl hfrTy hfsTy (hThreadsWF.files _ _ hfmF hfsF _ hmem)
+      hDeclares hstate hc2 hb2 hl hfrTy hfsTy (hWF.files _ _ hfmF hfsF _ hmem)
       fun ver t pid hver ht hp => by
-        refine hThreadsWF.parentRegistered _ t pid hcbeF ?_ (hparent _ hp)
+        refine hWF.parentRegistered _ t pid hcbeF ?_ (hparent _ hp)
         rcases ht with ⟨rfl, ht⟩ | ⟨rfl, ht⟩ <;>
           simp [State.threadsFor?, hloc0F, hfmF, hfrF, hfsF', ho, hver, ht]
     exact ⟨_, .let_ (.app_global (by yields_lookup using hDeclares.finalizeFileScoped)
@@ -822,19 +788,539 @@ theorem completeCommentWithContent.apply_hasType_modelProgram {args : List Value
       (.except .string (.tuple [.struct "State", .struct "Comment"])) :=
   h.hasType modelProgram.wellTyped completeCommentWithContent.wellTyped
 
-/-- `completeCommentWithContent` never goes wrong and always answers, given well-formed thread pools
-and a `createComment` that always answers. -/
+/-- `completeCommentWithContent` never goes wrong and always answers, given a well-formed state and
+a `createComment` that always answers. -/
 theorem completeCommentWithContent.progress {td : TypeDecls} {gs : Globals} {state content : Value}
     (hDeclares : Model.Declares td gs)
-    (hstate : state.HasType td (.struct "State"))
+    (hWF : State.WellFormed td state)
     (hcontent : content.HasType td .string)
-    (hThreadsWF : State.ThreadsWellFormed td state)
     (hReturns : State.CreateCommentReturns td state) :
     ¬Stuck td (completeCommentWithContent.callEnv gs [state, content])
         completeCommentWithContent.body ∧
       ∃ v, completeCommentWithContent.Apply td gs [state, content] v :=
-  ⟨completeCommentWithContent.not_stuck hDeclares hstate hcontent hThreadsWF
+  ⟨completeCommentWithContent.not_stuck hDeclares hWF hcontent
       fun cfg f hcfg hf c hc => (hReturns cfg f hcfg hf c hc).callNotStuck,
-    completeCommentWithContent.apply_exists hDeclares hstate hcontent hThreadsWF hReturns⟩
+    completeCommentWithContent.apply_exists hDeclares hWF hcontent hReturns⟩
+
+/-! # What a successful `completeCommentWithContent` did -/
+
+/-- Binding a comment under its own ref keeps a manager well formed. -/
+theorem CommentManager.WellFormed.put {td : TypeDecls} {cmfvs rest : FieldValues}
+    {kvs kvs' : KeyValues} {ref c : Value} (hd : Model.DeclaresTypes td)
+    (hWF : CommentManager.WellFormed td (.struct "CommentManager" cmfvs))
+    (hcF : cmfvs.lookup "comments" = some (.hashmap kvs))
+    (hrefTy : ref.HasType td (.struct "CommentRef")) (hcref : c.field? "ref" = some ref)
+    (herase : KeyValues.erase? kvs ref = some kvs')
+    (hTy : (Value.struct "CommentManager" (FieldValues.update cmfvs
+      (("comments", .hashmap ((ref, c) :: kvs')) :: rest))).HasType td (.struct "CommentManager")) :
+    CommentManager.WellFormed td (.struct "CommentManager" (FieldValues.update cmfvs
+      (("comments", .hashmap ((ref, c) :: kvs')) :: rest))) := by
+  refine ⟨hTy, fun r c' h => ?_⟩
+  have hget : (KeyValues.lookup? ((ref, c) :: kvs') r).join = some c' := by
+    simpa [CommentManager.get?, Value.lookupField?, Value.field?, hcF, List.lookup] using h
+  obtain ⟨m, hmF, hmTy⟩ := Value.hasType_field hWF.hasType hd.commentManager
+    (f := "comments") (t := .hashmap (.struct "CommentRef") (.struct "Comment")) rfl
+  obtain rfl : m = .hashmap kvs := Option.some.inj (hmF.symm.trans hcF)
+  have hkeys : ∀ p ∈ kvs, p.1.HasType td (.struct "CommentRef") := by
+    cases hmTy with
+    | hashmap hkeys _ => exact hkeys
+  obtain ⟨kvs'', herase', hmem, hlk, hother⟩ :=
+    KeyValues.erase?_of_keyTy hd.keyTyCommentRef hkeys hrefTy
+  obtain rfl : kvs' = kvs'' := Option.some.inj (herase.symm.trans herase')
+  unfold KeyValues.lookup? at hget
+  split at hget
+  · rename_i hb
+    obtain rfl : c = c' := by simpa using hget
+    rw [← CommentRef.eq_of_beq? hd ref r hrefTy hb]
+    exact hcref
+  · have hl : KeyValues.lookup? kvs' r = some (some c') := by
+      simpa [Option.join_eq_some_iff] using hget
+    have hrTy := KeyValues.keyHasType_of_lookup? (CommentRef.eq_of_beq? hd)
+      (fun p hp => hkeys p (hmem p hp)) hl
+    have hne : ¬r = ref := by
+      rintro rfl
+      rw [hlk] at hl
+      cases hl
+    rw [hother r hrTy hne] at hl
+    exact hWF.refMatchesKey r c' (by simp [CommentManager.get?, Value.lookupField?, hmF, hl])
+  · simp at hget
+
+/-- `finalizeTopLevel` records the comment in the manager, adds it to the top-level pool, and clears
+the comment being edited. -/
+theorem completeCommentWithContent.finalizeTopLevel.apply_inv {td : TypeDecls} {gs : Globals}
+    {state comment s : Value}
+    (hDeclares : Model.Declares td gs)
+    (h : completeCommentWithContent.finalizeTopLevel.Apply td gs [state, comment] s) :
+    state.HasType td (.struct "State") ∧ comment.HasType td (.struct "Comment") ∧
+    ∃ sfvs cmfvs kvs ref kvs' tl tl', state = .struct "State" sfvs ∧
+      state.field? "commentManager" = some (.struct "CommentManager" cmfvs) ∧
+      cmfvs.lookup "comments" = some (.hashmap kvs) ∧ cmfvs.lookup "topLevelThreads" = some tl ∧
+      comment.field? "ref" = some ref ∧ ref.HasType td (.struct "CommentRef") ∧
+      KeyValues.erase? kvs ref = some kvs' ∧
+      CommentThreads.addComment.Apply td gs [tl, comment] tl' ∧
+      s = .struct "State" (FieldValues.update sfvs
+        [("commentBeingEdited", .option none),
+          ("commentManager", .struct "CommentManager" (FieldValues.update cmfvs
+            [("comments", .hashmap ((ref, comment) :: kvs')), ("topLevelThreads", tl'),
+              ("selectedComment", .option none)]))]) := by
+  have hd := hDeclares.toDeclaresTypes
+  cases h with | EApply _ hargs hb =>
+  cases hargs with | cons _ hstate hargs =>
+  cases hargs with | cons _ hComment _ =>
+  obtain ⟨sfvs, cfvs, kvs, rfl, hcmF, hcmTy, hcF, hkeys⟩ := State.commentManagerFields hd hstate
+  obtain ⟨tl, htlF, -⟩ := Value.hasType_field hcmTy hd.commentManager
+    (f := "topLevelThreads") (t := .struct "CommentThreads") rfl
+  obtain ⟨ref, hrefF, hrefTy⟩ := Comment.hasType_ref hd hComment
+  obtain ⟨kvs', herase, -⟩ := KeyValues.erase?_of_keyTy hd.keyTyCommentRef hkeys hrefTy
+  rw [show completeCommentWithContent.finalizeTopLevel.callEnv gs [.struct "State" sfvs, comment] =
+    ⟨[("state0", .struct "State" sfvs), ("comment0", comment)], gs⟩ from rfl] at hb
+  obtain ⟨w1, h1, hb⟩ := Eval.let_inv hb
+  obtain rfl := (Eval.Yields.hashmapPut
+    (.structGet (.structGet (.varRef (by yields_lookup)) hcmF) (by exact hcF))
+    (.structGet (.varRef (by yields_lookup)) hrefF) (.varRef (by yields_lookup)) herase).unique h1
+  obtain ⟨tl', h2, hb⟩ := Eval.let_inv hb
+  obtain ⟨vs, hlen, hvs, happ⟩ := FuncDecl.apply_of_eval_app
+    (by yields_lookup using hDeclares.addComment) (by yields_lookup) h2
+  obtain rfl := Eval.Yields.eq_of_args hvs hlen
+    (.cons (.structGet (.structGet (.varRef (by yields_lookup)) hcmF) htlF)
+      (.cons (.varRef (by yields_lookup)) .nil))
+  obtain ⟨w3, h3, hb⟩ := Eval.let_inv hb
+  obtain rfl := (Eval.Yields.structUpdate (.structGet (.varRef (by yields_lookup)) hcmF)
+    (.cons "comments" (.varRef (by yields_lookup))
+      (.cons "topLevelThreads" (.varRef (by yields_lookup))
+        (.cons "selectedComment" (Eval.ENone _) .nil)))).unique h3
+  have := (Eval.Yields.structUpdate (.varRef (by yields_lookup))
+    (.cons "commentBeingEdited" (Eval.ENone _)
+      (.cons "commentManager" (.varRef (by yields_lookup)) .nil))).unique hb
+  exact ⟨hstate, hComment, sfvs, cfvs, kvs, ref, kvs', tl, tl', rfl, hcmF, hcF, htlF, hrefF,
+    hrefTy, herase, happ, this⟩
+
+/-- `finalizeFileScoped` records the comment in the manager, adds it to the pool for its version in
+the state of its file, and clears the comment being edited. -/
+theorem completeCommentWithContent.finalizeFileScoped.apply_inv {td : TypeDecls} {gs : Globals}
+    {state comment loc fileRef fs s : Value}
+    (hDeclares : Model.Declares td gs)
+    (h : completeCommentWithContent.finalizeFileScoped.Apply td gs
+      [state, comment, loc, fileRef, fs] s) :
+    state.HasType td (.struct "State") ∧ comment.HasType td (.struct "Comment") ∧
+    fs.HasType td (.struct "ModifiedFileState") ∧
+    ∃ sfvs cmfvs kvs ref kvs' ffvs fkvs fkvs' mfvs pool t0 t1, state = .struct "State" sfvs ∧
+      state.field? "commentManager" = some (.struct "CommentManager" cmfvs) ∧
+      cmfvs.lookup "comments" = some (.hashmap kvs) ∧
+      comment.field? "ref" = some ref ∧ ref.HasType td (.struct "CommentRef") ∧
+      KeyValues.erase? kvs ref = some kvs' ∧
+      state.field? "fileManager" = some (.struct "ModifiedFileManager" ffvs) ∧
+      ffvs.lookup "state" = some (.hashmap fkvs) ∧ KeyValues.erase? fkvs fileRef = some fkvs' ∧
+      fs = .struct "ModifiedFileState" mfvs ∧
+      ((loc.field? "version" = some (.ind "FileVersion" "Base" []) ∧ pool = "baseThreads") ∨
+        (loc.field? "version" = some (.ind "FileVersion" "Current" []) ∧
+          pool = "currentThreads")) ∧
+      mfvs.lookup pool = some t0 ∧ CommentThreads.addComment.Apply td gs [t0, comment] t1 ∧
+      s = .struct "State" (FieldValues.update sfvs
+        [("commentBeingEdited", .option none),
+          ("commentManager", .struct "CommentManager" (FieldValues.update cmfvs
+            [("comments", .hashmap ((ref, comment) :: kvs'))])),
+          ("fileManager", .struct "ModifiedFileManager" (FieldValues.update ffvs
+            [("state", .hashmap ((fileRef, .struct "ModifiedFileState"
+              (FieldValues.update mfvs [(pool, t1)])) :: fkvs'))]))]) := by
+  have hd := hDeclares.toDeclaresTypes
+  cases h with | EApply _ hargs hb =>
+  cases hargs with | cons _ hstate hargs =>
+  cases hargs with | cons _ hComment hargs =>
+  cases hargs with | cons _ hloc hargs =>
+  cases hargs with | cons _ hfileRef hargs =>
+  cases hargs with | cons _ hfs _ =>
+  obtain ⟨sfvs, cfvs, kvs, rfl, hcmF, -, hcF, hkeys⟩ := State.commentManagerFields hd hstate
+  obtain ⟨ffvs, fkvs, hfmF, hfsF, hfkeys, -⟩ := State.fileManagerFields hd hstate
+  obtain ⟨ref, hrefF, hrefTy⟩ := Comment.hasType_ref hd hComment
+  obtain ⟨kvs', herase, -⟩ := KeyValues.erase?_of_keyTy hd.keyTyCommentRef hkeys hrefTy
+  obtain ⟨fkvs', hferase⟩ :=
+    KeyValues.erase?_of_comparable hd.comparableModifiedFileRef hfkeys hfileRef
+  obtain ⟨ver, hverF, hverTy⟩ := Value.hasType_field hloc hd.commentFileLocation
+    (f := "version") (t := .ind "FileVersion") rfl
+  obtain ⟨t0, happly, ht0⟩ :=
+    ModifiedFileState.threadsFor.apply_eval (gs := gs) hd hfs hverTy
+  obtain ⟨mfvs, rfl⟩ := Value.eq_struct_of_hasType hfs
+  rw [show completeCommentWithContent.finalizeFileScoped.callEnv gs
+      [.struct "State" sfvs, comment, loc, fileRef, .struct "ModifiedFileState" mfvs] =
+    ⟨[("state0", .struct "State" sfvs), ("comment0", comment), ("loc", loc), ("fileRef", fileRef),
+      ("modifiedFileState", .struct "ModifiedFileState" mfvs)], gs⟩ from rfl] at hb
+  obtain ⟨w1, h1, hb⟩ := Eval.let_inv hb
+  obtain rfl := (Eval.Yields.hashmapPut
+    (.structGet (.structGet (.varRef (by yields_lookup)) hcmF) (by exact hcF))
+    (.structGet (.varRef (by yields_lookup)) hrefF) (.varRef (by yields_lookup)) herase).unique h1
+  obtain ⟨w2, h2, hb⟩ := Eval.let_inv hb
+  obtain rfl : t0 = w2 := ((Eval.Yields.app_global (by yields_lookup using hDeclares.threadsFor)
+    (by yields_lookup) (.cons (.varRef (by yields_lookup))
+      (.cons (.structGet (.varRef (by yields_lookup)) hverF) .nil)) happly).unique h2).symm
+  obtain ⟨t1, h3, hb⟩ := Eval.let_inv hb
+  obtain ⟨vs, hlen, hvs, happ⟩ := FuncDecl.apply_of_eval_app
+    (by yields_lookup using hDeclares.addComment) (by yields_lookup) h3
+  obtain rfl := Eval.Yields.eq_of_args hvs hlen
+    (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup)) .nil))
+  obtain ⟨w4, h4, hb⟩ := Eval.let_inv hb
+  obtain rfl := (Eval.Yields.structUpdate (.structGet (.varRef (by yields_lookup)) hcmF)
+    (.cons "comments" (.varRef (by yields_lookup)) .nil)).unique h4
+  refine ⟨hstate, hComment, hfs, sfvs, cfvs, kvs, ref, kvs', ffvs, fkvs, fkvs', mfvs, ?_⟩
+  rcases ht0 with ⟨rfl, ht0⟩ | ⟨rfl, ht0⟩
+  · refine ⟨"baseThreads", t0, t1, rfl, hcmF, hcF, hrefF, hrefTy, herase, hfmF, hfsF, hferase, rfl,
+      .inl ⟨hverF, rfl⟩, ht0, happ, ?_⟩
+    exact (Eval.Yields.indMatch (.structGet (.varRef (by yields_lookup)) hverF) rfl
+      (.let_ (.structUpdate (.varRef (by yields_lookup))
+          (.cons _ (.varRef (by yields_lookup)) .nil))
+        (.let_ (.hashmapPut (.structGet (.structGet (.varRef (by yields_lookup)) hfmF)
+            (by exact hfsF)) (.varRef (by yields_lookup)) (.varRef (by yields_lookup)) hferase)
+          (.let_ (.structUpdate (.structGet (.varRef (by yields_lookup)) hfmF)
+              (.cons "state" (.varRef (by yields_lookup)) .nil))
+            (.structUpdate (.varRef (by yields_lookup))
+              (.cons "commentBeingEdited" (Eval.ENone _)
+                (.cons "commentManager" (.varRef (by yields_lookup))
+                  (.cons "fileManager" (.varRef (by yields_lookup)) .nil)))))))).unique hb
+  · refine ⟨"currentThreads", t0, t1, rfl, hcmF, hcF, hrefF, hrefTy, herase, hfmF, hfsF, hferase,
+      rfl, .inr ⟨hverF, rfl⟩, ht0, happ, ?_⟩
+    exact (Eval.Yields.indMatch (.structGet (.varRef (by yields_lookup)) hverF) rfl
+      (.let_ (.structUpdate (.varRef (by yields_lookup))
+          (.cons _ (.varRef (by yields_lookup)) .nil))
+        (.let_ (.hashmapPut (.structGet (.structGet (.varRef (by yields_lookup)) hfmF)
+            (by exact hfsF)) (.varRef (by yields_lookup)) (.varRef (by yields_lookup)) hferase)
+          (.let_ (.structUpdate (.structGet (.varRef (by yields_lookup)) hfmF)
+              (.cons "state" (.varRef (by yields_lookup)) .nil))
+            (.structUpdate (.varRef (by yields_lookup))
+              (.cons "commentBeingEdited" (Eval.ENone _)
+                (.cons "commentManager" (.varRef (by yields_lookup))
+                  (.cons "fileManager" (.varRef (by yields_lookup)) .nil)))))))).unique hb
+
+/-- A successful call edited the comment being edited into one carrying the new, non-empty content
+and a server id, and handed it to the finalize helper for its location. -/
+theorem completeCommentWithContent.apply_ok_inv {td : TypeDecls} {gs : Globals}
+    {state content r : Value}
+    (hDeclares : Model.Declares td gs)
+    (h : completeCommentWithContent.Apply td gs [state, content] (.except (.ok r))) :
+    ∃ str c0 c2, content = .string str ∧ str ≠ "" ∧
+      state.field? "commentBeingEdited" = some (.option (some c0)) ∧
+      c2.field? "content" = some (.string str) ∧
+      (∀ f, f ≠ "content" → f ≠ "backendId" → c2.field? f = c0.field? f) ∧
+      (∃ sid, c2.field? "backendId" = some (.option (some sid))) ∧
+      ((c2.field? "location" = some (.ind "CommentLocation" "TopLevel" []) ∧
+          ∃ s, completeCommentWithContent.finalizeTopLevel.Apply td gs [state, c2] s ∧
+            r = .tuple [s, c2]) ∨
+        ∃ loc fileRef fm kvs fs,
+          c2.field? "location" = some (.ind "CommentLocation" "FileLocation" [loc]) ∧
+          loc.field? "fileRef" = some fileRef ∧ state.field? "fileManager" = some fm ∧
+          fm.field? "state" = some (.hashmap kvs) ∧ KeyValues.lookup? kvs fileRef = some (some fs) ∧
+          ∃ s, completeCommentWithContent.finalizeFileScoped.Apply td gs
+              [state, c2, loc, fileRef, fs] s ∧ r = .tuple [s, c2]) := by
+  have hd := hDeclares.toDeclaresTypes
+  cases h with | EApply _ hargs hb =>
+  cases hargs with | cons _ hstate hargs =>
+  cases hargs with | cons _ hcontent _ =>
+  obtain ⟨str, rfl⟩ := Value.hasType_string_iff.mp hcontent
+  obtain ⟨cbe, hcbeF, hcbeTy⟩ := Value.hasType_field hstate hd.state
+    (f := "commentBeingEdited") (t := .option (.struct "Comment")) rfl
+  rw [show completeCommentWithContent.callEnv gs [state, .string str] =
+    ⟨[("state0", state), ("newContent", .string str)], gs⟩ from rfl] at hb
+  cases hb with
+  | EOptionMatchNone _ _ _ _ _ hn => cases hn
+  | EOptionMatchSome _ _ _ _ hs hb =>
+  rename_i c0
+  obtain rfl := (Eval.Yields.structGet (.varRef (by yields_lookup)) hcbeF).unique hs
+  cases hcbeTy with | optionSome hc0 =>
+  cases hb with
+  | EIteTrue _ _ _ _ hn => cases hn
+  | EIteFalse _ _ _ hc hb =>
+  have hlen := (Eval.Yields.equals (.stringLength (.varRef (x := "newContent") (v := .string str)
+    (by yields_lookup))) (.intLit (i := 0)) rfl).unique hc
+  have hne : str ≠ "" := by
+    rintro rfl
+    simp at hlen
+  obtain ⟨cfvs0, rfl⟩ := Value.eq_struct_of_hasType hc0
+  obtain ⟨c1, hc1, hb⟩ := Eval.let_inv hb
+  obtain rfl := (Eval.Yields.structUpdate (.varRef (by yields_lookup))
+    (.cons "content" (.varRef (by yields_lookup)) .nil)).unique hc1
+  cases hb with
+  | EOptionMatchNone _ _ _ _ _ hn => cases hn
+  | EOptionMatchSome _ _ _ _ hcr hb =>
+  rename_i sid
+  obtain ⟨c2, hc2, hb⟩ := Eval.let_inv hb
+  obtain rfl := (Eval.Yields.structUpdate (.varRef (by yields_lookup))
+    (.cons "backendId" (Eval.ESome _ (Eval.Yields.varRef (by yields_lookup))) .nil)).unique hc2
+  obtain ⟨locv, hloc0F, hlocTy⟩ := Comment.hasType_location hd hc0
+  have hlocF : (Value.struct "Comment" (FieldValues.update
+      (FieldValues.update cfvs0 [("content", .string str)])
+      [("backendId", .option (some sid))])).field? "location" = some locv := by
+    simp only [Value.field?] at hloc0F
+    simp [Value.field?, List.lookup, hloc0F]
+  obtain ⟨cv, hcv, -⟩ := Value.hasType_field hc0 hd.comment (f := "content") (t := .string) rfl
+  obtain ⟨bv, hbv, -⟩ := Value.hasType_field hc0 hd.comment
+    (f := "backendId") (t := .option (.struct "ServerId")) rfl
+  simp only [Value.field?] at hcv hbv
+  refine ⟨str, _, .struct "Comment" (FieldValues.update
+      (FieldValues.update cfvs0 [("content", .string str)]) [("backendId", .option (some sid))]),
+    rfl, hne, hcbeF, by simp [Value.field?, List.lookup, hcv], ?_,
+    ⟨sid, by simp [Value.field?, hbv]⟩, ?_⟩
+  · intro f h1 h2
+    have h1' : (f == "content") = false := by simpa using h1
+    have h2' : (f == "backendId") = false := by simpa using h2
+    simp [Value.field?, List.lookup, h1', h2']
+  cases hb with | EIndMatch _ _ hscrut halt hb =>
+  obtain hl := (Eval.Yields.structGet (.varRef (by yields_lookup)) hlocF).unique hscrut
+  rcases CommentLocation.eq_of_hasType hd.commentLocation hlocTy with rfl | ⟨l, rfl, hl'⟩
+  · obtain ⟨rfl, rfl, rfl⟩ := Value.ind.inj hl
+    simp only [List.lookup, beq_self_eq_true, Option.some.injEq] at halt
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj halt
+    refine .inl ⟨hlocF, ?_⟩
+    obtain ⟨s, hs, hb⟩ := Eval.let_inv hb
+    obtain ⟨vs, hlen, hvs, happ⟩ := FuncDecl.apply_of_eval_app
+      (by yields_lookup using hDeclares.finalizeTopLevel) (by yields_lookup) hs
+    obtain rfl := Eval.Yields.eq_of_args hvs hlen
+      (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup)) .nil))
+    have := (Eval.Yields.exceptOk (ty := .string) (.tupleNew (.cons (.varRef (by yields_lookup))
+      (.cons (.varRef (by yields_lookup)) .nil)))).unique hb
+    exact ⟨s, happ, by simpa using this⟩
+  · obtain ⟨rfl, rfl, rfl⟩ := Value.ind.inj hl
+    simp only [List.lookup] at halt
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (by simpa using halt)
+    obtain ⟨fr, hfrF, -⟩ := Value.hasType_field hl' hd.commentFileLocation
+      (f := "fileRef") (t := .struct "ModifiedFileRef") rfl
+    obtain ⟨w, hw, hb⟩ := Eval.let_inv hb
+    obtain rfl := (Eval.Yields.structGet (.varRef (by yields_lookup)) hfrF).unique hw
+    obtain ⟨ffvs, fkvs, hfmF, hfsF, -, -⟩ := State.fileManagerFields hd hstate
+    cases hb with
+    | EOptionMatchNone _ _ _ _ _ hn => cases hn
+    | EOptionMatchSome _ _ _ _ hget hb =>
+    rename_i fs
+    obtain ⟨kvs, vk, hm, hk, hlk⟩ := Eval.hashmapGet_inv hget
+    obtain rfl : kvs = fkvs := Value.hashmap.inj
+      ((Eval.Yields.structGet (.structGet (.varRef (by yields_lookup)) hfmF) (by exact hfsF)).unique hm)
+    obtain rfl := (Eval.Yields.varRef (by yields_lookup)).unique hk
+    refine .inr ⟨l, _, _, _, fs, hlocF, hfrF, hfmF, hfsF, hlk, ?_⟩
+    obtain ⟨s, hs, hb⟩ := Eval.let_inv hb
+    obtain ⟨vs, hlen, hvs, happ⟩ := FuncDecl.apply_of_eval_app
+      (by yields_lookup using hDeclares.finalizeFileScoped) (by yields_lookup) hs
+    obtain rfl := Eval.Yields.eq_of_args hvs hlen
+      (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup))
+        (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup))
+          (.cons (.varRef (by yields_lookup)) .nil)))))
+    have := (Eval.Yields.exceptOk (ty := .string) (.tupleNew (.cons (.varRef (by yields_lookup))
+      (.cons (.varRef (by yields_lookup)) .nil)))).unique hb
+    exact ⟨s, happ, by simpa using this⟩
+
+/-- If completeCommentWithContent returns `ok` (is successful), there is no comment being edited in
+the new state. -/
+theorem completeCommentWithContent.clears_commentBeingEdited {td : TypeDecls} {gs : Globals}
+    {state content s c : Value}
+    (hDeclares : Model.Declares td gs)
+    (h : completeCommentWithContent.Apply td gs [state, content] (.except (.ok (.tuple [s, c])))) :
+    s.field? "commentBeingEdited" = some (.option none) := by
+  have hd := hDeclares.toDeclaresTypes
+  have hcbe : ∀ sfvs, (Value.struct "State" sfvs).HasType td (.struct "State") → ∀ us,
+      us.lookup "commentBeingEdited" = some (.option none) →
+      (Value.struct "State" (FieldValues.update sfvs us)).field? "commentBeingEdited" =
+        some (.option none) := by
+    intro sfvs hstate us hus
+    obtain ⟨cbe, hcbeF, _⟩ := Value.hasType_field hstate hd.state
+      (f := "commentBeingEdited") (t := .option (.struct "Comment")) rfl
+    simp only [Value.field?] at hcbeF ⊢
+    simp [hcbeF, hus]
+  obtain ⟨_, _, c2, _, _, _, _, _, _, hfin⟩ := completeCommentWithContent.apply_ok_inv hDeclares h
+  rcases hfin with ⟨_, s', happ, hr⟩ | ⟨_, _, _, _, _, _, _, _, _, _, s', happ, hr⟩
+  · obtain ⟨rfl, _⟩ : s = s' ∧ c = c2 := by simpa using hr
+    obtain ⟨hstate, _, _, _, _, _, _, _, _, rfl, _, _, _, _, _, _, _, rfl⟩ :=
+      completeCommentWithContent.finalizeTopLevel.apply_inv hDeclares happ
+    exact hcbe _ hstate _ (by simp [List.lookup])
+  · obtain ⟨rfl, _⟩ : s = s' ∧ c = c2 := by simpa using hr
+    obtain ⟨hstate, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl, _, _, _, _, _, _, _, _, _, _, _,
+      -, rfl⟩ := completeCommentWithContent.finalizeFileScoped.apply_inv hDeclares happ
+    exact hcbe _ hstate _ (by simp [List.lookup])
+
+/-- completeCommentWithContent never creates a new comment with empty content. -/
+theorem completeCommentWithContent.content_nonempty {td : TypeDecls} {gs : Globals}
+    {state content s c : Value}
+    (hDeclares : Model.Declares td gs)
+    (h : completeCommentWithContent.Apply td gs [state, content] (.except (.ok (.tuple [s, c])))) :
+    ∃ str, c.field? "content" = some (.string str) ∧ str ≠ "" := by
+  obtain ⟨str, _, c2, _, hne, _, hcontent, _, _, hfin⟩ :=
+    completeCommentWithContent.apply_ok_inv hDeclares h
+  obtain rfl : c = c2 := by
+    rcases hfin with ⟨_, s', _, hr⟩ | ⟨_, _, _, _, _, _, _, _, _, _, s', _, hr⟩ <;>
+      exact (by simpa using hr : s = s' ∧ c = c2).2
+  exact ⟨str, hcontent, hne⟩
+
+/-- If completeCommentWithContent is given a well-formed state and it succeeds, it produces a
+well-formed state. -/
+theorem completeCommentWithContent.preserves_wellFormed {td : TypeDecls} {gs : Globals}
+    {state content s c : Value}
+    (hDeclares : Model.Declares td gs)
+    (hWellTyped : Globals.WellTyped td gs)
+    (hWF : State.WellFormed td state)
+    (h : completeCommentWithContent.Apply td gs [state, content] (.except (.ok (.tuple [s, c])))) :
+    State.WellFormed td s := by
+  have hd := hDeclares.toDeclaresTypes
+  obtain ⟨str, c0, c2, rfl, -, hcbeF, -, hsame, ⟨sid, hb2⟩, hfin⟩ :=
+    completeCommentWithContent.apply_ok_inv hDeclares h
+  -- the comment added has the ref, parent and location of the comment being edited
+  have hrefSame := hsame "ref" (by decide) (by decide)
+  have hparentSame := hsame "parent" (by decide) (by decide)
+  have hlocSame := hsame "location" (by decide) (by decide)
+  have hFreshFor : ∀ t, State.threadsFor? state c0 = some t → CommentThreads.Fresh t c2 :=
+    fun t ht ref hr => hWF.editedFresh c0 t ref hcbeF ht (hrefSame.symm.trans hr)
+  have hParentFor : ∀ t, State.threadsFor? state c0 = some t → ∀ pid,
+      c2.field? "parent" = some (.option (some pid)) →
+      ∃ ref, CommentThreads.serverRef? t pid = some ref :=
+    fun t ht pid hp => hWF.parentRegistered c0 t pid hcbeF ht (hparentSame.symm.trans hp)
+  -- with nothing being edited, the last two clauses hold of any state
+  have hOf : ∀ s', s'.HasType td (.struct "State") →
+      s'.field? "commentBeingEdited" = some (.option none) →
+      (∀ cm, s'.field? "commentManager" = some cm → CommentManager.WellFormed td cm) →
+      (∀ cm t, s'.field? "commentManager" = some cm →
+        cm.field? "topLevelThreads" = some t → CommentThreads.WellFormed td t) →
+      (∀ fm kvs, s'.field? "fileManager" = some fm → fm.field? "state" = some (.hashmap kvs) →
+        ∀ p ∈ kvs, ∀ t, p.2.field? "baseThreads" = some t ∨ p.2.field? "currentThreads" = some t →
+          CommentThreads.WellFormed td t) →
+      State.WellFormed td s' := by
+    intro s' hTy hcbe hcm htl hfiles
+    refine ⟨hTy, hcm, htl, hfiles, fun c t pid hc => ?_, fun c t ref hc => ?_⟩ <;>
+      (rw [hcbe] at hc; cases hc)
+  rcases hfin with ⟨hlocF, s', happ, hr⟩ |
+    ⟨loc, fileRef, fm, kvs, fs, hlocF, hfrF, hfmF, hfsF, hlk, s', happ, hr⟩
+  · obtain ⟨rfl, rfl⟩ : s = s' ∧ c = c2 := by simpa using hr
+    have hsTy : s.HasType td (.struct "State") :=
+      Globals.apply_hasType hWellTyped hDeclares.finalizeTopLevel happ
+    obtain ⟨hstate, hc2Ty, sfvs, cmfvs, kvsC, ref, kvs', tl, tl', rfl, hcmF, hcF, htlF, hrefF, hrefTy,
+      herase, hadd, rfl⟩ := completeCommentWithContent.finalizeTopLevel.apply_inv hDeclares happ
+    have hloc0F := hlocSame.symm.trans hlocF
+    have hthr : State.threadsFor? (.struct "State" sfvs) c0 = some tl := by
+      have htlF' : (Value.struct "CommentManager" cmfvs).field? "topLevelThreads" = some tl := htlF
+      simp [State.threadsFor?, hloc0F, hcmF, htlF']
+    have htl'WF := CommentThreads.addComment.wellFormed hDeclares (hWF.topLevel _ tl hcmF htlF)
+      hc2Ty hb2 (hParentFor tl hthr) (hFreshFor tl hthr) hadd
+    have hcmL : sfvs.lookup "commentManager" = some (.struct "CommentManager" cmfvs) := hcmF
+    obtain ⟨w, hwF, hwTy⟩ := Value.hasType_field hsTy hd.state
+      (f := "commentManager") (t := .struct "CommentManager") rfl
+    simp only [Value.field?, FieldValues.lookup_update, hcmL, List.lookup] at hwF
+    obtain rfl := Option.some.inj hwF.symm
+    obtain ⟨cbe, hcbeL, -⟩ := Value.hasType_field hstate hd.state
+      (f := "commentBeingEdited") (t := .option (.struct "Comment")) rfl
+    simp only [Value.field?] at hcbeL
+    refine hOf _ hsTy (by simp [Value.field?, hcbeL, List.lookup]) (fun cm hcm => ?_)
+      (fun cm t hcm ht => ?_) (fun fm kvs hfm => ?_)
+    · simp only [Value.field?, FieldValues.lookup_update, hcmL, List.lookup] at hcm
+      obtain rfl := Option.some.inj hcm.symm
+      exact CommentManager.WellFormed.put hd (hWF.commentManager _ hcmF) hcF hrefTy hrefF herase hwTy
+    · simp only [Value.field?, FieldValues.lookup_update, hcmL, List.lookup] at hcm
+      obtain rfl := Option.some.inj hcm.symm
+      simp [Value.field?, List.lookup, htlF] at ht
+      subst ht
+      exact htl'WF
+    · exact hWF.files fm kvs (by simpa [Value.field?, List.lookup] using hfm)
+  · obtain ⟨rfl, rfl⟩ : s = s' ∧ c = c2 := by simpa using hr
+    have hsTy : s.HasType td (.struct "State") :=
+      Globals.apply_hasType hWellTyped hDeclares.finalizeFileScoped happ
+    obtain ⟨hstate, hc2Ty, hfsTy, sfvs, cmfvs, kvsC, ref, kvs', ffvs, fkvs, fkvs', mfvs, pool, t0, t1,
+      rfl, hcmF, hcF, hrefF, hrefTy, herase, hfmF', hfsL, hferase, rfl, hver, hpool, hadd, rfl⟩ :=
+      completeCommentWithContent.finalizeFileScoped.apply_inv hDeclares happ
+    obtain rfl : fm = .struct "ModifiedFileManager" ffvs := Option.some.inj (hfmF.symm.trans hfmF')
+    obtain rfl : fkvs = kvs := Value.hashmap.inj (Option.some.inj
+      (hfsL.symm.trans (show ffvs.lookup "state" = some (.hashmap kvs) from hfsF)))
+    have hloc0F := hlocSame.symm.trans hlocF
+    obtain ⟨k', hmem⟩ := KeyValues.mem_of_lookup? hlk
+    have hpoolF : (Value.struct "ModifiedFileState" mfvs).field? "baseThreads" = some t0 ∨
+        (Value.struct "ModifiedFileState" mfvs).field? "currentThreads" = some t0 := by
+      rcases hver with ⟨-, rfl⟩ | ⟨-, rfl⟩
+      · exact .inl hpool
+      · exact .inr hpool
+    have hthr : State.threadsFor? (.struct "State" sfvs) c0 = some t0 := by
+      rcases hver with ⟨hv, rfl⟩ | ⟨hv, rfl⟩ <;>
+      · have hp : (Value.struct "ModifiedFileState" mfvs).field? _ = some t0 := hpool
+        simp [State.threadsFor?, hloc0F, hfmF, hfrF, hfsF, hlk, hv, hp]
+    have ht0WF := hWF.files _ fkvs hfmF hfsF _ hmem t0 hpoolF
+    have ht1WF := CommentThreads.addComment.wellFormed hDeclares ht0WF hc2Ty hb2
+      (hParentFor t0 hthr) (hFreshFor t0 hthr) hadd
+    have hcmL : sfvs.lookup "commentManager" = some (.struct "CommentManager" cmfvs) := hcmF
+    have hfmL : sfvs.lookup "fileManager" = some (.struct "ModifiedFileManager" ffvs) := hfmF
+    obtain ⟨w, hwF, hwTy⟩ := Value.hasType_field hsTy hd.state
+      (f := "commentManager") (t := .struct "CommentManager") rfl
+    simp only [Value.field?, FieldValues.lookup_update, hcmL, List.lookup] at hwF
+    obtain rfl := Option.some.inj hwF.symm
+    obtain ⟨cbe, hcbeL, -⟩ := Value.hasType_field hstate hd.state
+      (f := "commentBeingEdited") (t := .option (.struct "Comment")) rfl
+    simp only [Value.field?] at hcbeL
+    refine hOf _ hsTy (by simp [Value.field?, hcbeL, List.lookup]) (fun cm hcm => ?_)
+      (fun cm t hcm ht => ?_) (fun fm kvs hfm hkvs => ?_)
+    · simp only [Value.field?, FieldValues.lookup_update, hcmL, List.lookup] at hcm
+      obtain rfl := Option.some.inj hcm.symm
+      exact CommentManager.WellFormed.put hd (hWF.commentManager _ hcmF) hcF hrefTy hrefF herase hwTy
+    · simp only [Value.field?, FieldValues.lookup_update, hcmL, List.lookup] at hcm
+      obtain rfl := Option.some.inj hcm.symm
+      exact hWF.topLevel _ t hcmF (by simpa [Value.field?, List.lookup] using ht)
+    · simp only [Value.field?, FieldValues.lookup_update, hfmL, List.lookup] at hfm
+      obtain rfl := Option.some.inj hfm.symm
+      simp [Value.field?, List.lookup, hfsL] at hkvs
+      subst hkvs
+      intro p hp t ht
+      rcases List.mem_cons.mp hp with rfl | hp
+      · -- the file's state: one pool is the new one, the other is as it was
+        have hfield : ∀ f, (Value.struct "ModifiedFileState"
+            (FieldValues.update mfvs [(pool, t1)])).field? f = some t →
+            (f = pool ∧ t = t1) ∨ (Value.struct "ModifiedFileState" mfvs).field? f = some t := by
+          intro f hf
+          by_cases hfp : f = pool
+          · subst hfp
+            simp [Value.field?, hpool] at hf
+            exact .inl ⟨rfl, hf.symm⟩
+          · have hfp' : (f == pool) = false := by simpa using hfp
+            refine .inr ?_
+            simpa [Value.field?, List.lookup, hfp'] using hf
+        rcases ht with ht | ht <;> rcases hfield _ ht with ⟨-, rfl⟩ | ht'
+        · exact ht1WF
+        · exact hWF.files _ fkvs hfmF hfsF _ hmem t (.inl ht')
+        · exact ht1WF
+        · exact hWF.files _ fkvs hfmF hfsF _ hmem t (.inr ht')
+      · exact hWF.files _ fkvs hfmF hfsF p (KeyValues.mem_of_erase? hferase hp) t ht
+
+/-- If completeCommentWithContent returns `ok` (is successful), the comment manager in the new state
+contains the returned comment, and it carries the content that was given. -/
+theorem completeCommentWithContent.records_comment {td : TypeDecls} {gs : Globals}
+    {state content s c : Value}
+    (hDeclares : Model.Declares td gs)
+    (h : completeCommentWithContent.Apply td gs [state, content] (.except (.ok (.tuple [s, c])))) :
+    c.field? "content" = some content ∧
+      ∃ cm ref, s.field? "commentManager" = some cm ∧ CommentManager.get? cm ref = some c := by
+  have hd := hDeclares.toDeclaresTypes
+  -- the manager the helper builds binds the comment's ref to the comment
+  have hget : ∀ sfvs cmfvs ref kvs' rest us, ref.HasType td (.struct "CommentRef") →
+      (Value.struct "State" sfvs).field? "commentManager" =
+        some (.struct "CommentManager" cmfvs) →
+      us.lookup "commentManager" = some (.struct "CommentManager" (FieldValues.update cmfvs
+        (("comments", .hashmap ((ref, c) :: kvs')) :: rest))) →
+      cmfvs.lookup "comments" ≠ none →
+      ∃ cm ref, (Value.struct "State" (FieldValues.update sfvs us)).field? "commentManager" =
+        some cm ∧ CommentManager.get? cm ref = some c := by
+    intro sfvs cmfvs ref kvs' rest us hrefTy hcmF hus hcF
+    obtain ⟨b, hb, hbiff⟩ := hd.keyTyCommentRef ref ref hrefTy hrefTy
+    obtain rfl : b = true := hbiff.mpr rfl
+    obtain ⟨m, hm⟩ := Option.ne_none_iff_exists'.mp hcF
+    simp only [Value.field?] at hcmF
+    refine ⟨.struct "CommentManager" (FieldValues.update cmfvs
+      (("comments", .hashmap ((ref, c) :: kvs')) :: rest)), ref,
+      by simp [Value.field?, hcmF, hus], ?_⟩
+    simp [CommentManager.get?, Value.lookupField?, Value.field?, hm, List.lookup,
+      KeyValues.lookup?, hb]
+  obtain ⟨str, _, c2, rfl, _, _, hcontent, _, _, hfin⟩ :=
+    completeCommentWithContent.apply_ok_inv hDeclares h
+  rcases hfin with ⟨_, s', happ, hr⟩ | ⟨_, _, _, _, _, _, _, _, _, _, s', happ, hr⟩
+  · obtain ⟨rfl, rfl⟩ : s = s' ∧ c = c2 := by simpa using hr
+    obtain ⟨_, _, sfvs, cmfvs, kvs, ref, kvs', _, tl', rfl, hcmF, hcF, _, hrefF, hrefTy, _, _, rfl⟩ :=
+      completeCommentWithContent.finalizeTopLevel.apply_inv hDeclares happ
+    exact ⟨hcontent, hget sfvs cmfvs ref kvs'
+      [("topLevelThreads", tl'), ("selectedComment", .option none)] _ hrefTy hcmF
+      (by simp [List.lookup])
+      (by simp [hcF])⟩
+  · obtain ⟨rfl, rfl⟩ : s = s' ∧ c = c2 := by simpa using hr
+    obtain ⟨_, _, _, sfvs, cmfvs, kvs, ref, kvs', _, _, _, _, _, _, _, rfl, hcmF, hcF, _,
+      hrefTy, _, _, _, _, _, _, _, _, rfl⟩ :=
+      completeCommentWithContent.finalizeFileScoped.apply_inv hDeclares happ
+    exact ⟨hcontent, hget sfvs cmfvs ref kvs' [] _ hrefTy hcmF (by simp [List.lookup])
+      (by simp [hcF])⟩
 
 end
