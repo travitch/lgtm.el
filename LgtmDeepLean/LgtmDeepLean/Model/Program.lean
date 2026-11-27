@@ -4,8 +4,9 @@ public import LgtmDeepLean.Model.Basic
 public import LgtmDeepLean.Model.Basic.WellFormed
 public import LgtmDeepLean.Model.CommentThreads.Operations
 public import LgtmDeepLean.Model.CommentManager.Operations
-public import LgtmDeepLean.Model.Location.Operations
 public import LgtmDeepLean.Model.Files.Operations
+public import LgtmDeepLean.Model.Interface.Operations
+public import LgtmDeepLean.Model.Location.Operations
 
 /-! # The model as one program
 
@@ -49,7 +50,7 @@ declaration order of the model and worth keeping stable. -/
 def modelProgram : Program where
   structDecls := Model.Basic.structDecls
   inductiveDecls := Model.Basic.inductiveDecls
-  funcDecls := Model.Basic.funcDecls ++ Model.CommentThreads.funcDecls ++ Model.CommentManager.funcDecls ++ Model.Location.funcDecls ++ Model.Files.funcDecls
+  funcDecls := Model.Basic.funcDecls ++ Model.CommentThreads.funcDecls ++ Model.CommentManager.funcDecls ++ Model.Location.funcDecls ++ Model.Files.funcDecls ++ Model.Interface.funcDecls
 
 /-- The tables a theorem about a call into the model is read against: the model's structs under the
 model's names, and the model's declarations under theirs.
