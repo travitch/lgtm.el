@@ -519,6 +519,8 @@ private structure RegisteredFrom (comments : List Value) (fn fs fn' fs' : Value 
     (∃ c ∈ comments, c.field? "backendId" = some (.option (some sid)) ∧
       c.field? "ref" = some ref) ∨ fs sid = some ref
   sidKeep : ∀ sid, (fs sid).isSome → (fs' sid).isSome
+  nodeFrom : ∀ ref node, fn' ref = some node →
+    (∃ c ∈ comments, c.field? "ref" = some ref) ∨ fn ref = some node
 
 private theorem registerServerCommentIds.apply_exists {td : TypeDecls} {gs : Globals}
     (hDeclares : Model.Declares td gs) {roots : KeyValues}
@@ -539,7 +541,8 @@ private theorem registerServerCommentIds.apply_exists {td : TypeDecls} {gs : Glo
   induction comments generalizing nodes sids fn fs with
   | nil =>
     refine ⟨nodes, sids, fn, fs, ?_, hnodes, hsids,
-      ⟨by simp, fun _ _ h => Or.inr h, fun _ h => h, by simp, fun _ _ h => Or.inr h, fun _ h => h⟩⟩
+      ⟨by simp, fun _ _ h => Or.inr h, fun _ h => h, by simp, fun _ _ h => Or.inr h, fun _ h => h,
+        fun _ _ h => Or.inr h⟩⟩
     refine .EApply _ (.cons "comments" (.list (by simp))
       (.cons "state0" (threadsValue_hasType hDeclares.toDeclaresTypes hnodes.hashmapHasType
         hsids.hashmapHasType hrootsTy) .nil)) ?_
@@ -582,7 +585,7 @@ private theorem registerServerCommentIds.apply_exists {td : TypeDecls} {gs : Glo
         (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup)) .nil))
         (by exact happly)
     · refine ⟨fun c' hc' r hr => ?_, fun r node h => ?_, fun r hr => ?_, fun c' hc' s hs => ?_,
-        fun s r h => ?_, fun s hs => ?_⟩
+        fun s r h => ?_, fun s hs => ?_, fun r node h => ?_⟩
       · rcases List.mem_cons.mp hc' with rfl | hc''
         · obtain rfl : ref = r := Option.some.inj (hrefField.symm.trans hr)
           obtain ⟨node, hnode⟩ :=
@@ -623,6 +626,12 @@ private theorem registerServerCommentIds.apply_exists {td : TypeDecls} {gs : Glo
           rfl
         · rw [hfs1other s hss]
           exact hs
+      · rcases hpost.nodeFrom r node h with ⟨c', hc', hr⟩ | h1
+        · exact Or.inl ⟨c', List.mem_cons_of_mem _ hc', hr⟩
+        · by_cases hrr : r = ref
+          · subst hrr
+            exact Or.inl ⟨c, hcMem, hrefField⟩
+          · exact Or.inr (by rw [← hfn1other r hrr]; exact h1)
 
 /-! ## The location a comment's thread is rooted at
 
@@ -935,13 +944,15 @@ private theorem linkReplies.apply_exists {td : TypeDecls} {gs : Globals}
       KeyValues.Models td (.struct "CommentRef") (.struct "CommentThread") nodes' fn' ∧
       KeyValues.Models td (.ind "ThreadLocation") (.list (.struct "CommentRef")) roots' fr' ∧
       LinkedFrom comments rest fs fn fr fn' fr' ∧
-      (KeyValues.listItems roots').Nodup := by
+      (KeyValues.listItems roots').Nodup ∧
+      (∀ r ∈ KeyValues.listItems roots', r ∈ KeyValues.listItems roots ∨
+        ∃ c ∈ rest, c.field? "ref" = some r) := by
   induction rest generalizing nodes roots fn fr with
   | nil =>
     refine ⟨nodes, roots, fn, fr, ?_, hnodes, hroots,
       ⟨hlinked, fun _ => Iff.rfl, fun _ ch child h hc => ⟨ch, h, hc⟩,
         fun _ refs r h hr => ⟨refs, h, hr⟩, by simp, by simp,
-        fun ref ch h => (hfresh ref ch h).1⟩, hrootsFresh.1⟩
+        fun ref ch h => (hfresh ref ch h).1⟩, hrootsFresh.1, fun _ hr => .inl hr⟩
     refine .EApply _ (.cons "serverCommentIds" hsids.hashmapHasType
       (.cons "comments" (.list (by simp))
         (.cons "state0" (threadsValue_hasType hDeclares.toDeclaresTypes hnodes.hashmapHasType
@@ -978,11 +989,20 @@ private theorem linkReplies.apply_exists {td : TypeDecls} {gs : Globals}
             hdist c' (hsub c' (List.mem_cons_of_mem _ hc')) c hcMem r hc'ref hrefField
           exact (List.nodup_cons.mp hrestNodup).1 hc'
         · exact hnot r hr' c' (List.mem_cons_of_mem _ hc') hc'ref
-      obtain ⟨nodes', roots', fn', fr', happly, hnodes', hroots', hpost, hrootsNodup'⟩ :=
+      obtain ⟨nodes', roots', fn', fr', happly, hnodes', hroots', hpost, hrootsNodup', hfrom'⟩ :=
         ih (fun c' hc' => hsub c' (List.mem_cons_of_mem _ hc'))
           (fun c' hc' => hparents c' (List.mem_cons_of_mem _ hc')) hnodes hroots1 hreg hlinked
           hrestNodup.of_cons hfresh.tail hrootsFresh1
-      refine ⟨nodes', roots', fn', fr', ?_, hnodes', hroots', ?_, hrootsNodup'⟩
+      have hsub1 := (listItems_put herase
+          (hold.imp_right fun h => by rw [hroots.lookup loc hlocTy, h]) hrootsFresh.1
+          (fun hm => hrootsFresh.2 ref hm c List.mem_cons_self hrefField)).2
+      refine ⟨nodes', roots', fn', fr', ?_, hnodes', hroots', ?_, hrootsNodup', fun r hr => ?_⟩
+      rotate_right
+      · rcases hfrom' r hr with hr1 | ⟨c', hc', hc'r⟩
+        · rcases hsub1 r hr1 with rfl | hr2
+          · exact .inr ⟨c, List.mem_cons_self, hrefField⟩
+          · exact .inl hr2
+        · exact .inr ⟨c', List.mem_cons_of_mem _ hc', hc'r⟩
       · refine .EApply _ hargs ?_
         refine Eval.Yields.listMatch_cons (.varRef (by yields_lookup)) ?_
         refine .optionMatch_none (.structGet (.varRef (by yields_lookup)) hparentField) ?_
@@ -1072,11 +1092,13 @@ private theorem linkReplies.apply_exists {td : TypeDecls} {gs : Globals}
           · exact hch child hchild'
         · rw [hfn1other r hr] at h
           exact hlinked r node h
-      obtain ⟨nodes', roots', fn', fr', happly, hnodes', hroots', hpost, hrootsNodup'⟩ :=
+      obtain ⟨nodes', roots', fn', fr', happly, hnodes', hroots', hpost, hrootsNodup', hfrom'⟩ :=
         ih (fun c' hc' => hsub c' (List.mem_cons_of_mem _ hc'))
           (fun c' hc' => hparents c' (List.mem_cons_of_mem _ hc')) hnodes1 hroots hreg1 hlinked1
           hrestNodup.of_cons hfresh1 hrootsFresh.tail
-      refine ⟨nodes', roots', fn', fr', ?_, hnodes', hroots', ?_, hrootsNodup'⟩
+      refine ⟨nodes', roots', fn', fr', ?_, hnodes', hroots', ?_, hrootsNodup', fun r hr => ?_⟩
+      rotate_right
+      · exact (hfrom' r hr).imp_right fun ⟨c', hc', hc'r⟩ => ⟨c', List.mem_cons_of_mem _ hc', hc'r⟩
       · refine .EApply _ hargs ?_
         refine Eval.Yields.listMatch_cons (.varRef (by yields_lookup)) ?_
         refine .optionMatch_some (.structGet (.varRef (by yields_lookup)) hparentField) ?_
@@ -1470,6 +1492,11 @@ structure CommentThreads.AssembledFrom (td : TypeDecls) (comments : List Value) 
   reachableFromRoot : ∀ c ∈ comments, ∀ ref, c.field? "ref" = some ref →
     ∃ loc refs root node, CommentThreads.rootsAt? threads loc = some (.list refs) ∧ root ∈ refs ∧
       CommentThreads.node? threads root = some node ∧ CommentThread.HasRef threads node ref
+  /-- Every node is the node of a comment of the batch. -/
+  nodeIsComment : ∀ ref node, CommentThreads.node? threads ref = some node →
+    ∃ c ∈ comments, c.field? "ref" = some ref
+  /-- Every root the pool records has a node. -/
+  rootsRegistered : CommentThreads.RootsRegistered threads
 
 /-- A call to `assembleCommentTrees` on a batch the checks accept has a value, and the value is a
 pool assembled from that batch.
@@ -1508,7 +1535,8 @@ theorem assembleCommentTrees.apply_exists {td : TypeDecls} {gs : Globals}
     · exact ⟨[], rfl, by simp⟩
     · exact absurd h' (by simp)
   -- the second walk: the children and the thread roots
-  obtain ⟨nodes2, roots2, fn2, fr2, hlinkApply, hnodes2, hroots2, hlinkPost, hrootsNodup2⟩ :=
+  obtain ⟨nodes2, roots2, fn2, fr2, hlinkApply, hnodes2, hroots2, hlinkPost, hrootsNodup2,
+      hrootsFrom2⟩ :=
     linkReplies.apply_exists hDeclares hBatch.hasType hsids1 (fun c hc => hc) hparents hnodes1
       .empty hreg1 hlinked1 hBatch.refsDistinguish hBatch.nodup (by
         intro ref ch h
@@ -1582,7 +1610,7 @@ theorem assembleCommentTrees.apply_exists {td : TypeDecls} {gs : Globals}
       simp [Comment.threadLoc?, hlocField, hl]
     obtain ⟨refs, hrefs, hmem⟩ := hlinkPost.rootOf c hc ref l href hparent hthreadLoc
     exact ⟨l, refs, by rw [rootsAt?_threadsValue hroots2 hlTy]; exact hrefs, hmem⟩
-  refine ⟨threadsValue nodes2 sids1 roots2, ?_, ?_, ?_, ?_, hchildIsReply, ?_, ?_⟩
+  refine ⟨threadsValue nodes2 sids1 roots2, ?_, ?_, ?_, ?_, hchildIsReply, ?_, ?_, ?_, ?_⟩
   · -- the two calls `assembleCommentTrees` makes
     refine .EApply _ (.cons "comments" (.list hBatch.hasType) .nil) ?_
     refine Eval.Yields.let_ (.structNew (.cons "commentTreeNodes" .hashmapEmpty
@@ -1685,6 +1713,19 @@ theorem assembleCommentTrees.apply_exists {td : TypeDecls} {gs : Globals}
     exact hrefs
   · exact reachable_of_assembled hDeclares.toDeclaresTypes hBatch
       (fun ref node h => (hread ref node h).2.imp fun _ h' => h'.1) hhasNode hreplyNode hrootNode
+  · intro ref node h
+    have hfn := (node?_threadsValue_eq hDeclares.toDeclaresTypes hnodes2 h).2
+    obtain ⟨n1, hn1⟩ := Option.isSome_iff_exists.mp ((hlinkPost.keys ref).mpr (by rw [hfn]; rfl))
+    rcases hregPost.nodeFrom ref n1 hn1 with h' | h'
+    · exact h'
+    · exact absurd h' (by simp)
+  · intro kvs h r hr
+    obtain rfl : kvs = roots2 := by
+      simpa [threadsValue, Value.field?, List.lookup_cons] using h.symm
+    rcases hrootsFrom2 r hr with h' | ⟨c, hc, hcr⟩
+    · simp [KeyValues.listItems] at h'
+    · obtain ⟨ch, hnode⟩ := hhasNode c hc r hcr
+      exact ⟨_, hnode⟩
 
 /-! ## The model's own tables
 

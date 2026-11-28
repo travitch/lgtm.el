@@ -68,6 +68,35 @@ theorem cancelCommentCreation.preserves_other_fields {td : TypeDecls} {gs : Glob
   have hne : (f == "commentBeingEdited") = false := by simpa using hf
   cases hl : fvs.lookup f <;> simp [Value.field?, hl, List.lookup, hne]
 
+/-- If cancelCommentCreation is given a well-formed state and it succeeds, it produces a well-formed
+state. -/
+theorem cancelCommentCreation.preserves_wellFormed {td : TypeDecls} {gs : Globals}
+    {state s : Value}
+    (hDeclares : Model.Declares td gs)
+    (hWellTyped : Globals.WellTyped td gs)
+    (hWF : State.WellFormed td state)
+    (h : cancelCommentCreation.Apply td gs [state] (.except (.ok s))) :
+    State.WellFormed td s := by
+  have hd := hDeclares.toDeclaresTypes
+  have hsTy : s.HasType td (.struct "State") := by
+    obtain ⟨_, _, hv, he⟩ := Value.hasType_except_ok_iff.mp
+      (cancelCommentCreation.apply_hasType hWellTyped hd.state h)
+    cases he
+    exact hv
+  have hsame : ∀ f, f ≠ "commentBeingEdited" → s.field? f = state.field? f :=
+    fun _ hf => cancelCommentCreation.preserves_other_fields h hf
+  have hcm := hsame "commentManager" (by decide)
+  have hfm := hsame "fileManager" (by decide)
+  have har := hsame "activeReviewedFile" (by decide)
+  obtain ⟨s', hs', hcbe⟩ := cancelCommentCreation.clears_commentBeingEdited hd.state h
+  obtain rfl : s = s' := by simpa using hs'
+  refine ⟨hsTy, fun cm h => hWF.commentManager cm (hcm ▸ h),
+    fun cm t h => hWF.topLevel cm t (hcm ▸ h), fun fm kvs h => hWF.files fm kvs (hfm ▸ h),
+    fun c t pid hc => (by rw [hcbe] at hc; cases hc), fun c t ref hc => (by rw [hcbe] at hc; cases hc),
+    fun fr fm kvs h1 h2 => hWF.activeFileTracked fr fm kvs (har ▸ h1) (hfm ▸ h2),
+    fun cm fm kvs h1 h2 => hWF.filePoolsCovered cm fm kvs (hcm ▸ h1) (hfm ▸ h2),
+    fun fm kvs h1 => hWF.selectionsValid fm kvs (hfm ▸ h1)⟩
+
 /-! # Progress and typing for `completeCommentWithContent`
 
 The body calls the server through a closure the configuration carries, so progress is relative to
@@ -858,6 +887,23 @@ theorem addRemoteComments.progress_modelProgram {state : Value}
       ∃ v, addRemoteComments.Apply modelProgram.typeDecls modelProgram.globals [state] v :=
   addRemoteComments.progress Model.declares_modelProgram modelProgram.wellTyped hstate hReturns
 
+/-- If addRemoteComments is given a well-formed state and it succeeds, it produces a well-formed
+state. -/
+theorem addRemoteComments.preserves_wellFormed {td : TypeDecls} {gs : Globals}
+    {state s : Value}
+    (hDeclares : Model.Declares td gs)
+    (hWellTyped : Globals.WellTyped td gs)
+    (hWF : State.WellFormed td state)
+    (h : addRemoteComments.Apply td gs [state] (.except (.ok s))) :
+    State.WellFormed td s := by
+  have hd := hDeclares.toDeclaresTypes
+  cases h with | EApply _ hargs hb =>
+  cases hargs with | cons _ hstate _ =>
+  obtain ⟨o, hcall, -⟩ := Eval.let_inv hb
+  have hoTy := addRemoteComments.call_hasType hd hstate hcall
+  obtain ⟨v, hv, hQ⟩ := addRemoteComments.exists_of_call hDeclares hWellTyped hstate hcall hoTy
+  exact hQ hWF s (Eval.unique hv hb)
+
 /-! # Progress and typing for the selection operations
 
 `selectNextThread` and `selectPreviousThread` read the pool for the given version of the active file
@@ -887,11 +933,26 @@ theorem selectNextThread.progress {td : TypeDecls} {gs : Globals} {state version
     (hVersion : version.HasType td (.ind "FileVersion")) :
     ¬Stuck td (selectNextThread.callEnv gs [state, version]) selectNextThread.body ∧
       ∃ v, selectNextThread.Apply td gs [state, version] v := by
-  obtain ⟨v, happly⟩ :=
+  obtain ⟨v, happly, -⟩ :=
     selectNextThread.apply_exists hDeclares hWellTyped hWF hVersion
   refine ⟨?_, v, happly⟩
   cases happly with
   | EApply _ _ hbody => exact Eval.not_stuck hbody
+
+/-- If selectNextThread is given a well-formed state, it produces a well-formed state. -/
+theorem selectNextThread.preserves_wellFormed {td : TypeDecls} {gs : Globals}
+    {state version s : Value}
+    (hDeclares : Model.Declares td gs)
+    (hWellTyped : Globals.WellTyped td gs)
+    (hWF : State.WellFormed td state)
+    (h : selectNextThread.Apply td gs [state, version] s) :
+    State.WellFormed td s := by
+  have hVersion : version.HasType td (.ind "FileVersion") := by
+    cases h with | EApply _ hargs _ =>
+    cases hargs with | cons _ _ hargs =>
+    cases hargs with | cons _ hver _ => exact hver
+  obtain ⟨v, happ, hv⟩ := selectNextThread.apply_exists hDeclares hWellTyped hWF hVersion
+  exact (FuncDecl.Apply.unique h happ) ▸ hv
 
 /-- `selectPreviousThread` checks against the model's tables. -/
 theorem selectPreviousThread.wellTyped :
@@ -913,11 +974,26 @@ theorem selectPreviousThread.progress {td : TypeDecls} {gs : Globals} {state ver
     (hVersion : version.HasType td (.ind "FileVersion")) :
     ¬Stuck td (selectPreviousThread.callEnv gs [state, version]) selectPreviousThread.body ∧
       ∃ v, selectPreviousThread.Apply td gs [state, version] v := by
-  obtain ⟨v, happly⟩ :=
+  obtain ⟨v, happly, -⟩ :=
     selectPreviousThread.apply_exists hDeclares hWellTyped hWF hVersion
   refine ⟨?_, v, happly⟩
   cases happly with
   | EApply _ _ hbody => exact Eval.not_stuck hbody
+
+/-- If selectPreviousThread is given a well-formed state, it produces a well-formed state. -/
+theorem selectPreviousThread.preserves_wellFormed {td : TypeDecls} {gs : Globals}
+    {state version s : Value}
+    (hDeclares : Model.Declares td gs)
+    (hWellTyped : Globals.WellTyped td gs)
+    (hWF : State.WellFormed td state)
+    (h : selectPreviousThread.Apply td gs [state, version] s) :
+    State.WellFormed td s := by
+  have hVersion : version.HasType td (.ind "FileVersion") := by
+    cases h with | EApply _ hargs _ =>
+    cases hargs with | cons _ _ hargs =>
+    cases hargs with | cons _ hver _ => exact hver
+  obtain ⟨v, happ, hv⟩ := selectPreviousThread.apply_exists hDeclares hWellTyped hWF hVersion
+  exact (FuncDecl.Apply.unique h happ) ▸ hv
 
 /-- `selectNextComment` checks against the model's tables. -/
 theorem selectNextComment.wellTyped :
@@ -937,10 +1013,21 @@ theorem selectNextComment.progress {td : TypeDecls} {gs : Globals} {state : Valu
     (hWF : State.WellFormed td state) :
     ¬Stuck td (selectNextComment.callEnv gs [state]) selectNextComment.body ∧
       ∃ v, selectNextComment.Apply td gs [state] v := by
-  obtain ⟨v, happly⟩ := selectNextComment.apply_exists hDeclares hWellTyped hWF
+  obtain ⟨v, happly, -⟩ := selectNextComment.apply_exists hDeclares hWellTyped hWF
   refine ⟨?_, v, happly⟩
   cases happly with
   | EApply _ _ hbody => exact Eval.not_stuck hbody
+
+/-- If selectNextComment is given a well-formed state, it produces a well-formed state. -/
+theorem selectNextComment.preserves_wellFormed {td : TypeDecls} {gs : Globals}
+    {state s : Value}
+    (hDeclares : Model.Declares td gs)
+    (hWellTyped : Globals.WellTyped td gs)
+    (hWF : State.WellFormed td state)
+    (h : selectNextComment.Apply td gs [state] s) :
+    State.WellFormed td s := by
+  obtain ⟨v, happ, hv⟩ := selectNextComment.apply_exists hDeclares hWellTyped hWF
+  exact (FuncDecl.Apply.unique h happ) ▸ hv
 
 /-- `selectPreviousComment` checks against the model's tables. -/
 theorem selectPreviousComment.wellTyped :
@@ -961,9 +1048,20 @@ theorem selectPreviousComment.progress {td : TypeDecls} {gs : Globals} {state : 
     (hWF : State.WellFormed td state) :
     ¬Stuck td (selectPreviousComment.callEnv gs [state]) selectPreviousComment.body ∧
       ∃ v, selectPreviousComment.Apply td gs [state] v := by
-  obtain ⟨v, happly⟩ := selectPreviousComment.apply_exists hDeclares hWellTyped hWF
+  obtain ⟨v, happly, -⟩ := selectPreviousComment.apply_exists hDeclares hWellTyped hWF
   refine ⟨?_, v, happly⟩
   cases happly with
   | EApply _ _ hbody => exact Eval.not_stuck hbody
+
+/-- If selectPreviousComment is given a well-formed state, it produces a well-formed state. -/
+theorem selectPreviousComment.preserves_wellFormed {td : TypeDecls} {gs : Globals}
+    {state s : Value}
+    (hDeclares : Model.Declares td gs)
+    (hWellTyped : Globals.WellTyped td gs)
+    (hWF : State.WellFormed td state)
+    (h : selectPreviousComment.Apply td gs [state] s) :
+    State.WellFormed td s := by
+  obtain ⟨v, happ, hv⟩ := selectPreviousComment.apply_exists hDeclares hWellTyped hWF
+  exact (FuncDecl.Apply.unique h happ) ▸ hv
 
 end
