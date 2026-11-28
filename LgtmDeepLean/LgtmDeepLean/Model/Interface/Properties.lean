@@ -714,4 +714,47 @@ theorem completeCommentWithContent.records_comment {td : TypeDecls} {gs : Global
     exact ⟨hcontent, hget sfvs cmfvs ref kvs' [] _ hrefTy hcmF (by simp [List.lookup])
       (by simp [hcF])⟩
 
+/-! # Progress and typing for `addRemoteComments`
+
+The body fetches the batch through a closure the configuration carries, so progress is relative to
+that closure answering (`State.GetRemoteConversationsReturns`).  The rest needs only a `State`: every
+check the body makes on the batch is one the evaluation can answer, and a batch that passes them is
+one the `unreachable`s in `applyBaseThreads` and `applyCurrentThreads` are never reached on.
+`Globals.WellTyped` is spent on typing the predicate the file batch check hands `allEntries`. -/
+
+/-- `addRemoteComments` checks against the model's tables. -/
+theorem addRemoteComments.wellTyped :
+    addRemoteComments.WellTyped modelProgram.typeDecls modelProgram.globals :=
+  modelProgram.wellTyped "addRemoteComments" _ rfl
+
+/-- Whatever `addRemoteComments` returns under the model's tables is an
+`except string (struct State)`. -/
+theorem addRemoteComments.apply_hasType_modelProgram {args : List Value} {v : Value}
+    (h : addRemoteComments.Apply modelProgram.typeDecls modelProgram.globals args v) :
+    v.HasType modelProgram.typeDecls (.except .string (.struct "State")) :=
+  h.hasType modelProgram.wellTyped addRemoteComments.wellTyped
+
+/-- `addRemoteComments` never goes wrong and always answers, given a `State` and a
+`getRemoteConversations` that always answers. -/
+@[lgtm_progress, lgtm_result]
+theorem addRemoteComments.progress {td : TypeDecls} {gs : Globals} {state : Value}
+    (hDeclares : Model.Declares td gs) (hWellTyped : Globals.WellTyped td gs)
+    (hstate : state.HasType td (.struct "State"))
+    (hReturns : State.GetRemoteConversationsReturns td state) :
+    ¬Stuck td (addRemoteComments.callEnv gs [state]) addRemoteComments.body ∧
+      ∃ v, addRemoteComments.Apply td gs [state] v := by
+  obtain ⟨v, happly⟩ := addRemoteComments.apply_exists hDeclares hWellTyped hstate hReturns
+  refine ⟨?_, v, happly⟩
+  cases happly with
+  | EApply _ _ hbody => exact Eval.not_stuck hbody
+
+/-- The same under the model's own tables, where the two table hypotheses are discharged. -/
+theorem addRemoteComments.progress_modelProgram {state : Value}
+    (hstate : state.HasType modelProgram.typeDecls (.struct "State"))
+    (hReturns : State.GetRemoteConversationsReturns modelProgram.typeDecls state) :
+    ¬Stuck modelProgram.typeDecls (addRemoteComments.callEnv modelProgram.globals [state])
+        addRemoteComments.body ∧
+      ∃ v, addRemoteComments.Apply modelProgram.typeDecls modelProgram.globals [state] v :=
+  addRemoteComments.progress Model.declares_modelProgram modelProgram.wellTyped hstate hReturns
+
 end

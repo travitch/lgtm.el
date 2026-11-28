@@ -574,4 +574,1527 @@ theorem completeCommentWithContent.apply_ok_inv {td : TypeDecls} {gs : Globals}
       (.cons (.varRef (by yields_lookup)) .nil)))).unique hb
     exact ⟨s, happ, by simpa using this⟩
 
+/-! # Support lemmas for `addRemoteComments`
+
+The map work `addRemoteComments` does keys its file states by `ModifiedFileRef`, whose comparison is
+`Value.Equiv` rather than `=`, so keeping a file's state findable across puts needs `Value.Equiv` to
+be symmetric and transitive; those come first.  Then existence lemmas for the forms and helpers its
+body goes through. -/
+
+theorem FieldValues.extract?_cons_self {f : FieldName} {b : Value} {fvs : FieldValues} :
+    FieldValues.extract? f ((f, b) :: fvs) = some (b, fvs) := by
+  simp [FieldValues.extract?]
+
+theorem FieldValues.extract?_cons_ne {f g : FieldName} {b : Value} {fvs : FieldValues}
+    (h : f ≠ g) :
+    FieldValues.extract? f ((g, b) :: fvs) =
+      (FieldValues.extract? f fvs).map fun p => (p.1, (g, b) :: p.2) := by
+  have : (f == g) = false := by simpa using h
+  simp [FieldValues.extract?, this]
+
+/-- Extracting two distinct names commutes. -/
+theorem FieldValues.extract?_comm {f g : FieldName} (hfg : f ≠ g) :
+    ∀ {fcs rc rc' : FieldValues} {c0 c : Value},
+      FieldValues.extract? g fcs = some (c0, rc) → FieldValues.extract? f rc = some (c, rc') →
+      ∃ rest, FieldValues.extract? f fcs = some (c, rest) ∧
+        FieldValues.extract? g rest = some (c0, rc')
+  | [], _, _, _, _, h, _ => by simp [FieldValues.extract?] at h
+  | (h, x) :: fcs, rc, rc', c0, c, h1, h2 => by
+    by_cases hgh : g = h
+    · subst hgh
+      rw [FieldValues.extract?_cons_self] at h1
+      obtain ⟨rfl, rfl⟩ : x = c0 ∧ fcs = rc := by simpa using h1
+      refine ⟨(g, x) :: rc', ?_, FieldValues.extract?_cons_self⟩
+      rw [FieldValues.extract?_cons_ne hfg, h2]
+      rfl
+    · rw [FieldValues.extract?_cons_ne hgh] at h1
+      obtain ⟨⟨c0', rc1⟩, he1, hp⟩ := Option.map_eq_some_iff.mp h1
+      obtain ⟨rfl, rfl⟩ : c0' = c0 ∧ (h, x) :: rc1 = rc := by simpa using hp
+      by_cases hfh : f = h
+      · subst hfh
+        rw [FieldValues.extract?_cons_self] at h2
+        obtain ⟨rfl, rfl⟩ := by simpa using h2
+        exact ⟨fcs, FieldValues.extract?_cons_self, he1⟩
+      · rw [FieldValues.extract?_cons_ne hfh] at h2
+        obtain ⟨⟨c', rc1'⟩, he2, hp2⟩ := Option.map_eq_some_iff.mp h2
+        obtain ⟨rfl, rfl⟩ : c' = c ∧ (h, x) :: rc1' = rc' := by simpa using hp2
+        obtain ⟨rest, hr1, hr2⟩ := FieldValues.extract?_comm hfg he1 he2
+        refine ⟨(h, x) :: rest, ?_, ?_⟩
+        · rw [FieldValues.extract?_cons_ne hfh, hr1]
+          rfl
+        · rw [FieldValues.extract?_cons_ne hgh, hr2]
+          rfl
+
+/-- A field extracted from one side of an `EquivFields` has a counterpart on the other. -/
+theorem Value.EquivFields.extract? :
+    ∀ {fbs fcs : FieldValues} {f : FieldName} {b : Value} {rb : FieldValues},
+      Value.EquivFields fbs fcs → FieldValues.extract? f fbs = some (b, rb) →
+      ∃ c rc, FieldValues.extract? f fcs = some (c, rc) ∧ Value.Equiv b c ∧
+        Value.EquivFields rb rc
+  | [], _, _, _, _, _, h => by simp [FieldValues.extract?] at h
+  | (g, b0) :: fbs, fcs, f, b, rb, hE, hx => by
+    simp only [Value.EquivFields] at hE
+    split at hE
+    · next c0 rc hgc =>
+      obtain ⟨hb0, hrest⟩ := hE
+      by_cases hfg : f = g
+      · subst hfg
+        rw [FieldValues.extract?_cons_self] at hx
+        obtain ⟨rfl, rfl⟩ := by simpa using hx
+        exact ⟨c0, rc, hgc, hb0, hrest⟩
+      · rw [FieldValues.extract?_cons_ne hfg] at hx
+        obtain ⟨⟨b', rb'⟩, hx', hp⟩ := Option.map_eq_some_iff.mp hx
+        obtain ⟨rfl, rfl⟩ : b' = b ∧ (g, b0) :: rb' = rb := by simpa using hp
+        obtain ⟨c, rc', h1, h2, h3⟩ := Value.EquivFields.extract? hrest hx'
+        obtain ⟨rest, hr1, hr2⟩ := FieldValues.extract?_comm hfg hgc h1
+        refine ⟨c, rest, hr1, h2, ?_⟩
+        simp only [Value.EquivFields, hr2]
+        exact ⟨hb0, h3⟩
+    · exact hE.elim
+
+/-- Putting a field back in front of the other side of an `EquivFields`. -/
+theorem Value.EquivFields.cons_of_extract? :
+    ∀ {fbs rb fas : FieldValues} {f : FieldName} {a b : Value},
+      FieldValues.extract? f fbs = some (b, rb) → Value.Equiv b a → Value.EquivFields rb fas →
+      Value.EquivFields fbs ((f, a) :: fas)
+  | [], _, _, _, _, _, h, _, _ => by simp [FieldValues.extract?] at h
+  | (g, b0) :: fbs, rb, fas, f, a, b, hx, hba, hE => by
+    by_cases hfg : f = g
+    · subst hfg
+      rw [FieldValues.extract?_cons_self] at hx
+      obtain ⟨rfl, rfl⟩ := by simpa using hx
+      simp only [Value.EquivFields, FieldValues.extract?_cons_self]
+      exact ⟨hba, hE⟩
+    · rw [FieldValues.extract?_cons_ne hfg] at hx
+      obtain ⟨⟨b', rb'⟩, hx', hp⟩ := Option.map_eq_some_iff.mp hx
+      obtain ⟨rfl, rfl⟩ : b' = b ∧ (g, b0) :: rb' = rb := by simpa using hp
+      simp only [Value.EquivFields] at hE
+      split at hE
+      · next c0 rfas hgc =>
+        obtain ⟨hb0, hrest⟩ := hE
+        have ih := Value.EquivFields.cons_of_extract? hx' hba hrest
+        simp only [Value.EquivFields, FieldValues.extract?_cons_ne (Ne.symm hfg), hgc,
+          Option.map_some]
+        exact ⟨hb0, ih⟩
+      · exact hE.elim
+
+set_option hygiene false in
+/-- One case of `Value.Equiv.symm`: split the other side and close what is left. -/
+local macro "equiv_symm_step" : tactic => `(tactic|
+  (rcases b with y|y|y|(_|y)|(y|y)|y|y|y|y|⟨m, y⟩|⟨m, d, y⟩ <;>
+    simp [Value.Equiv] at h ⊢ <;>
+    first
+      | exact h.symm
+      | (rcases h with ⟨rfl, rfl, rfl, rfl⟩; simp)
+      | exact Value.Equiv.symm _ _ h
+      | exact Value.EquivList.symm _ _ h
+      | exact ⟨h.1.symm, Value.EquivFields.symm _ _ h.2⟩
+      | exact ⟨h.1.symm, h.2.1.symm, Value.EquivList.symm _ _ h.2.2⟩))
+
+set_option hygiene false in
+/-- One case of `Value.Equiv.trans`: split the other two sides and close what is left. -/
+local macro "equiv_trans_step" : tactic => `(tactic|
+  (rcases b with y|y|y|(_|y)|(y|y)|y|y|y|y|⟨m, y⟩|⟨m, d, y⟩ <;>
+    simp [Value.Equiv] at h1 ⊢ <;>
+    rcases c with z|z|z|(_|z)|(z|z)|z|z|z|z|⟨k, z⟩|⟨k, e, z⟩ <;>
+    simp [Value.Equiv] at h2 ⊢ <;>
+    first
+      | exact h1.trans h2
+      | (subst_vars; simp)
+      | (obtain ⟨rfl, rfl, rfl, rfl⟩ := h1; exact h2)
+      | exact Value.Equiv.trans _ _ _ h1 h2
+      | exact Value.EquivList.trans _ _ _ h1 h2
+      | exact ⟨h1.1.trans h2.1, Value.EquivFields.trans _ _ _ h1.2 h2.2⟩
+      | exact ⟨h1.1.trans h2.1, h1.2.1.trans h2.2.1, Value.EquivList.trans _ _ _ h1.2.2 h2.2.2⟩))
+
+mutual
+
+theorem Value.Equiv.symm : ∀ (a b : Value), Value.Equiv a b → Value.Equiv b a
+  | .bool x, b, h => by equiv_symm_step
+  | .int x, b, h => by equiv_symm_step
+  | .string x, b, h => by equiv_symm_step
+  | .option none, b, h => by equiv_symm_step
+  | .option (some x), b, h => by equiv_symm_step
+  | .except (.ok x), b, h => by equiv_symm_step
+  | .except (.error x), b, h => by equiv_symm_step
+  | .list x, b, h => by equiv_symm_step
+  | .tuple x, b, h => by equiv_symm_step
+  | .hashmap x, b, h => by equiv_symm_step
+  | .closure x _ _ _, b, h => by equiv_symm_step
+  | .struct n x, b, h => by equiv_symm_step
+  | .ind n c x, b, h => by equiv_symm_step
+  termination_by a => sizeOf a
+
+theorem Value.EquivList.symm : ∀ (as bs : List Value), Value.EquivList as bs →
+    Value.EquivList bs as
+  | [], [], _ => trivial
+  | a :: as, b :: bs, h => ⟨Value.Equiv.symm a b h.1, Value.EquivList.symm as bs h.2⟩
+  | [], _ :: _, h => h.elim
+  | _ :: _, [], h => h.elim
+  termination_by as => sizeOf as
+
+theorem Value.EquivFields.symm : ∀ (fas fbs : FieldValues),
+    Value.EquivFields fas fbs → Value.EquivFields fbs fas
+  | [], [], _ => by simp [Value.EquivFields]
+  | [], _ :: _, h => by simp [Value.EquivFields] at h
+  | (f, a) :: fas, fbs, h => by
+    simp only [Value.EquivFields] at h
+    split at h
+    · next b rb hx =>
+      exact Value.EquivFields.cons_of_extract? hx (Value.Equiv.symm a b h.1)
+        (Value.EquivFields.symm fas rb h.2)
+    · exact h.elim
+  termination_by fas => sizeOf fas
+
+end
+
+mutual
+
+theorem Value.Equiv.trans : ∀ (a b c : Value), Value.Equiv a b → Value.Equiv b c →
+    Value.Equiv a c
+  | .bool x, b, c, h1, h2 => by equiv_trans_step
+  | .int x, b, c, h1, h2 => by equiv_trans_step
+  | .string x, b, c, h1, h2 => by equiv_trans_step
+  | .option none, b, c, h1, h2 => by equiv_trans_step
+  | .option (some x), b, c, h1, h2 => by equiv_trans_step
+  | .except (.ok x), b, c, h1, h2 => by equiv_trans_step
+  | .except (.error x), b, c, h1, h2 => by equiv_trans_step
+  | .list x, b, c, h1, h2 => by equiv_trans_step
+  | .tuple x, b, c, h1, h2 => by equiv_trans_step
+  | .hashmap x, b, c, h1, h2 => by equiv_trans_step
+  | .closure x _ _ _, b, c, h1, h2 => by equiv_trans_step
+  | .struct n x, b, c, h1, h2 => by equiv_trans_step
+  | .ind n cn x, b, c, h1, h2 => by equiv_trans_step
+  termination_by a => sizeOf a
+
+theorem Value.EquivList.trans : ∀ (as bs cs : List Value), Value.EquivList as bs →
+    Value.EquivList bs cs → Value.EquivList as cs
+  | [], [], [], _, _ => trivial
+  | a :: as, b :: bs, c :: cs, h1, h2 =>
+    ⟨Value.Equiv.trans a b c h1.1 h2.1, Value.EquivList.trans as bs cs h1.2 h2.2⟩
+  | [], [], _ :: _, _, h => h.elim
+  | [], _ :: _, _, h, _ => h.elim
+  | _ :: _, [], _, h, _ => h.elim
+  | _ :: _, _ :: _, [], _, h => h.elim
+  termination_by as => sizeOf as
+
+theorem Value.EquivFields.trans : ∀ (fas fbs fcs : FieldValues), Value.EquivFields fas fbs →
+    Value.EquivFields fbs fcs → Value.EquivFields fas fcs
+  | [], fbs, fcs, h1, h2 => by
+    cases fbs with
+    | nil => exact h2
+    | cons _ _ => simp [Value.EquivFields] at h1
+  | (f, a) :: fas, fbs, fcs, h1, h2 => by
+    simp only [Value.EquivFields] at h1
+    split at h1
+    · next b rb hx =>
+      obtain ⟨c, rc, hc, hbc, hr⟩ := Value.EquivFields.extract? h2 hx
+      simp only [Value.EquivFields, hc]
+      exact ⟨Value.Equiv.trans a b c h1.1 hbc, Value.EquivFields.trans fas rb rc h1.2 hr⟩
+    · exact h1.elim
+  termination_by fas => sizeOf fas
+
+end
+
+
+/-- A put at `k'` keeps a binding the map had for any key `k`. -/
+theorem KeyValues.lookup?_put_of_lookup? {td : TypeDecls} {kt : Ty} (hK : Value.Comparable td kt)
+    {kvs kvs' : KeyValues} {k k' v w : Value} (hkeys : ∀ p ∈ kvs, p.1.HasType td kt)
+    (hk : k.HasType td kt) (hk' : k'.HasType td kt)
+    (herase : KeyValues.erase? kvs k' = some kvs') (hl : KeyValues.lookup? kvs k = some (some w)) :
+    ∃ w', KeyValues.lookup? ((k', v) :: kvs') k = some (some w') := by
+  obtain ⟨x, hx⟩ := hK k' k hk' hk
+  cases x with
+  | true => exact ⟨v, by simp [KeyValues.lookup?, hx]⟩
+  | false =>
+  have hne : ¬Value.Equiv k' k := fun h => by
+    simpa using (Value.beq?_eq_some_iff k' k false hx).mpr h
+  suffices h : ∀ kvs kvs', (∀ p ∈ kvs, p.1.HasType td kt) →
+      KeyValues.erase? kvs k' = some kvs' → KeyValues.lookup? kvs k = some (some w) →
+      KeyValues.lookup? kvs' k = some (some w) from
+    ⟨w, by simp [KeyValues.lookup?, hx, h kvs kvs' hkeys herase hl]⟩
+  intro kvs
+  induction kvs with
+  | nil => intro _ _ _ hl; simp [KeyValues.lookup?] at hl
+  | cons q rest ih =>
+    obtain ⟨a, u⟩ := q
+    intro kvs' hkeys herase hl
+    have ha := hkeys (a, u) List.mem_cons_self
+    obtain ⟨y, hy⟩ := hK a k ha hk
+    obtain ⟨z, hz⟩ := hK a k' ha hk'
+    obtain ⟨r, hr⟩ := KeyValues.erase?_of_comparable hK
+      (fun p hp => hkeys p (List.mem_cons_of_mem _ hp)) hk'
+    have hkeys' := fun p hp => hkeys p (List.mem_cons_of_mem _ hp)
+    cases y with
+    | true =>
+      cases z with
+      | true =>
+        exact absurd (Value.Equiv.trans _ _ _ (Value.Equiv.symm _ _ (Value.equiv_of_beq? hz))
+          (Value.equiv_of_beq? hy)) hne
+      | false =>
+        obtain rfl : kvs' = (a, u) :: r := by simpa [KeyValues.erase?, hz, hr] using herase.symm
+        simpa [KeyValues.lookup?, hy] using hl
+    | false =>
+      have hl' : KeyValues.lookup? rest k = some (some w) := by
+        simpa [KeyValues.lookup?, hy] using hl
+      have := ih r hkeys' hr hl'
+      cases z with
+      | true =>
+        obtain rfl : kvs' = r := by simpa [KeyValues.erase?, hz, hr] using herase.symm
+        exact this
+      | false =>
+        obtain rfl : kvs' = (a, u) :: r := by simpa [KeyValues.erase?, hz, hr] using herase.symm
+        simpa [KeyValues.lookup?, hy] using this
+
+/-- Two maps over the same keys bind the same keys. -/
+theorem KeyValues.lookup?_some_of_keys : ∀ {kvs kvs' : KeyValues} {k w : Value},
+    kvs.map Prod.fst = kvs'.map Prod.fst → KeyValues.lookup? kvs k = some (some w) →
+    ∃ w', KeyValues.lookup? kvs' k = some (some w')
+  | [], _, _, _, _, h => by simp [KeyValues.lookup?] at h
+  | _ :: _, [], _, _, h, _ => by simp at h
+  | (a, u) :: kvs, (a', u') :: kvs', k, w, hk, hl => by
+    simp only [List.map_cons, List.cons.injEq] at hk
+    obtain ⟨rfl, hk⟩ := hk
+    simp only [KeyValues.lookup?] at hl ⊢
+    split at hl
+    · next h => exact ⟨u', by simp⟩
+    · next h =>
+      obtain ⟨w', hw'⟩ := KeyValues.lookup?_some_of_keys hk hl
+      exact ⟨w', by simp [hw']⟩
+    · simp at hl
+
+namespace Eval.Yields
+
+theorem boolLit {td : TypeDecls} {env : Env} {b : Bool} :
+    Yields td env (.boolLit b) (.bool b) := Eval.EBoolLit _
+
+theorem optionNone {td : TypeDecls} {env : Env} {t : Ty} :
+    Yields td env (.optionNone t) (.option none) := Eval.ENone _
+
+theorem optionSome {td : TypeDecls} {env : Env} {e : Expression} {v : Value}
+    (h : Yields td env e v) : Yields td env (.optionSome e) (.option (some v)) := Eval.ESome _ h
+
+theorem tupleGet {td : TypeDecls} {env : Env} {e : Expression} {vs : List Value} {i : Nat}
+    {v : Value} (h : Yields td env e (.tuple vs)) (hi : vs[i]? = some v) :
+    Yields td env (.tupleGet e i) v := Eval.ETupleGet _ _ h hi
+
+theorem hashmapToList {td : TypeDecls} {env : Env} {m : Expression} {kvs : KeyValues}
+    (h : Yields td env m (.hashmap kvs)) :
+    Yields td env (.hashmapToList m) (.list (kvs.map fun p => .tuple [p.1, p.2])) :=
+  Eval.EHashmapToList _ h
+
+theorem boolAnd {td : TypeDecls} {env : Env} {l r : Expression} {b₁ b₂ : Bool}
+    (hl : Yields td env l (.bool b₁)) (hr : b₁ = true → Yields td env r (.bool b₂)) :
+    Yields td env (.boolAnd l r) (.bool (b₁ && b₂)) := by
+  cases b₁ with
+  | false => exact Eval.EBoolAndFalse _ _ hl
+  | true => exact Eval.EBoolAndTrue _ _ hl (hr rfl)
+
+theorem exists_lt_int {td : TypeDecls} {env : Env} {l r : Expression} {a b : Int}
+    (hl : Yields td env l (.int a)) (hr : Yields td env r (.int b)) :
+    ∃ x, Yields td env (.lt l r) (.bool x) :=
+  ⟨_, Eval.ELt _ _ hl hr rfl⟩
+
+/-- A fold has a value when every step from an accumulator satisfying `P` does, keeping `P`. -/
+theorem exists_listFoldl {td : TypeDecls} {env : Env} {e i f : Expression} {vs : List Value}
+    {a : Value} {cb : Bindings} {cg : Globals} {ps : Context} {body : Expression}
+    {P : List Value → Value → Prop}
+    (he : Yields td env e (.list vs)) (hi : Yields td env i a)
+    (hf : Yields td env f (.closure cb cg ps body)) (h0 : P [] a)
+    (hstep : ∀ d acc x, x ∈ vs → P d acc → ArgsHaveType td ps [acc, x] ∧
+      ∃ acc', Yields td (Env.extend ⟨cb, cg⟩ ps [acc, x]) body acc' ∧ P (d ++ [x]) acc') :
+    ∃ v, Yields td env (.listFoldl e i f) v ∧ P vs v := by
+  have aux : ∀ (rest : List Value) d a, (∀ x ∈ rest, x ∈ vs) → P d a →
+      ∃ accs, rest.length = accs.length ∧
+        (∀ p ∈ List.foldSteps a rest accs, ArgsHaveType td ps [p.1.1, p.1.2] ∧
+          Eval td (Env.extend ⟨cb, cg⟩ ps [p.1.1, p.1.2]) body p.2) ∧
+        P (d ++ rest) (accs.getLastD a) := by
+    intro rest
+    induction rest with
+    | nil => intro d a _ ha; exact ⟨[], rfl, by simp, by simpa using ha⟩
+    | cons x rest ih =>
+      intro d a hsub ha
+      obtain ⟨hat, acc', hacc', hP⟩ := hstep d a x (hsub x List.mem_cons_self) ha
+      obtain ⟨accs, hlen, hall, hP'⟩ :=
+        ih (d ++ [x]) acc' (fun y hy => hsub y (List.mem_cons_of_mem _ hy)) hP
+      refine ⟨acc' :: accs, by simp [hlen], ?_, by rw [List.getLastD_cons]; simpa using hP'⟩
+      intro p hp
+      rw [List.foldSteps_cons_cons] at hp
+      rcases List.mem_cons.mp hp with rfl | hp
+      · exact ⟨hat, hacc'⟩
+      · exact hall p hp
+  obtain ⟨accs, hlen, hall, hP⟩ := aux vs [] a (fun _ h => h) h0
+  exact ⟨_, Eval.EListFoldl _ _ _ he hi hf hlen (fun p hp => (hall p hp).1)
+    (fun p hp => (hall p hp).2) rfl, by simpa using hP⟩
+
+/-- A search has a value when the predicate answers a `bool` at every element. -/
+theorem exists_listFindIndex {td : TypeDecls} {env : Env} {e f : Expression} {vs : List Value}
+    {cb : Bindings} {cg : Globals} {ps : Context} {body : Expression}
+    (he : Yields td env e (.list vs)) (hf : Yields td env f (.closure cb cg ps body))
+    (hall : ∀ u ∈ vs, ArgsHaveType td ps [u] ∧
+      ∃ b, Yields td (Env.extend ⟨cb, cg⟩ ps [u]) body (.bool b)) :
+    ∃ o, Yields td env (.listFindIndex e f) (.option o) := by
+  have split : ∀ ws : List Value, (∀ u ∈ ws, u ∈ vs) →
+      (∀ u ∈ ws, Yields td (Env.extend ⟨cb, cg⟩ ps [u]) body (.bool false)) ∨
+      ∃ pre w post, ws = pre ++ w :: post ∧
+        (∀ u ∈ pre, Yields td (Env.extend ⟨cb, cg⟩ ps [u]) body (.bool false)) ∧
+        Yields td (Env.extend ⟨cb, cg⟩ ps [w]) body (.bool true) := by
+    intro ws
+    induction ws with
+    | nil => intro _; exact .inl (by simp)
+    | cons x ws ih =>
+      intro hsub
+      obtain ⟨b, hb⟩ := (hall x (hsub x List.mem_cons_self)).2
+      cases b with
+      | true => exact .inr ⟨[], x, ws, rfl, by simp, hb⟩
+      | false =>
+        rcases ih (fun u hu => hsub u (List.mem_cons_of_mem _ hu)) with h | ⟨pre, w, post, rfl, hpre, hw⟩
+        · exact .inl fun u hu => by
+            rcases List.mem_cons.mp hu with rfl | hu
+            · exact hb
+            · exact h u hu
+        · refine .inr ⟨x :: pre, w, post, rfl, fun u hu => ?_, hw⟩
+          rcases List.mem_cons.mp hu with rfl | hu
+          · exact hb
+          · exact hpre u hu
+  rcases split vs (fun _ h => h) with h | ⟨pre, w, post, rfl, hpre, hw⟩
+  · exact ⟨none, listFindIndex_notFound he hf fun u hu => ⟨(hall u hu).1, h u hu⟩⟩
+  · exact ⟨_, listFindIndex_found he hf (fun u hu => ⟨(hall u (by simp [hu])).1, hpre u hu⟩)
+      (hall w (by simp)).1 hw⟩
+
+/-- A mapping over a hashmap has a value when the function answers at every binding. -/
+theorem exists_hashmapMap {td : TypeDecls} {env : Env} {m f : Expression} {kvs : KeyValues}
+    {cb : Bindings} {cg : Globals} {ps : Context} {body : Expression} {Q : Value → Prop}
+    (hm : Yields td env m (.hashmap kvs)) (hf : Yields td env f (.closure cb cg ps body))
+    (hall : ∀ p ∈ kvs, ArgsHaveType td ps [p.1, p.2] ∧
+      ∃ w, Yields td (Env.extend ⟨cb, cg⟩ ps [p.1, p.2]) body w ∧ Q w) :
+    ∃ kvs', Yields td env (.hashmapMap m f) (.hashmap kvs') ∧
+      kvs.map Prod.fst = kvs'.map Prod.fst ∧ ∀ p ∈ kvs', Q p.2 := by
+  have aux : ∀ ws : KeyValues, (∀ p ∈ ws, p ∈ kvs) → ∃ ws', ws.map Prod.fst = ws'.map Prod.fst ∧
+      (∀ p ∈ ws.zip ws', ArgsHaveType td ps [p.1.1, p.1.2] ∧
+        Eval td (Env.extend ⟨cb, cg⟩ ps [p.1.1, p.1.2]) body p.2.2) ∧ ∀ p ∈ ws', Q p.2 := by
+    intro ws
+    induction ws with
+    | nil => intro _; exact ⟨[], rfl, by simp, by simp⟩
+    | cons q ws ih =>
+      intro hsub
+      obtain ⟨hat, w, hw, hQ⟩ := hall q (hsub q List.mem_cons_self)
+      obtain ⟨ws', hk, hz, hq⟩ := ih fun p hp => hsub p (List.mem_cons_of_mem _ hp)
+      refine ⟨(q.1, w) :: ws', by simp [hk], fun p hp => ?_, fun p hp => ?_⟩
+      · rw [List.zip_cons_cons] at hp
+        rcases List.mem_cons.mp hp with rfl | hp
+        · exact ⟨hat, hw⟩
+        · exact hz p hp
+      · rcases List.mem_cons.mp hp with rfl | hp
+        · exact hQ
+        · exact hq p hp
+  obtain ⟨kvs', hk, hz, hq⟩ := aux kvs (fun _ h => h)
+  exact ⟨kvs', Eval.EHashmapMap _ _ hm hf hk (fun p hp => (hz p hp).1) (fun p hp => (hz p hp).2),
+    hk, hq⟩
+
+
+/-! The branching forms carrying a property of the value out past them. -/
+
+theorem existsQ_let_ {td : TypeDecls} {env : Env} {x : String} {e body : Expression} {w : Value}
+    {Q : Value → Prop} (he : Yields td env e w)
+    (h : ∃ v, Yields td ⟨(x, w) :: env.bindings, env.globals⟩ body v ∧ Q v) :
+    ∃ v, Yields td env (.let_ x e body) v ∧ Q v :=
+  let ⟨v, hv, hq⟩ := h; ⟨v, let_ he hv, hq⟩
+
+theorem existsQ_optionMatch_some {td : TypeDecls} {env : Env} {scrut nbody : Expression}
+    {x : String} {sbody : Expression} {w : Value} {Q : Value → Prop}
+    (hscrut : Yields td env scrut (.option (some w)))
+    (h : ∃ v, Yields td ⟨(x, w) :: env.bindings, env.globals⟩ sbody v ∧ Q v) :
+    ∃ v, Yields td env (.optionMatch scrut nbody x sbody) v ∧ Q v :=
+  let ⟨v, hv, hq⟩ := h; ⟨v, optionMatch_some hscrut hv, hq⟩
+
+theorem existsQ_optionMatch_none {td : TypeDecls} {env : Env} {scrut nbody : Expression}
+    {x : String} {sbody : Expression} {Q : Value → Prop}
+    (hscrut : Yields td env scrut (.option none)) (h : ∃ v, Yields td env nbody v ∧ Q v) :
+    ∃ v, Yields td env (.optionMatch scrut nbody x sbody) v ∧ Q v :=
+  let ⟨v, hv, hq⟩ := h; ⟨v, optionMatch_none hscrut hv, hq⟩
+
+theorem existsQ_ite {td : TypeDecls} {env : Env} {c thn els : Expression} {b : Bool}
+    {Q : Value → Prop} (hc : Yields td env c (.bool b))
+    (ht : b = true → ∃ v, Yields td env thn v ∧ Q v)
+    (he : b = false → ∃ v, Yields td env els v ∧ Q v) :
+    ∃ v, Yields td env (.ite c thn els) v ∧ Q v := by
+  cases b with
+  | false => obtain ⟨v, hv, hq⟩ := he rfl; exact ⟨v, Eval.EIteFalse _ _ _ hc hv, hq⟩
+  | true => obtain ⟨v, hv, hq⟩ := ht rfl; exact ⟨v, Eval.EIteTrue _ _ _ hc hv, hq⟩
+
+end Eval.Yields
+
+
+/-- A `BatchScan` value over the three maps. -/
+def BatchScan.value (R L E : KeyValues) : Value :=
+  .struct "BatchScan" [("seenRefs", .hashmap R), ("latestCreated", .hashmap L),
+    ("earliestReply", .hashmap E)]
+
+/-- What typing the fold in `CommentBatch.isWellFormed` keeps of its accumulator. -/
+def CommentBatch.isWellFormed.ScanTy (td : TypeDecls) (acc : Value) : Prop :=
+  acc = .option none ∨ ∃ R L E, acc = .option (some (BatchScan.value R L E)) ∧
+    (∀ q ∈ R, q.1.HasType td (.struct "CommentRef") ∧ q.2.HasType td .bool) ∧
+    (∀ q ∈ L, q.1.HasType td (.struct "ServerId") ∧ ∃ i : Int, q.2 = .int i) ∧
+    (∀ q ∈ E, q.1.HasType td (.struct "ServerId") ∧ ∃ i : Int, q.2 = .int i)
+
+theorem CommentBatch.isWellFormed.ScanTy.hasType {td : TypeDecls} {acc : Value}
+    (hBatch : td.ss.lookup "BatchScan" = some BatchScan)
+    (h : CommentBatch.isWellFormed.ScanTy td acc) :
+    acc.HasType td (.option (.struct "BatchScan")) := by
+  rcases h with rfl | ⟨R, L, E, rfl, hR, hL, hE⟩
+  · exact .optionNone
+  · have hint : ∀ (M : KeyValues), (∀ q ∈ M, q.1.HasType td (.struct "ServerId") ∧
+        ∃ i : Int, q.2 = .int i) → (Value.hashmap M).HasType td (.hashmap (.struct "ServerId") .int) :=
+      fun M hM => .hashmap (fun q hq => (hM q hq).1) fun q hq => by
+        obtain ⟨i, hi⟩ := (hM q hq).2
+        rw [hi]; exact .int i
+    refine .optionSome (Value.hasType_struct_of_fields hBatch rfl fun p hp => ?_)
+    simp only [BatchScan, List.zip_cons_cons, List.zip_nil_right, List.mem_cons,
+      List.not_mem_nil, or_false] at hp
+    rcases hp with rfl | rfl | rfl
+    · exact .hashmap (fun q hq => (hR q hq).1) fun q hq => (hR q hq).2
+    · exact hint L hL
+    · exact hint E hE
+
+/-- A lookup in a map of `int`s at a comparable key: absent, or an `int`. -/
+theorem KeyValues.lookup?_int {td : TypeDecls} {kt : Ty} (hK : Value.Comparable td kt)
+    {M : KeyValues} (hM : ∀ q ∈ M, q.1.HasType td kt ∧ ∃ i : Int, q.2 = .int i) {k : Value}
+    (hk : k.HasType td kt) :
+    KeyValues.lookup? M k = some none ∨ ∃ i : Int, KeyValues.lookup? M k = some (some (.int i)) := by
+  obtain ⟨o, ho⟩ := KeyValues.lookup?_of_comparable hK (fun q hq => (hM q hq).1) hk
+  cases o with
+  | none => exact .inl ho
+  | some w =>
+    obtain ⟨k', hmem⟩ := KeyValues.mem_of_lookup? ho
+    obtain ⟨i, hi⟩ := (hM _ hmem).2
+    simp only at hi
+    exact .inr ⟨i, by rw [ho, hi]⟩
+
+/-- The keys and values of a put into a typed map are typed. -/
+theorem KeyValues.put_typed {M M' : KeyValues} {P : Value × Value → Prop} {k v : Value}
+    (hM : ∀ q ∈ M, P q) (herase : KeyValues.erase? M k = some M') (hkv : P (k, v)) :
+    ∀ q ∈ (k, v) :: M', P q := by
+  intro q hq
+  rcases List.mem_cons.mp hq with rfl | hq
+  · exact hkv
+  · exact hM q (KeyValues.mem_of_erase? herase hq)
+
+/-- The step of the fold in `CommentBatch.isWellFormed` has a value from any accumulator `ScanTy`
+holds of, and the value is one `ScanTy` holds of. -/
+theorem CommentBatch.isWellFormed.step_exists {td : TypeDecls} {cb : Bindings} {cg : Globals}
+    {acc c : Value} (hd : Model.DeclaresTypes td) (hc : c.HasType td (.struct "Comment"))
+    (hP : CommentBatch.isWellFormed.ScanTy td acc) :
+    ∃ acc', Eval.Yields td (Env.extend ⟨cb, cg⟩
+        [("acc", .option (.struct "BatchScan")), ("c", .struct "Comment")] [acc, c])
+      CommentBatch.isWellFormed.step acc' ∧ CommentBatch.isWellFormed.ScanTy td acc' := by
+  have hRef := hd.rigidCommentRef.1
+  have hSid := hd.rigidServerId.1
+  obtain ⟨i, hi⟩ := Comment.hasType_createdTimestamp hd hc
+  obtain ⟨ref, hrefF, hrefTy⟩ := Comment.hasType_ref hd hc
+  unfold CommentBatch.isWellFormed.step
+  rcases hP with rfl | ⟨R, L, E, rfl, hR, hL, hE⟩
+  · exact ⟨_, Eval.Yields.optionMatch_none (.varRef (by yields_lookup)) .optionNone, .inl rfl⟩
+  refine Eval.Yields.existsQ_optionMatch_some (.varRef (by yields_lookup)) ?_
+  obtain ⟨bw, hbF, hbTy⟩ := Value.hasType_field hc hd.comment
+    (f := "backendId") (t := .option (.struct "ServerId")) rfl
+  cases hbTy with
+  | optionNone =>
+    exact ⟨_, Eval.Yields.optionMatch_none (.structGet (.varRef (by yields_lookup)) hbF)
+      .optionNone, .inl rfl⟩
+  | @optionSome sid _ hsidTy =>
+  refine Eval.Yields.existsQ_optionMatch_some (.structGet (.varRef (by yields_lookup)) hbF) ?_
+  obtain ⟨o, ho⟩ := KeyValues.lookup?_of_comparable hRef (fun q hq => (hR q hq).1) hrefTy
+  cases o with
+  | some _ =>
+    exact ⟨_, Eval.Yields.optionMatch_some (.hashmapGet
+      (.structGet (.varRef (by yields_lookup)) rfl) (.structGet (.varRef (by yields_lookup)) hrefF)
+      ho) .optionNone, .inl rfl⟩
+  | none =>
+  refine Eval.Yields.existsQ_optionMatch_none (.hashmapGet
+    (.structGet (.varRef (by yields_lookup)) rfl) (.structGet (.varRef (by yields_lookup)) hrefF)
+    ho) ?_
+  -- the small expressions over the maps, at any environment with the names bound
+  have hcmp : ∀ (env : Env) (M : KeyValues) (sv x f : String) (k : Value) (lit : Bool),
+      (∀ q ∈ M, q.1.HasType td (.struct "ServerId") ∧ ∃ i : Int, q.2 = .int i) →
+      k.HasType td (.struct "ServerId") → env.lookup "c" = some c →
+      env.lookup x = some k → Eval.Yields td env (.structGet (.varRef sv) f) (.hashmap M) →
+      (∃ b, Eval.Yields td env
+        (.optionMatch (.hashmapGet (.structGet (.varRef sv) f) (.varRef x)) (.boolLit lit) "t"
+          (.lt (.structGet (.varRef "c") "createdTimestamp") (.varRef "t"))) (.bool b)) ∧
+      (∃ b, Eval.Yields td env
+        (.optionMatch (.hashmapGet (.structGet (.varRef sv) f) (.varRef x)) (.boolLit lit) "t"
+          (.lt (.varRef "t") (.structGet (.varRef "c") "createdTimestamp"))) (.bool b)) ∧
+      (∃ m : Int, Eval.Yields td env
+        (.optionMatch (.hashmapGet (.structGet (.varRef sv) f) (.varRef x))
+          (.structGet (.varRef "c") "createdTimestamp") "t"
+          (.max (.varRef "t") (.structGet (.varRef "c") "createdTimestamp"))) (.int m)) ∧
+      (∃ m : Int, Eval.Yields td env
+        (.optionMatch (.hashmapGet (.structGet (.varRef sv) f) (.varRef x))
+          (.structGet (.varRef "c") "createdTimestamp") "t"
+          (.min (.varRef "t") (.structGet (.varRef "c") "createdTimestamp"))) (.int m)) := by
+    intro env M sv x f k lit hM hk hcE hxE hsE
+    rcases KeyValues.lookup?_int hSid hM hk with hn | ⟨t, ht⟩
+    · have hg := Eval.Yields.hashmapGet hsE (.varRef hxE) hn
+      exact ⟨⟨_, Eval.Yields.optionMatch_none hg .boolLit⟩, ⟨_, Eval.Yields.optionMatch_none hg .boolLit⟩,
+        ⟨_, Eval.Yields.optionMatch_none hg (.structGet (.varRef hcE) hi)⟩,
+        ⟨_, Eval.Yields.optionMatch_none hg (.structGet (.varRef hcE) hi)⟩⟩
+    · have hg := Eval.Yields.hashmapGet hsE (.varRef hxE) ht
+      have hcT : (Env.mk (("t", .int t) :: env.bindings) env.globals).lookup "c" = some c := by
+        simpa [lgtm_env] using hcE
+      refine ⟨?_, ?_, ⟨_, Eval.Yields.optionMatch_some hg
+          (.max (n₁ := t) (.varRef (by simp [lgtm_env])) (.structGet (.varRef hcT) hi))⟩,
+        ⟨_, Eval.Yields.optionMatch_some hg
+          (.min (n₁ := t) (.varRef (by simp [lgtm_env])) (.structGet (.varRef hcT) hi))⟩⟩
+      · obtain ⟨b, hb⟩ := Eval.Yields.exists_lt_int (td := td) (env := ⟨("t", .int t) :: env.bindings, env.globals⟩) (b := t) (r := .varRef "t") (.structGet (.varRef hcT) hi)
+          (.varRef (by simp [lgtm_env]))
+        exact ⟨b, Eval.Yields.optionMatch_some hg hb⟩
+      · obtain ⟨b, hb⟩ := Eval.Yields.exists_lt_int (td := td) (env := ⟨("t", .int t) :: env.bindings, env.globals⟩) (a := t) (l := .varRef "t") (.varRef (by simp [lgtm_env]))
+          (.structGet (.varRef hcT) hi)
+        exact ⟨b, Eval.Yields.optionMatch_some hg hb⟩
+  have hEty := fun q hq => (hE q hq).1
+  have hLty := fun q hq => (hL q hq).1
+  refine Eval.Yields.existsQ_let_ (w := .bool ?bP) ?hP ?_
+  case hP => refine (hcmp _ E "s" "sid" "earliestReply" sid true hE hsidTy
+    ?_ ?_ ?_).1.choose_spec <;>
+    first | exact Eval.Yields.structGet (Eval.Yields.varRef (by yields_lookup)) (by rfl) | yields_lookup
+  obtain ⟨R', hR'⟩ := KeyValues.erase?_of_comparable hRef (fun q hq => (hR q hq).1) hrefTy
+  obtain ⟨L', hL'⟩ := KeyValues.erase?_of_comparable hSid hLty hsidTy
+  refine Eval.Yields.existsQ_let_ (.structUpdate (.varRef (by yields_lookup))
+    (.cons "seenRefs" (.hashmapPut (.structGet (.varRef (by yields_lookup)) rfl)
+        (.structGet (.varRef (by yields_lookup)) hrefF) .boolLit hR')
+      (.cons "latestCreated" (.hashmapPut (.structGet (.varRef (by yields_lookup)) rfl)
+        (.varRef (by yields_lookup)) (vv := .int ?m) ?hm hL') .nil))) ?_
+  case hm => refine (hcmp _ L "s" "sid" "latestCreated" sid true hL hsidTy
+    ?_ ?_ ?_).2.2.1.choose_spec <;>
+    first | exact Eval.Yields.structGet (Eval.Yields.varRef (by yields_lookup)) (by rfl) | yields_lookup
+  generalize (Exists.choose _ : Int) = m
+  have hR1 : ∀ q ∈ (ref, Value.bool true) :: R',
+      q.1.HasType td (.struct "CommentRef") ∧ q.2.HasType td .bool :=
+    KeyValues.put_typed hR hR' ⟨hrefTy, .bool true⟩
+  have hL1 : ∀ q ∈ (sid, Value.int m) :: L',
+      q.1.HasType td (.struct "ServerId") ∧ ∃ i : Int, q.2 = .int i :=
+    KeyValues.put_typed hL hL' ⟨hsidTy, m, rfl⟩
+  rcases Comment.parent_cases hd hc with hpF | ⟨pid, hpF⟩
+  · refine Eval.Yields.existsQ_optionMatch_none (.structGet (.varRef (by yields_lookup)) hpF) ?_
+    refine Eval.Yields.existsQ_ite (.varRef (by yields_lookup)) (fun _ => ?_)
+      (fun _ => ⟨_, .optionNone, .inl rfl⟩)
+    exact ⟨_, .optionSome (.varRef (by yields_lookup)), .inr ⟨_, _, _, rfl, hR1, hL1, hE⟩⟩
+  have hpidTy := Comment.hasType_parent hd hc hpF
+  refine Eval.Yields.existsQ_optionMatch_some (.structGet (.varRef (by yields_lookup)) hpF) ?_
+  refine Eval.Yields.existsQ_let_ (w := .bool ?bR) ?hR ?_
+  case hR => refine (hcmp _ ((sid, Value.int m) :: L') "s1" "pid" "latestCreated" pid true
+    hL1 hpidTy ?_ ?_ ?_).2.1.choose_spec <;>
+    first | exact Eval.Yields.structGet (Eval.Yields.varRef (by yields_lookup)) (by rfl) | yields_lookup
+  obtain ⟨E', hE'⟩ := KeyValues.erase?_of_comparable hSid hEty hpidTy
+  refine Eval.Yields.existsQ_ite (.boolAnd (.varRef (by yields_lookup))
+    (fun _ => .varRef (by yields_lookup))) (fun _ => ?_) (fun _ => ⟨_, .optionNone, .inl rfl⟩)
+  refine ⟨_, .optionSome (.structUpdate (.varRef (by yields_lookup))
+    (.cons "earliestReply" (.hashmapPut (.structGet (.varRef (by yields_lookup)) rfl)
+      (.varRef (by yields_lookup)) (vv := .int ?m') ?hm' hE') .nil)), .inr ⟨_, _, _, rfl, hR1, hL1, ?_⟩⟩
+  case hm' => refine (hcmp _ E "s1" "pid" "earliestReply" pid true hE hpidTy
+    ?_ ?_ ?_).2.2.2.choose_spec <;>
+    first | exact Eval.Yields.structGet (Eval.Yields.varRef (by yields_lookup)) (by rfl) | yields_lookup
+  exact KeyValues.put_typed hE hE' ⟨hpidTy, _, rfl⟩
+
+
+theorem Value.hasType_tuple2 {td : TypeDecls} {a b : Value} {s t : Ty} (ha : a.HasType td s)
+    (hb : b.HasType td t) : (Value.tuple [a, b]).HasType td (.tuple [s, t]) :=
+  .tuple rfl (by
+    simp only [List.zip_cons_cons, List.zip_nil_right, List.mem_cons, List.not_mem_nil, or_false]
+    rintro p (rfl | rfl) <;> assumption)
+
+namespace Eval.Yields
+
+theorem existsQ_let_of_exists {td : TypeDecls} {env : Env} {x : String} {e body : Expression}
+    {P Q : Value → Prop} (he : ∃ w, Yields td env e w ∧ P w)
+    (h : ∀ w, P w → ∃ v, Yields td ⟨(x, w) :: env.bindings, env.globals⟩ body v ∧ Q v) :
+    ∃ v, Yields td env (.let_ x e body) v ∧ Q v :=
+  let ⟨w, hw, hp⟩ := he; existsQ_let_ hw (h w hp)
+
+theorem existsQ_optionMatch_of_exists {td : TypeDecls} {env : Env} {scrut nbody : Expression}
+    {x : String} {sbody : Expression} {Q : Value → Prop}
+    (hscrut : ∃ o, Yields td env scrut (.option o))
+    (hnone : ∃ v, Yields td env nbody v ∧ Q v)
+    (hsome : ∀ w, ∃ v, Yields td ⟨(x, w) :: env.bindings, env.globals⟩ sbody v ∧ Q v) :
+    ∃ v, Yields td env (.optionMatch scrut nbody x sbody) v ∧ Q v := by
+  obtain ⟨o, ho⟩ := hscrut
+  cases o with
+  | none => exact existsQ_optionMatch_none ho hnone
+  | some w => exact existsQ_optionMatch_some ho (hsome w)
+
+end Eval.Yields
+
+/-- `CommentBatch.isWellFormed` answers a `bool` on any list of comments. -/
+theorem CommentBatch.isWellFormed.apply_exists {td : TypeDecls} {gs : Globals}
+    (hDeclares : Model.Declares td gs) {comments : List Value}
+    (hc : ∀ c ∈ comments, c.HasType td (.struct "Comment")) :
+    ∃ b : Bool, CommentBatch.isWellFormed.Apply td gs [.list comments] (.bool b) := by
+  have hd := hDeclares.toDeclaresTypes
+  suffices h : ∃ v, Eval.Yields td (CommentBatch.isWellFormed.callEnv gs [.list comments])
+      CommentBatch.isWellFormed.body v ∧ ∃ b : Bool, v = .bool b by
+    obtain ⟨v, hv, b, rfl⟩ := h
+    exact ⟨b, .EApply _ (.cons "comments" (.list hc) .nil) hv⟩
+  refine Eval.Yields.existsQ_let_ (.structNew (.cons "seenRefs" .hashmapEmpty
+    (.cons "latestCreated" .hashmapEmpty (.cons "earliestReply" .hashmapEmpty .nil)))) ?_
+  refine Eval.Yields.existsQ_let_of_exists (P := CommentBatch.isWellFormed.ScanTy td)
+    (Eval.Yields.exists_listFoldl (P := fun _ acc => CommentBatch.isWellFormed.ScanTy td acc)
+      (.varRef (by yields_lookup)) (.optionSome (.varRef (by yields_lookup))) .lam
+      (.inr ⟨[], [], [], rfl, by simp, by simp, by simp⟩)
+      fun d acc x hx hP => ⟨.cons "acc" (hP.hasType hDeclares.batchScan) (.cons "c" (hc x hx) .nil),
+        CommentBatch.isWellFormed.step_exists hd (hc x hx) hP⟩) ?_
+  rintro w (rfl | ⟨R, L, E, rfl, hR, hL, hE⟩)
+  · exact ⟨_, Eval.Yields.optionMatch_none (.varRef (by yields_lookup)) .boolLit, _, rfl⟩
+  refine Eval.Yields.existsQ_optionMatch_some (.varRef (by yields_lookup)) ?_
+  refine Eval.Yields.existsQ_optionMatch_of_exists ?_ ⟨_, .boolLit, _, rfl⟩
+    fun _ => ⟨_, .boolLit, _, rfl⟩
+  refine Eval.Yields.exists_listFindIndex
+    (.hashmapToList (.structGet (.varRef (by yields_lookup)) rfl)) .lam ?_
+  intro u hu
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hu
+  obtain ⟨hk, j, hj⟩ := hE q hq
+  refine ⟨.cons "p" (Value.hasType_tuple2 hk (hj ▸ .int j)) .nil, ?_⟩
+  obtain ⟨o, ho⟩ := KeyValues.lookup?_of_comparable hd.rigidServerId.1 (fun q hq => (hL q hq).1) hk
+  cases o with
+  | none => exact ⟨_, .optionMatch_none (.hashmapGet (.structGet (.varRef (by yields_lookup)) rfl)
+      (.tupleGet (.varRef (by yields_lookup)) rfl) ho) .boolLit⟩
+  | some _ => exact ⟨_, .optionMatch_some (.hashmapGet (.structGet (.varRef (by yields_lookup)) rfl)
+      (.tupleGet (.varRef (by yields_lookup)) rfl) ho) .boolLit⟩
+
+
+/-- The predicate `checkFileCommentBatchesWellFormed` hands `allEntries` is typed as it says. -/
+theorem CommentBootstrapState.checkFileCommentBatchesWellFormed.lam_infer {td : TypeDecls}
+    {gs : Globals} (hDeclares : Model.Declares td gs) (hWellTyped : Globals.WellTyped td gs) :
+    ∃ body, CommentBootstrapState.checkFileCommentBatchesWellFormed.body =
+      .app (.varRef "CommentBootstrapState.allEntries") [.varRef "entries",
+        .lam [("entry", .tuple [.struct "ModifiedFileRef", .list (.struct "Comment")])] body] ∧
+      body.infer td ([("entry", .tuple [.struct "ModifiedFileRef", .list (.struct "Comment")])] ++
+        CommentBootstrapState.checkFileCommentBatchesWellFormed.parameters ++ Globals.types gs) =
+        some .bool := by
+  have h := hWellTyped _ _ hDeclares.checkFileCommentBatchesWellFormed
+  rw [FuncDecl.wellTyped_iff_infer_eq_some] at h
+  refine ⟨_, rfl, ?_⟩
+  simp only [CommentBootstrapState.checkFileCommentBatchesWellFormed, Expression.infer_app_eq_some,
+    Expression.inferList_cons_eq_some, Expression.infer_lam_eq_some] at h
+  obtain ⟨ps, hf, t1, ts, h1, ⟨t2, ts', ⟨r, hr, rfl⟩, h3, rfl⟩, rfl⟩ := h
+  simp [Expression.infer_varRef, List.lookup, hDeclares.allEntries, CommentBootstrapState.allEntries,
+    FuncDecl.ty] at hf
+  obtain ⟨-, rfl, -⟩ := hf
+  simpa [CommentBootstrapState.checkFileCommentBatchesWellFormed, List.append_assoc] using hr
+
+
+/-- An entry of a map from files to comment lists, as `Map.toList` hands it out. -/
+def CommentBootstrapState.EntryTy (td : TypeDecls) (x : Value) : Prop :=
+  ∃ fr cs, x = .tuple [fr, .list cs] ∧ fr.HasType td (.struct "ModifiedFileRef") ∧
+    ∀ c ∈ cs, c.HasType td (.struct "Comment")
+
+theorem CommentBootstrapState.EntryTy.hasType {td : TypeDecls} {x : Value}
+    (h : CommentBootstrapState.EntryTy td x) :
+    x.HasType td (.tuple [.struct "ModifiedFileRef", .list (.struct "Comment")]) := by
+  obtain ⟨fr, cs, rfl, hfr, hcs⟩ := h
+  exact Value.hasType_tuple2 hfr (.list hcs)
+
+/-- An entry the check accepted: its file is tracked and its batch is well formed. -/
+def CommentBootstrapState.EntryGood (td : TypeDecls) (gs : Globals) (S : KeyValues) (x : Value) :
+    Prop :=
+  ∃ fr cs fs, x = .tuple [fr, .list cs] ∧ KeyValues.lookup? S fr = some (some fs) ∧
+    CommentBatch.isWellFormed.Apply td gs [.list cs] (.bool true)
+
+theorem CommentBootstrapState.checkFileCommentBatchesWellFormed.apply_exists {td : TypeDecls}
+    {gs : Globals} (hDeclares : Model.Declares td gs) (hWellTyped : Globals.WellTyped td gs)
+    {S : KeyValues} (hSk : ∀ q ∈ S, q.1.HasType td (.struct "ModifiedFileRef"))
+    (hSv : ∀ q ∈ S, q.2.HasType td (.struct "ModifiedFileState")) {entries : List Value}
+    (hent : ∀ x ∈ entries, CommentBootstrapState.EntryTy td x) :
+    ∃ b : Bool, CommentBootstrapState.checkFileCommentBatchesWellFormed.Apply td gs
+        [.hashmap S, .list entries] (.bool b) ∧
+      (b = true → ∀ x ∈ entries, CommentBootstrapState.EntryGood td gs S x) := by
+  have hd := hDeclares.toDeclaresTypes
+  have hMFR := hd.comparableModifiedFileRef
+  obtain ⟨lb, hbodyEq, hlb⟩ :=
+    CommentBootstrapState.checkFileCommentBatchesWellFormed.lam_infer hDeclares hWellTyped
+  simp only [CommentBootstrapState.checkFileCommentBatchesWellFormed, Expression.app.injEq,
+    List.cons.injEq, Expression.lam.injEq, true_and, and_true] at hbodyEq
+  have hargs : ArgsHaveType td CommentBootstrapState.checkFileCommentBatchesWellFormed.parameters
+      [.hashmap S, .list entries] :=
+    .cons "fileStates" (.hashmap hSk hSv) (.cons "entries" (.list fun x hx => (hent x hx).hasType) .nil)
+  have hclo := Eval.hasType (Eval.ELam (td := td)
+      (env := CommentBootstrapState.checkFileCommentBatchesWellFormed.callEnv gs
+        [.hashmap S, .list entries])
+      [("entry", .tuple [.struct "ModifiedFileRef", .list (.struct "Comment")])] lb)
+    (Env.hasType_callEnv hWellTyped hargs)
+    (Expression.infer_lam_eq_some.mpr ⟨_, by simpa [List.append_assoc, FuncDecl.callEnv, Globals.env, Env.extend] using hlb, rfl⟩)
+  -- the predicate, at one entry
+  have hp : ∀ x ∈ entries, ∃ b : Bool, Eval.Yields td (Env.extend
+      ⟨(CommentBootstrapState.checkFileCommentBatchesWellFormed.callEnv gs
+        [.hashmap S, .list entries]).bindings, gs⟩
+      [("entry", .tuple [.struct "ModifiedFileRef", .list (.struct "Comment")])] [x]) lb (.bool b) ∧
+      (b = true → CommentBootstrapState.EntryGood td gs S x) := by
+    intro x hx
+    obtain ⟨fr, cs, rfl, hfr, hcs⟩ := hent x hx
+    rw [← hbodyEq]
+    obtain ⟨o, ho⟩ := KeyValues.lookup?_of_comparable hMFR hSk hfr
+    cases o with
+    | none =>
+      exact ⟨false, .optionMatch_none (.hashmapGet (.varRef (by yields_lookup))
+        (.tupleGet (.varRef (by yields_lookup)) rfl) ho) .boolLit, by simp⟩
+    | some fs =>
+      obtain ⟨b, hb⟩ := CommentBatch.isWellFormed.apply_exists hDeclares hcs
+      exact ⟨b, .optionMatch_some (.hashmapGet (.varRef (by yields_lookup))
+          (.tupleGet (.varRef (by yields_lookup)) rfl) ho)
+        (.app_global (by yields_lookup using hDeclares.isWellFormed) (by yields_lookup)
+          (.cons (.tupleGet (.varRef (by yields_lookup)) rfl) .nil) hb),
+        fun h => ⟨fr, cs, fs, rfl, ho, h ▸ hb⟩⟩
+  have hAE : ∃ b : Bool, CommentBootstrapState.allEntries.Apply td gs
+      [.list entries, (CommentBootstrapState.checkFileCommentBatchesWellFormed.callEnv gs
+        [.hashmap S, .list entries]).closure
+        [("entry", .tuple [.struct "ModifiedFileRef", .list (.struct "Comment")])] lb] (.bool b) ∧
+      (b = true → ∀ x ∈ entries, CommentBootstrapState.EntryGood td gs S x) := by
+    obtain ⟨v, hv, b, rfl, hb⟩ := Eval.Yields.exists_listFoldl
+      (env := CommentBootstrapState.allEntries.callEnv gs [.list entries,
+        (CommentBootstrapState.checkFileCommentBatchesWellFormed.callEnv gs
+          [.hashmap S, .list entries]).closure
+          [("entry", .tuple [.struct "ModifiedFileRef", .list (.struct "Comment")])] lb])
+      (e := .varRef "xs") (i := .boolLit true)
+      (f := .lam [("acc", .bool), ("x", .tuple [.struct "ModifiedFileRef", .list (.struct "Comment")])]
+        (.boolAnd (.varRef "acc") (.app (.varRef "p") [.varRef "x"])))
+      (P := fun d acc => ∃ b : Bool, acc = .bool b ∧
+        (b = true → ∀ x ∈ d, CommentBootstrapState.EntryGood td gs S x))
+      (.varRef (by yields_lookup)) .boolLit .lam ⟨true, rfl, by simp⟩ (by
+        rintro d acc x hx ⟨b, rfl, hb⟩
+        refine ⟨.cons "acc" (.bool b) (.cons "x" (hent x hx).hasType .nil), ?_⟩
+        obtain ⟨b', hb', hgood⟩ := hp x hx
+        cases b with
+        | false =>
+          exact ⟨_, Eval.EBoolAndFalse _ _ (Eval.Yields.varRef (by yields_lookup)), false, rfl,
+            by simp⟩
+        | true =>
+          refine ⟨_, Eval.EBoolAndTrue _ _ (Eval.Yields.varRef (by yields_lookup))
+            (Eval.Yields.app (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup)) .nil)
+              (.cons "entry" (hent x hx).hasType .nil) hb'), b', rfl, fun h y hy => ?_⟩
+          rcases List.mem_append.mp hy with hy | hy
+          · exact hb rfl y hy
+          · obtain rfl := List.mem_singleton.mp hy
+            exact hgood h)
+    exact ⟨b, .EApply _ (.cons "xs" (.list fun x hx => (hent x hx).hasType)
+      (.cons "p" (by simpa using hclo) .nil)) hv, hb⟩
+  obtain ⟨b, hAE, hb⟩ := hAE
+  subst hbodyEq
+  exact ⟨b, .EApply _ hargs (Eval.Yields.app_global (by yields_lookup using hDeclares.allEntries)
+    (by yields_lookup) (.cons (.varRef (by yields_lookup)) (.cons .lam .nil)) hAE), hb⟩
+
+
+/-- A `CommentBootstrapState` value over its three fields. -/
+def CommentBootstrapState.value (T : List Value) (B C : KeyValues) : Value :=
+  .struct "CommentBootstrapState" [("topLevelComments", .list T), ("baseComments", .hashmap B),
+    ("currentComments", .hashmap C)]
+
+/-- A map from files to lists of comments, as typing has it. -/
+def CommentBootstrapState.FileMapTy (td : TypeDecls) (B : KeyValues) : Prop :=
+  ∀ q ∈ B, q.1.HasType td (.struct "ModifiedFileRef") ∧
+    ∃ cs, q.2 = .list cs ∧ ∀ c ∈ cs, c.HasType td (.struct "Comment")
+
+theorem CommentBootstrapState.FileMapTy.hasType {td : TypeDecls} {B : KeyValues}
+    (h : CommentBootstrapState.FileMapTy td B) :
+    (Value.hashmap B).HasType td (.hashmap (.struct "ModifiedFileRef") (.list (.struct "Comment"))) :=
+  .hashmap (fun q hq => (h q hq).1) fun q hq => by
+    obtain ⟨cs, hcs, hall⟩ := (h q hq).2
+    rw [hcs]; exact .list hall
+
+theorem CommentBootstrapState.FileMapTy.entries {td : TypeDecls} {B : KeyValues}
+    (h : CommentBootstrapState.FileMapTy td B) :
+    ∀ x ∈ B.map (fun p => Value.tuple [p.1, p.2]), CommentBootstrapState.EntryTy td x := by
+  intro x hx
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx
+  obtain ⟨hk, cs, hcs, hall⟩ := h q hq
+  exact ⟨q.1, cs, by rw [← hcs], hk, hall⟩
+
+theorem CommentBootstrapState.value_hasType {td : TypeDecls}
+    (hCBS : td.ss.lookup "CommentBootstrapState" = some CommentBootstrapState)
+    {T : List Value} {B C : KeyValues} (hT : ∀ c ∈ T, c.HasType td (.struct "Comment"))
+    (hB : CommentBootstrapState.FileMapTy td B) (hC : CommentBootstrapState.FileMapTy td C) :
+    (CommentBootstrapState.value T B C).HasType td (.struct "CommentBootstrapState") := by
+  refine Value.hasType_struct_of_fields hCBS rfl fun p hp => ?_
+  simp only [CommentBootstrapState, List.zip_cons_cons,
+    List.zip_nil_right, List.mem_cons, List.not_mem_nil, or_false] at hp
+  rcases hp with rfl | rfl | rfl
+  · exact .list hT
+  · exact hB.hasType
+  · exact hC.hasType
+
+/-- Adding a comment to the bucket of a file keeps the map typed. -/
+theorem CommentBootstrapState.FileMapTy.put {td : TypeDecls} {B B' : KeyValues} {fr : Value}
+    {cs : List Value} (hB : CommentBootstrapState.FileMapTy td B)
+    (herase : KeyValues.erase? B fr = some B') (hfr : fr.HasType td (.struct "ModifiedFileRef"))
+    (hcs : ∀ c ∈ cs, c.HasType td (.struct "Comment")) :
+    CommentBootstrapState.FileMapTy td ((fr, .list cs) :: B') :=
+  KeyValues.put_typed hB herase ⟨hfr, cs, rfl, hcs⟩
+
+/-- The bucket a lookup finds in a typed map, with the comment in front: the new bucket. -/
+theorem CommentBootstrapState.FileMapTy.bucket {td : TypeDecls} {B : KeyValues} {fr c : Value}
+    (hd : Model.DeclaresTypes td) (hB : CommentBootstrapState.FileMapTy td B)
+    (hfr : fr.HasType td (.struct "ModifiedFileRef")) (hc : c.HasType td (.struct "Comment")) :
+    (KeyValues.lookup? B fr = some none) ∨
+      ∃ cs, KeyValues.lookup? B fr = some (some (.list cs)) ∧
+        ∀ c' ∈ c :: cs, c'.HasType td (.struct "Comment") := by
+  obtain ⟨o, ho⟩ := KeyValues.lookup?_of_comparable hd.comparableModifiedFileRef
+    (fun q hq => (hB q hq).1) hfr
+  cases o with
+  | none => exact .inl ho
+  | some w =>
+    obtain ⟨k', hmem⟩ := KeyValues.mem_of_lookup? ho
+    obtain ⟨cs, hcs, hall⟩ := (hB _ hmem).2
+    simp only at hcs
+    subst hcs
+    refine .inr ⟨cs, ho, fun c' hc' => ?_⟩
+    rcases List.mem_cons.mp hc' with rfl | hc'
+    · exact hc
+    · exact hall c' hc'
+
+
+/-- `groupComments` answers on typed groups and typed comments, with typed groups. -/
+theorem addRemoteComments.groupComments.apply_exists {td : TypeDecls} {gs : Globals}
+    (hDeclares : Model.Declares td gs) :
+    ∀ (comments T : List Value) (B C : KeyValues), (∀ c ∈ T, c.HasType td (.struct "Comment")) →
+      CommentBootstrapState.FileMapTy td B → CommentBootstrapState.FileMapTy td C →
+      (∀ c ∈ comments, c.HasType td (.struct "Comment")) →
+      ∃ T' B' C', addRemoteComments.groupComments.Apply td gs
+          [CommentBootstrapState.value T B C, .list comments] (CommentBootstrapState.value T' B' C') ∧
+        (∀ c ∈ T', c.HasType td (.struct "Comment")) ∧ CommentBootstrapState.FileMapTy td B' ∧
+        CommentBootstrapState.FileMapTy td C'
+  | [], T, B, C, hT, hB, hC, _ =>
+    ⟨T, B, C, .EApply _ (.cons "bootstrapState0" (CommentBootstrapState.value_hasType
+        hDeclares.commentBootstrapState hT hB hC) (.cons "comments" (.list (fun _ h => by simp at h)) .nil))
+      (Eval.Yields.listMatch_nil (.varRef (by yields_lookup)) (.varRef (by yields_lookup))),
+      hT, hB, hC⟩
+  | c :: rest, T, B, C, hT, hB, hC, hcs => by
+    have hd := hDeclares.toDeclaresTypes
+    have hc := hcs c List.mem_cons_self
+    have hrest := fun c' hc' => hcs c' (List.mem_cons_of_mem _ hc')
+    have hargs := ArgsHaveType.cons (td := td) (x := "bootstrapState0")
+      (CommentBootstrapState.value_hasType hDeclares.commentBootstrapState hT hB hC)
+      (.cons "comments" (.list hcs) .nil)
+    obtain ⟨locv, hlocF, hlocTy⟩ := Comment.hasType_location hd hc
+    rcases CommentLocation.eq_of_hasType hd.commentLocation hlocTy with rfl | ⟨l, rfl, hl⟩
+    · obtain ⟨T', B', C', happ, hT', hB', hC'⟩ :=
+        addRemoteComments.groupComments.apply_exists hDeclares rest (c :: T) B C
+          (fun c' hc' => by
+            rcases List.mem_cons.mp hc' with rfl | hc'
+            · exact hc
+            · exact hT c' hc') hB hC hrest
+      exact ⟨T', B', C', .EApply _ hargs (Eval.Yields.listMatch_cons (.varRef (by yields_lookup))
+        (.indMatch (.structGet (.varRef (by yields_lookup)) hlocF) rfl
+          (.let_ (.structUpdate (.varRef (by yields_lookup))
+              (.cons "topLevelComments" (.lcons (.varRef (by yields_lookup))
+                (.structGet (.varRef (by yields_lookup)) rfl)) .nil))
+            (.app_global (by yields_lookup using hDeclares.groupComments) (by yields_lookup)
+              (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup)) .nil))
+              happ)))), hT', hB', hC'⟩
+    · obtain ⟨fr, hfrF, hfrTy⟩ := Value.hasType_field hl hd.commentFileLocation
+        (f := "fileRef") (t := .struct "ModifiedFileRef") rfl
+      obtain ⟨ver, hverF, hverTy⟩ := Value.hasType_field hl hd.commentFileLocation
+        (f := "version") (t := .ind "FileVersion") rfl
+      rcases FileVersion.eq_of_hasType hd.fileVersion hverTy with rfl | rfl
+      · obtain ⟨B1, hB1⟩ := KeyValues.erase?_of_comparable hd.comparableModifiedFileRef
+          (fun q hq => (hB q hq).1) hfrTy
+        rcases hB.bucket hd hfrTy hc with hn | ⟨cs, hs, hcs'⟩
+        · obtain ⟨T', B', C', happ, hT', hB', hC'⟩ :=
+            addRemoteComments.groupComments.apply_exists hDeclares rest T _ C hT
+              (hB.put hB1 hfrTy (cs := [c]) (by simpa using hc)) hC hrest
+          exact ⟨T', B', C', .EApply _ hargs (Eval.Yields.listMatch_cons (.varRef (by yields_lookup))
+            (.indMatch (.structGet (.varRef (by yields_lookup)) hlocF) rfl
+              (.indMatch (.structGet (.varRef (by yields_lookup)) hverF) rfl
+                (.let_ (.optionMatch_none (.hashmapGet (.structGet (.varRef (by yields_lookup)) rfl)
+                    (.structGet (.varRef (by yields_lookup)) hfrF) hn)
+                    (.lcons (.varRef (by yields_lookup)) .lnil))
+                  (.let_ (.structUpdate (.varRef (by yields_lookup))
+                      (.cons "baseComments" (.hashmapPut (.structGet (.varRef (by yields_lookup)) rfl)
+                        (.structGet (.varRef (by yields_lookup)) hfrF) (.varRef (by yields_lookup))
+                        hB1) .nil))
+                    (.app_global (by yields_lookup using hDeclares.groupComments) (by yields_lookup)
+                      (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup)) .nil))
+                      happ)))))), hT', hB', hC'⟩
+        · obtain ⟨T', B', C', happ, hT', hB', hC'⟩ :=
+            addRemoteComments.groupComments.apply_exists hDeclares rest T _ C hT
+              (hB.put hB1 hfrTy hcs') hC hrest
+          exact ⟨T', B', C', .EApply _ hargs (Eval.Yields.listMatch_cons (.varRef (by yields_lookup))
+            (.indMatch (.structGet (.varRef (by yields_lookup)) hlocF) rfl
+              (.indMatch (.structGet (.varRef (by yields_lookup)) hverF) rfl
+                (.let_ (.optionMatch_some (.hashmapGet (.structGet (.varRef (by yields_lookup)) rfl)
+                    (.structGet (.varRef (by yields_lookup)) hfrF) hs)
+                    (.lcons (.varRef (by yields_lookup)) (.varRef (by yields_lookup))))
+                  (.let_ (.structUpdate (.varRef (by yields_lookup))
+                      (.cons "baseComments" (.hashmapPut (.structGet (.varRef (by yields_lookup)) rfl)
+                        (.structGet (.varRef (by yields_lookup)) hfrF) (.varRef (by yields_lookup))
+                        hB1) .nil))
+                    (.app_global (by yields_lookup using hDeclares.groupComments) (by yields_lookup)
+                      (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup)) .nil))
+                      happ)))))), hT', hB', hC'⟩
+      · obtain ⟨C1, hC1⟩ := KeyValues.erase?_of_comparable hd.comparableModifiedFileRef
+          (fun q hq => (hC q hq).1) hfrTy
+        rcases hC.bucket hd hfrTy hc with hn | ⟨cs, hs, hcs'⟩
+        · obtain ⟨T', B', C', happ, hT', hB', hC'⟩ :=
+            addRemoteComments.groupComments.apply_exists hDeclares rest T B _ hT hB
+              (hC.put hC1 hfrTy (cs := [c]) (by simpa using hc)) hrest
+          exact ⟨T', B', C', .EApply _ hargs (Eval.Yields.listMatch_cons (.varRef (by yields_lookup))
+            (.indMatch (.structGet (.varRef (by yields_lookup)) hlocF) rfl
+              (.indMatch (.structGet (.varRef (by yields_lookup)) hverF) rfl
+                (.let_ (.optionMatch_none (.hashmapGet (.structGet (.varRef (by yields_lookup)) rfl)
+                    (.structGet (.varRef (by yields_lookup)) hfrF) hn)
+                    (.lcons (.varRef (by yields_lookup)) .lnil))
+                  (.let_ (.structUpdate (.varRef (by yields_lookup))
+                      (.cons "currentComments" (.hashmapPut (.structGet (.varRef (by yields_lookup)) rfl)
+                        (.structGet (.varRef (by yields_lookup)) hfrF) (.varRef (by yields_lookup))
+                        hC1) .nil))
+                    (.app_global (by yields_lookup using hDeclares.groupComments) (by yields_lookup)
+                      (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup)) .nil))
+                      happ)))))), hT', hB', hC'⟩
+        · obtain ⟨T', B', C', happ, hT', hB', hC'⟩ :=
+            addRemoteComments.groupComments.apply_exists hDeclares rest T B _ hT hB
+              (hC.put hC1 hfrTy hcs') hrest
+          exact ⟨T', B', C', .EApply _ hargs (Eval.Yields.listMatch_cons (.varRef (by yields_lookup))
+            (.indMatch (.structGet (.varRef (by yields_lookup)) hlocF) rfl
+              (.indMatch (.structGet (.varRef (by yields_lookup)) hverF) rfl
+                (.let_ (.optionMatch_some (.hashmapGet (.structGet (.varRef (by yields_lookup)) rfl)
+                    (.structGet (.varRef (by yields_lookup)) hfrF) hs)
+                    (.lcons (.varRef (by yields_lookup)) (.varRef (by yields_lookup))))
+                  (.let_ (.structUpdate (.varRef (by yields_lookup))
+                      (.cons "currentComments" (.hashmapPut (.structGet (.varRef (by yields_lookup)) rfl)
+                        (.structGet (.varRef (by yields_lookup)) hfrF) (.varRef (by yields_lookup))
+                        hC1) .nil))
+                    (.app_global (by yields_lookup using hDeclares.groupComments) (by yields_lookup)
+                      (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup)) .nil))
+                      happ)))))), hT', hB', hC'⟩
+
+
+theorem CommentThreads.empty.apply_exists {td : TypeDecls} {gs : Globals} :
+    ∃ v, CommentThreads.empty.Apply td gs [] v :=
+  ⟨_, .EApply _ .nil (Eval.Yields.structNew (.cons "commentTreeNodes" .hashmapEmpty
+    (.cons "serverCommentIds" .hashmapEmpty (.cons "locationRoots" .hashmapEmpty .nil))))⟩
+
+theorem ModifiedFileState.resetFileState.apply_exists {td : TypeDecls} {gs : Globals}
+    (hDeclares : Model.Declares td gs) {fs : Value}
+    (hfs : fs.HasType td (.struct "ModifiedFileState")) :
+    ∃ v, ModifiedFileState.resetFileState.Apply td gs [fs] v := by
+  have hd := hDeclares.toDeclaresTypes
+  obtain ⟨r, hrF, -⟩ := Value.hasType_field hfs hd.modifiedFileState
+    (f := "ref") (t := .struct "ModifiedFileRef") rfl
+  obtain ⟨fr, hfrF, -⟩ := Value.hasType_field hfs hd.modifiedFileState
+    (f := "fileRef") (t := .struct "FileRef") rfl
+  obtain ⟨e, he⟩ := CommentThreads.empty.apply_exists (td := td) (gs := gs)
+  exact ⟨_, .EApply _ (.cons "fileState" hfs .nil) (Eval.Yields.structNew
+    (.cons "ref" (.structGet (.varRef (by yields_lookup)) hrF)
+      (.cons "fileRef" (.structGet (.varRef (by yields_lookup)) hfrF)
+        (.cons "selectedComment" .optionNone
+          (.cons "baseThreads" (.app_global (by yields_lookup using hDeclares.empty) (by yields_lookup)
+              .nil he)
+            (.cons "currentThreads" (.app_global (by yields_lookup using hDeclares.empty)
+              (by yields_lookup) .nil he) .nil))))))⟩
+
+/-- `resetCommentState` answers on a file manager, with a state over the same files. -/
+theorem ModifiedFileManager.resetCommentState.apply_exists {td : TypeDecls} {gs : Globals}
+    (hDeclares : Model.Declares td gs) {fm : Value}
+    (hfm : fm.HasType td (.struct "ModifiedFileManager")) :
+    ∃ fm' kvs kvs', ModifiedFileManager.resetCommentState.Apply td gs [fm] fm' ∧
+      fm.field? "state" = some (.hashmap kvs) ∧ fm'.field? "state" = some (.hashmap kvs') ∧
+      kvs.map Prod.fst = kvs'.map Prod.fst := by
+  have hd := hDeclares.toDeclaresTypes
+  obtain ⟨m, hmF, hmTy⟩ := Value.hasType_field hfm hd.modifiedFileManager
+    (f := "state") (t := .hashmap (.struct "ModifiedFileRef") (.struct "ModifiedFileState")) rfl
+  obtain ⟨kvs, rfl⟩ := Value.eq_hashmap_of_hasType hmTy
+  obtain ⟨mf, hmfF, -⟩ := Value.hasType_field hfm hd.modifiedFileManager
+    (f := "modifiedFiles") (t := .list (.struct "ModifiedFileRef")) rfl
+  have hkv : (∀ p ∈ kvs, p.1.HasType td (.struct "ModifiedFileRef")) ∧
+      ∀ p ∈ kvs, p.2.HasType td (.struct "ModifiedFileState") := by
+    cases hmTy with
+    | hashmap hk hv => exact ⟨hk, hv⟩
+  obtain ⟨kvs', hmap, hkeys, -⟩ := Eval.Yields.exists_hashmapMap (Q := fun _ => True)
+    (env := ModifiedFileManager.resetCommentState.callEnv gs [fm])
+    (m := .structGet (.varRef "fileState") "state")
+    (f := .lam [("_r", .struct "ModifiedFileRef"), ("s", .struct "ModifiedFileState")]
+      (.app (.varRef "ModifiedFileState.resetFileState") [.varRef "s"]))
+    (.structGet (.varRef (by yields_lookup)) hmF) .lam fun p hp => by
+      obtain ⟨w, hw⟩ := ModifiedFileState.resetFileState.apply_exists hDeclares (hkv.2 p hp)
+      exact ⟨.cons "_r" (hkv.1 p hp) (.cons "s" (hkv.2 p hp) .nil), w,
+        .app_global (by yields_lookup using hDeclares.resetFileState) (by yields_lookup)
+          (.cons (.varRef (by yields_lookup)) .nil) hw, trivial⟩
+  exact ⟨_, kvs, kvs', .EApply _ (.cons "fileState" hfm .nil) (Eval.Yields.let_ hmap
+    (.structNew (.cons "modifiedFiles" (.structGet (.varRef (by yields_lookup)) hmfF)
+      (.cons "state" (.varRef (by yields_lookup)) .nil)))), hmF, rfl, hkeys⟩
+
+
+/-- `applyBaseThreads` answers on a typed state when every entry names a file the state tracks and carries a
+batch the checks accept; the files it tracked it still does. -/
+theorem FileThreadsBootstrapState.applyBaseThreads.apply_exists {td : TypeDecls} {gs : Globals}
+    (hDeclares : Model.Declares td gs) :
+    ∀ (entries : List Value) (S : KeyValues),
+      (∀ q ∈ S, q.1.HasType td (.struct "ModifiedFileRef")) →
+      (∀ q ∈ S, q.2.HasType td (.struct "ModifiedFileState")) →
+      (∀ x ∈ entries, ∃ fr cs fs, x = .tuple [fr, .list cs] ∧
+        fr.HasType td (.struct "ModifiedFileRef") ∧ KeyValues.lookup? S fr = some (some fs) ∧
+        CommentBatch.WellFormed td cs) →
+      ∃ S', FileThreadsBootstrapState.applyBaseThreads.Apply td gs
+          [.struct "FileThreadsBootstrapState" [("state", .hashmap S)], .list entries]
+          (.struct "FileThreadsBootstrapState" [("state", .hashmap S')]) ∧
+        (∀ q ∈ S', q.1.HasType td (.struct "ModifiedFileRef")) ∧
+        (∀ q ∈ S', q.2.HasType td (.struct "ModifiedFileState")) ∧
+        (∀ k fs, k.HasType td (.struct "ModifiedFileRef") →
+          KeyValues.lookup? S k = some (some fs) → ∃ fs', KeyValues.lookup? S' k = some (some fs'))
+  | entries, S, hSk, hSv, hent => by
+    have hd := hDeclares.toDeclaresTypes
+    have hMFR := hd.comparableModifiedFileRef
+    have hbsTy : (Value.struct "FileThreadsBootstrapState" [("state", .hashmap S)]).HasType td
+        (.struct "FileThreadsBootstrapState") :=
+      Value.hasType_struct_of_fields hDeclares.fileThreadsBootstrapState rfl fun p hp => by
+        simp only [FileThreadsBootstrapState, List.zip_cons_cons, List.zip_nil_right,
+          List.mem_singleton] at hp
+        subst hp
+        exact .hashmap hSk hSv
+    have hentTy : ∀ x ∈ entries, x.HasType td
+        (.tuple [.struct "ModifiedFileRef", .list (.struct "Comment")]) := by
+      intro x hx
+      obtain ⟨fr, cs, fs, rfl, hfr, -, hcs⟩ := hent x hx
+      exact Value.hasType_tuple2 hfr (.list hcs.hasType)
+    have hargs := ArgsHaveType.cons (td := td) (x := "bootstrapState0") hbsTy
+      (.cons "entries" (.list hentTy) .nil)
+    match entries, hent, hargs with
+    | [], _, hargs =>
+      exact ⟨S, .EApply _ hargs (Eval.Yields.listMatch_nil (.varRef (by yields_lookup))
+        (.varRef (by yields_lookup))), hSk, hSv, fun _ fs _ h => ⟨fs, h⟩⟩
+    | x :: rest, hent, hargs =>
+      obtain ⟨fr, cs, fs, rfl, hfr, hlk, hBatch⟩ := hent _ List.mem_cons_self
+      obtain ⟨k', hmem⟩ := KeyValues.mem_of_lookup? hlk
+      have hfs := hSv _ hmem
+      obtain ⟨mfvs, rfl⟩ := Value.eq_struct_of_hasType hfs
+      obtain ⟨threads, hassemble, hassembled⟩ := assembleCommentTrees.apply_exists hDeclares hBatch
+      obtain ⟨S1, hS1⟩ := KeyValues.erase?_of_comparable hMFR hSk hfr
+      have hfs' : (Value.struct "ModifiedFileState" (FieldValues.update mfvs
+          [("selectedComment", .option none), ("baseThreads", threads)])).HasType td
+          (.struct "ModifiedFileState") :=
+        Value.hasType_struct_update hd.modifiedFileState hfs fun f t w hft hw => by
+          by_cases h1 : f = "selectedComment"
+          · subst h1
+            obtain rfl : t = .option (.struct "SelectedComment") := by
+              simpa [ModifiedFileState, List.lookup] using hft.symm
+            obtain rfl : w = .option none := by simpa [List.lookup] using hw.symm
+            exact .optionNone
+          · by_cases h2 : f = "baseThreads"
+            · subst h2
+              obtain rfl : t = .struct "CommentThreads" := by
+                simpa [ModifiedFileState, List.lookup] using hft.symm
+              obtain rfl : w = threads := by simpa [List.lookup] using hw.symm
+              exact hassembled.wellFormed.hasType
+            · have h1' : (f == "selectedComment") = false := by simpa using h1
+              have h2' : (f == "baseThreads") = false := by simpa using h2
+              simp [List.lookup, h1', h2'] at hw
+      have hSk' := KeyValues.put_typed hSk hS1 (P := fun q => q.1.HasType td (.struct "ModifiedFileRef"))
+        (v := Value.struct "ModifiedFileState" (FieldValues.update mfvs
+          [("selectedComment", .option none), ("baseThreads", threads)])) hfr
+      have hSv' := KeyValues.put_typed hSv hS1 (P := fun q => q.2.HasType td (.struct "ModifiedFileState"))
+        (k := fr) hfs'
+      have hkeep : ∀ k fs, k.HasType td (.struct "ModifiedFileRef") →
+          KeyValues.lookup? S k = some (some fs) → ∃ fs', KeyValues.lookup? ((fr,
+            Value.struct "ModifiedFileState" (FieldValues.update mfvs
+              [("selectedComment", .option none), ("baseThreads", threads)])) :: S1) k = some (some fs') :=
+        fun k fs hk hl => KeyValues.lookup?_put_of_lookup? hMFR hSk hk hfr hS1 hl
+      obtain ⟨S', happ, hSk'', hSv'', hkeep'⟩ :=
+        FileThreadsBootstrapState.applyBaseThreads.apply_exists hDeclares rest _ hSk' hSv' (by
+          intro y hy
+          obtain ⟨fr', cs', fs', rfl, hfr', hlk', hB'⟩ := hent y (List.mem_cons_of_mem _ hy)
+          obtain ⟨fs'', h⟩ := hkeep fr' fs' hfr' hlk'
+          exact ⟨fr', cs', fs'', rfl, hfr', h, hB'⟩)
+      refine ⟨S', .EApply _ hargs (Eval.Yields.listMatch_cons (.varRef (by yields_lookup))
+        (.let_ (.tupleGet (.varRef (by yields_lookup)) rfl)
+          (.let_ (.tupleGet (.varRef (by yields_lookup)) rfl)
+            (.let_ (.optionMatch_some (.hashmapGet (.structGet (.varRef (by yields_lookup)) rfl)
+                (.varRef (by yields_lookup)) hlk) (.varRef (by yields_lookup)))
+              (.let_ (.app_global (by yields_lookup using hDeclares.assembleCommentTrees)
+                  (by yields_lookup) (.cons (.varRef (by yields_lookup)) .nil) hassemble)
+                (.let_ (.structUpdate (.varRef (by yields_lookup))
+                    (.cons "selectedComment" .optionNone
+                      (.cons "baseThreads" (.varRef (by yields_lookup)) .nil)))
+                  (.let_ (.structUpdate (.varRef (by yields_lookup))
+                      (.cons "state" (.hashmapPut (.structGet (.varRef (by yields_lookup)) rfl)
+                        (.varRef (by yields_lookup)) (.varRef (by yields_lookup)) hS1) .nil))
+                    (.app_global (by yields_lookup using hDeclares.applyBaseThreads) (by yields_lookup)
+                      (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup)) .nil))
+                      happ)))))))), hSk'', hSv'', fun k fs hk hl => ?_⟩
+      obtain ⟨fs', h⟩ := hkeep k fs hk hl
+      exact hkeep' k fs' hk h
+
+/-- `applyCurrentThreads` answers on a typed state when every entry names a file the state tracks and carries a
+batch the checks accept; the files it tracked it still does. -/
+theorem FileThreadsBootstrapState.applyCurrentThreads.apply_exists {td : TypeDecls} {gs : Globals}
+    (hDeclares : Model.Declares td gs) :
+    ∀ (entries : List Value) (S : KeyValues),
+      (∀ q ∈ S, q.1.HasType td (.struct "ModifiedFileRef")) →
+      (∀ q ∈ S, q.2.HasType td (.struct "ModifiedFileState")) →
+      (∀ x ∈ entries, ∃ fr cs fs, x = .tuple [fr, .list cs] ∧
+        fr.HasType td (.struct "ModifiedFileRef") ∧ KeyValues.lookup? S fr = some (some fs) ∧
+        CommentBatch.WellFormed td cs) →
+      ∃ S', FileThreadsBootstrapState.applyCurrentThreads.Apply td gs
+          [.struct "FileThreadsBootstrapState" [("state", .hashmap S)], .list entries]
+          (.struct "FileThreadsBootstrapState" [("state", .hashmap S')]) ∧
+        (∀ q ∈ S', q.1.HasType td (.struct "ModifiedFileRef")) ∧
+        (∀ q ∈ S', q.2.HasType td (.struct "ModifiedFileState")) ∧
+        (∀ k fs, k.HasType td (.struct "ModifiedFileRef") →
+          KeyValues.lookup? S k = some (some fs) → ∃ fs', KeyValues.lookup? S' k = some (some fs'))
+  | entries, S, hSk, hSv, hent => by
+    have hd := hDeclares.toDeclaresTypes
+    have hMFR := hd.comparableModifiedFileRef
+    have hbsTy : (Value.struct "FileThreadsBootstrapState" [("state", .hashmap S)]).HasType td
+        (.struct "FileThreadsBootstrapState") :=
+      Value.hasType_struct_of_fields hDeclares.fileThreadsBootstrapState rfl fun p hp => by
+        simp only [FileThreadsBootstrapState, List.zip_cons_cons, List.zip_nil_right,
+          List.mem_singleton] at hp
+        subst hp
+        exact .hashmap hSk hSv
+    have hentTy : ∀ x ∈ entries, x.HasType td
+        (.tuple [.struct "ModifiedFileRef", .list (.struct "Comment")]) := by
+      intro x hx
+      obtain ⟨fr, cs, fs, rfl, hfr, -, hcs⟩ := hent x hx
+      exact Value.hasType_tuple2 hfr (.list hcs.hasType)
+    have hargs := ArgsHaveType.cons (td := td) (x := "bootstrapState0") hbsTy
+      (.cons "entries" (.list hentTy) .nil)
+    match entries, hent, hargs with
+    | [], _, hargs =>
+      exact ⟨S, .EApply _ hargs (Eval.Yields.listMatch_nil (.varRef (by yields_lookup))
+        (.varRef (by yields_lookup))), hSk, hSv, fun _ fs _ h => ⟨fs, h⟩⟩
+    | x :: rest, hent, hargs =>
+      obtain ⟨fr, cs, fs, rfl, hfr, hlk, hBatch⟩ := hent _ List.mem_cons_self
+      obtain ⟨k', hmem⟩ := KeyValues.mem_of_lookup? hlk
+      have hfs := hSv _ hmem
+      obtain ⟨mfvs, rfl⟩ := Value.eq_struct_of_hasType hfs
+      obtain ⟨threads, hassemble, hassembled⟩ := assembleCommentTrees.apply_exists hDeclares hBatch
+      obtain ⟨S1, hS1⟩ := KeyValues.erase?_of_comparable hMFR hSk hfr
+      have hfs' : (Value.struct "ModifiedFileState" (FieldValues.update mfvs
+          [("selectedComment", .option none), ("currentThreads", threads)])).HasType td
+          (.struct "ModifiedFileState") :=
+        Value.hasType_struct_update hd.modifiedFileState hfs fun f t w hft hw => by
+          by_cases h1 : f = "selectedComment"
+          · subst h1
+            obtain rfl : t = .option (.struct "SelectedComment") := by
+              simpa [ModifiedFileState, List.lookup] using hft.symm
+            obtain rfl : w = .option none := by simpa [List.lookup] using hw.symm
+            exact .optionNone
+          · by_cases h2 : f = "currentThreads"
+            · subst h2
+              obtain rfl : t = .struct "CommentThreads" := by
+                simpa [ModifiedFileState, List.lookup] using hft.symm
+              obtain rfl : w = threads := by simpa [List.lookup] using hw.symm
+              exact hassembled.wellFormed.hasType
+            · have h1' : (f == "selectedComment") = false := by simpa using h1
+              have h2' : (f == "currentThreads") = false := by simpa using h2
+              simp [List.lookup, h1', h2'] at hw
+      have hSk' := KeyValues.put_typed hSk hS1 (P := fun q => q.1.HasType td (.struct "ModifiedFileRef"))
+        (v := Value.struct "ModifiedFileState" (FieldValues.update mfvs
+          [("selectedComment", .option none), ("currentThreads", threads)])) hfr
+      have hSv' := KeyValues.put_typed hSv hS1 (P := fun q => q.2.HasType td (.struct "ModifiedFileState"))
+        (k := fr) hfs'
+      have hkeep : ∀ k fs, k.HasType td (.struct "ModifiedFileRef") →
+          KeyValues.lookup? S k = some (some fs) → ∃ fs', KeyValues.lookup? ((fr,
+            Value.struct "ModifiedFileState" (FieldValues.update mfvs
+              [("selectedComment", .option none), ("currentThreads", threads)])) :: S1) k = some (some fs') :=
+        fun k fs hk hl => KeyValues.lookup?_put_of_lookup? hMFR hSk hk hfr hS1 hl
+      obtain ⟨S', happ, hSk'', hSv'', hkeep'⟩ :=
+        FileThreadsBootstrapState.applyCurrentThreads.apply_exists hDeclares rest _ hSk' hSv' (by
+          intro y hy
+          obtain ⟨fr', cs', fs', rfl, hfr', hlk', hB'⟩ := hent y (List.mem_cons_of_mem _ hy)
+          obtain ⟨fs'', h⟩ := hkeep fr' fs' hfr' hlk'
+          exact ⟨fr', cs', fs'', rfl, hfr', h, hB'⟩)
+      refine ⟨S', .EApply _ hargs (Eval.Yields.listMatch_cons (.varRef (by yields_lookup))
+        (.let_ (.tupleGet (.varRef (by yields_lookup)) rfl)
+          (.let_ (.tupleGet (.varRef (by yields_lookup)) rfl)
+            (.let_ (.optionMatch_some (.hashmapGet (.structGet (.varRef (by yields_lookup)) rfl)
+                (.varRef (by yields_lookup)) hlk) (.varRef (by yields_lookup)))
+              (.let_ (.app_global (by yields_lookup using hDeclares.assembleCommentTrees)
+                  (by yields_lookup) (.cons (.varRef (by yields_lookup)) .nil) hassemble)
+                (.let_ (.structUpdate (.varRef (by yields_lookup))
+                    (.cons "selectedComment" .optionNone
+                      (.cons "currentThreads" (.varRef (by yields_lookup)) .nil)))
+                  (.let_ (.structUpdate (.varRef (by yields_lookup))
+                      (.cons "state" (.hashmapPut (.structGet (.varRef (by yields_lookup)) rfl)
+                        (.varRef (by yields_lookup)) (.varRef (by yields_lookup)) hS1) .nil))
+                    (.app_global (by yields_lookup using hDeclares.applyCurrentThreads) (by yields_lookup)
+                      (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup)) .nil))
+                      happ)))))))), hSk'', hSv'', fun k fs hk hl => ?_⟩
+      obtain ⟨fs', h⟩ := hkeep k fs hk hl
+      exact hkeep' k fs' hk h
+
+
+/-- A flat mapping has a value when every call answers a list, each of whose elements satisfies
+`Q`. -/
+theorem Eval.Yields.exists_listFlatMap {td : TypeDecls} {env : Env} {e f : Expression}
+    {vs : List Value} {cb : Bindings} {cg : Globals} {ps : Context} {body : Expression}
+    {Q : Value → Prop}
+    (he : Yields td env e (.list vs)) (hf : Yields td env f (.closure cb cg ps body))
+    (hall : ∀ u ∈ vs, ArgsHaveType td ps [u] ∧
+      ∃ ws, Yields td (Env.extend ⟨cb, cg⟩ ps [u]) body (.list ws) ∧ ∀ w ∈ ws, Q w) :
+    ∃ ws, Yields td env (.listFlatMap e f) (.list ws) ∧ ∀ w ∈ ws, Q w := by
+  have aux : ∀ us : List Value, (∀ u ∈ us, u ∈ vs) → ∃ wss : List (List Value),
+      us.length = wss.length ∧
+      (∀ p ∈ us.zip wss, ArgsHaveType td ps [p.1] ∧
+        Yields td (Env.extend ⟨cb, cg⟩ ps [p.1]) body (.list p.2)) ∧ ∀ w ∈ wss.flatten, Q w := by
+    intro us
+    induction us with
+    | nil => intro _; exact ⟨[], rfl, by simp, by simp⟩
+    | cons u us ih =>
+      intro hsub
+      obtain ⟨hat, ws, hws, hq⟩ := hall u (hsub u List.mem_cons_self)
+      obtain ⟨wss, hlen, hz, hq'⟩ := ih fun u hu => hsub u (List.mem_cons_of_mem _ hu)
+      refine ⟨ws :: wss, by simp [hlen], fun p hp => ?_, fun w hw => ?_⟩
+      · rw [List.zip_cons_cons] at hp
+        rcases List.mem_cons.mp hp with rfl | hp
+        · exact ⟨hat, hws⟩
+        · exact hz p hp
+      · rw [List.flatten_cons] at hw
+        rcases List.mem_append.mp hw with hw | hw
+        · exact hq w hw
+        · exact hq' w hw
+  obtain ⟨wss, hlen, hz, hq⟩ := aux vs (fun _ h => h)
+  exact ⟨_, listFlatMap he hf hlen hz, hq⟩
+
+theorem CommentBootstrapState.commentsByRef.apply_exists {td : TypeDecls} {gs : Globals}
+    (hDeclares : Model.Declares td gs) :
+    ∀ (comments : List Value) (acc : KeyValues),
+      (∀ q ∈ acc, q.1.HasType td (.struct "CommentRef") ∧ q.2.HasType td (.struct "Comment")) →
+      (∀ c ∈ comments, c.HasType td (.struct "Comment")) →
+      ∃ v, CommentBootstrapState.commentsByRef.Apply td gs [.list comments, .hashmap acc] v
+  | comments, acc, hacc, hcs => by
+    have hd := hDeclares.toDeclaresTypes
+    have hargs := ArgsHaveType.cons (td := td) (x := "comments") (.list hcs)
+      (.cons "accum" (.hashmap (fun q hq => (hacc q hq).1) (fun q hq => (hacc q hq).2)) .nil)
+    match comments, hcs, hargs with
+    | [], _, hargs =>
+      exact ⟨_, .EApply _ hargs (Eval.Yields.listMatch_nil (.varRef (by yields_lookup))
+        (.varRef (by yields_lookup)))⟩
+    | c :: rest, hcs, hargs =>
+      have hc := hcs c List.mem_cons_self
+      obtain ⟨ref, hrefF, hrefTy⟩ := Comment.hasType_ref hd hc
+      obtain ⟨acc', hacc'⟩ := KeyValues.erase?_of_comparable hd.rigidCommentRef.1
+        (fun q hq => (hacc q hq).1) hrefTy
+      obtain ⟨v, happ⟩ := CommentBootstrapState.commentsByRef.apply_exists hDeclares rest _
+        (KeyValues.put_typed hacc hacc' ⟨hrefTy, hc⟩) fun c' h => hcs c' (List.mem_cons_of_mem _ h)
+      exact ⟨v, .EApply _ hargs (Eval.Yields.listMatch_cons (.varRef (by yields_lookup))
+        (.app_global (by yields_lookup using hDeclares.commentsByRef) (by yields_lookup)
+          (.cons (.varRef (by yields_lookup)) (.cons (.hashmapPut (.varRef (by yields_lookup))
+            (.structGet (.varRef (by yields_lookup)) hrefF) (.varRef (by yields_lookup)) hacc') .nil))
+          happ))⟩
+
+theorem CommentBootstrapState.allComments.apply_exists {td : TypeDecls} {gs : Globals}
+    (hDeclares : Model.Declares td gs) {T : List Value} {B C : KeyValues}
+    (hT : ∀ c ∈ T, c.HasType td (.struct "Comment")) (hB : CommentBootstrapState.FileMapTy td B)
+    (hC : CommentBootstrapState.FileMapTy td C) :
+    ∃ cs, CommentBootstrapState.allComments.Apply td gs [CommentBootstrapState.value T B C]
+      (.list cs) ∧ ∀ c ∈ cs, c.HasType td (.struct "Comment") := by
+  have hentry : ∀ (M : KeyValues), CommentBootstrapState.FileMapTy td M →
+      ∀ u ∈ M.map (fun p => Value.tuple [p.1, p.2]), ∀ (env : Env), env.lookup "entry" = some u →
+      ∃ ws, Eval.Yields td env (.tupleGet (.varRef "entry") 1) (.list ws) ∧
+        ∀ w ∈ ws, w.HasType td (.struct "Comment") := by
+    intro M hM u hu env hlk
+    obtain ⟨fr, cs, rfl, -, hcs⟩ := hM.entries u hu
+    exact ⟨cs, .tupleGet (.varRef hlk) rfl, hcs⟩
+  have hflat : ∀ (env : Env) (f : String) (M : KeyValues), CommentBootstrapState.FileMapTy td M →
+      Eval.Yields td env (.structGet (.varRef "bootstrapState") f) (.hashmap M) →
+      ∃ ws, Eval.Yields td env (.listFlatMap (.hashmapToList (.structGet (.varRef "bootstrapState") f))
+        (.lam [("entry", .tuple [.struct "ModifiedFileRef", .list (.struct "Comment")])]
+          (.tupleGet (.varRef "entry") 1))) (.list ws) ∧ ∀ w ∈ ws, w.HasType td (.struct "Comment") :=
+    fun env f M hM hm => Eval.Yields.exists_listFlatMap (.hashmapToList hm) .lam fun u hu =>
+      ⟨.cons "entry" (hM.entries u hu).hasType .nil, hentry M hM u hu _ (by simp [lgtm_env])⟩
+  obtain ⟨bs, hbs, hbsT⟩ := hflat (CommentBootstrapState.allComments.callEnv gs
+    [CommentBootstrapState.value T B C]) "baseComments" B hB (.structGet (.varRef (by yields_lookup)) rfl)
+  obtain ⟨cs, hcs, hcsT⟩ := hflat ⟨("baseComments", .list bs) :: (CommentBootstrapState.allComments.callEnv gs
+    [CommentBootstrapState.value T B C]).bindings, gs⟩ "currentComments" C hC
+    (.structGet (.varRef (by yields_lookup)) rfl)
+  obtain ⟨ws, hws, hwsT⟩ := Eval.Yields.exists_listFlatMap (Q := fun c => c.HasType td (.struct "Comment"))
+    (env := ⟨("currentComments", .list cs) :: ("baseComments", .list bs) ::
+      (CommentBootstrapState.allComments.callEnv gs [CommentBootstrapState.value T B C]).bindings, gs⟩)
+    (e := .lcons (.structGet (.varRef "bootstrapState") "topLevelComments")
+      (.lcons (.varRef "baseComments") (.lcons (.varRef "currentComments") (.lnil (.list (.struct "Comment"))))))
+    (f := .lam [("l", .list (.struct "Comment"))] (.varRef "l"))
+    (.lcons (.structGet (.varRef (by yields_lookup)) rfl) (.lcons (.varRef (by yields_lookup))
+      (.lcons (.varRef (by yields_lookup)) .lnil))) .lam (by
+      intro u hu
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hu
+      rcases hu with rfl | rfl | rfl
+      · exact ⟨.cons "l" (.list hT) .nil, _, .varRef (by yields_lookup), hT⟩
+      · exact ⟨.cons "l" (.list hbsT) .nil, _, .varRef (by yields_lookup), hbsT⟩
+      · exact ⟨.cons "l" (.list hcsT) .nil, _, .varRef (by yields_lookup), hcsT⟩)
+  exact ⟨ws, .EApply _ (.cons "bootstrapState" (CommentBootstrapState.value_hasType
+    hDeclares.commentBootstrapState hT hB hC) .nil) (Eval.Yields.let_ hbs (.let_ hcs hws)), hwsT⟩
+
+theorem CommentBootstrapState.toCommentManager.apply_exists {td : TypeDecls} {gs : Globals}
+    (hDeclares : Model.Declares td gs) {T : List Value} {B C : KeyValues}
+    (hT : CommentBatch.WellFormed td T) (hB : CommentBootstrapState.FileMapTy td B)
+    (hC : CommentBootstrapState.FileMapTy td C) :
+    ∃ v, CommentBootstrapState.toCommentManager.Apply td gs [CommentBootstrapState.value T B C] v := by
+  obtain ⟨cs, hall, hcs⟩ := CommentBootstrapState.allComments.apply_exists hDeclares hT.hasType hB hC
+  obtain ⟨m, hm⟩ := CommentBootstrapState.commentsByRef.apply_exists hDeclares cs [] (by simp) hcs
+  obtain ⟨threads, hthreads, -⟩ := assembleCommentTrees.apply_exists hDeclares hT
+  exact ⟨_, .EApply _ (.cons "bootstrapState" (CommentBootstrapState.value_hasType
+      hDeclares.commentBootstrapState hT.hasType hB hC) .nil)
+    (Eval.Yields.structNew (.cons "comments" (.app_global
+        (by yields_lookup using hDeclares.commentsByRef) (by yields_lookup)
+        (.cons (.app_global (by yields_lookup using hDeclares.allComments) (by yields_lookup)
+          (.cons (.varRef (by yields_lookup)) .nil) hall) (.cons .hashmapEmpty .nil)) hm)
+      (.cons "topLevelThreads" (.app_global (by yields_lookup using hDeclares.assembleCommentTrees)
+          (by yields_lookup) (.cons (.structGet (.varRef (by yields_lookup)) rfl) .nil) hthreads)
+        (.cons "selectedComment" .optionNone .nil))))⟩
+
+theorem FileThreadsBootstrapState.toModifiedFileManager.apply_exists {td : TypeDecls}
+    {gs : Globals} (hDeclares : Model.Declares td gs) {S : KeyValues} {fm : Value}
+    (hS : (Value.struct "FileThreadsBootstrapState" [("state", .hashmap S)]).HasType td
+      (.struct "FileThreadsBootstrapState"))
+    (hfm : fm.HasType td (.struct "ModifiedFileManager")) :
+    ∃ v, FileThreadsBootstrapState.toModifiedFileManager.Apply td gs
+      [.struct "FileThreadsBootstrapState" [("state", .hashmap S)], fm] v := by
+  obtain ⟨mf, hmfF, -⟩ := Value.hasType_field hfm hDeclares.modifiedFileManager
+    (f := "modifiedFiles") (t := .list (.struct "ModifiedFileRef")) rfl
+  exact ⟨_, .EApply _ (.cons "bootstrapState" hS (.cons "fileManager" hfm .nil))
+    (Eval.Yields.structNew (.cons "state" (.structGet (.varRef (by yields_lookup)) rfl)
+      (.cons "modifiedFiles" (.structGet (.varRef (by yields_lookup)) hmfF) .nil)))⟩
+
+
+/-- The configuration's `getRemoteConversations` always answers on a `ModifiedFileManager`. -/
+def State.GetRemoteConversationsReturns (td : TypeDecls) (state : Value) : Prop :=
+  ∀ cfg f, state.field? "configuration" = some cfg → cfg.field? "getRemoteConversations" = some f →
+    ∀ fm, fm.HasType td (.struct "ModifiedFileManager") → Value.CallYields td f [fm]
+
+/-- `addRemoteComments` answers on a `State`, given a `getRemoteConversations` that always
+answers. -/
+theorem addRemoteComments.apply_exists {td : TypeDecls} {gs : Globals} {state : Value}
+    (hDeclares : Model.Declares td gs) (hWellTyped : Globals.WellTyped td gs)
+    (hstate : state.HasType td (.struct "State"))
+    (hReturns : State.GetRemoteConversationsReturns td state) :
+    ∃ v, addRemoteComments.Apply td gs [state] v := by
+  have hd := hDeclares.toDeclaresTypes
+  suffices h : ∃ v, Eval.Yields td (addRemoteComments.callEnv gs [state]) addRemoteComments.body v by
+    obtain ⟨v, hv⟩ := h
+    exact ⟨v, .EApply _ (.cons "state0" hstate .nil) hv⟩
+  obtain ⟨cfg, hcfgF, hcfgTy⟩ := Value.hasType_field hstate hd.state
+    (f := "configuration") (t := .struct "Configuration") rfl
+  obtain ⟨fv, hfF, hfTy⟩ := Value.hasType_field hcfgTy hd.configuration
+    (f := "getRemoteConversations")
+    (t := .fn [.struct "ModifiedFileManager"] (.option (.list (.struct "Comment")))) rfl
+  obtain ⟨cb, cg, ps, fbody, rfl⟩ : fv.IsClosure := by
+    cases fv with
+    | closure => exact ⟨_, _, _, _, rfl⟩
+    | _ => cases hfTy
+  obtain ⟨cctx, r, henv, hinfer, hty⟩ := Value.hasType_closure_iff.mp hfTy
+  obtain ⟨hps, rfl⟩ := Ty.fn.inj hty
+  obtain ⟨⟨x, tx⟩, rfl⟩ := List.length_eq_one_iff.mp (by simpa using congrArg List.length hps.symm)
+  obtain rfl : tx = .struct "ModifiedFileManager" := by simpa using hps.symm
+  obtain ⟨fm, hfmF, hfmTy⟩ := Value.hasType_field hstate hd.state
+    (f := "fileManager") (t := .struct "ModifiedFileManager") rfl
+  obtain ⟨o, hcall⟩ := hReturns _ _ hcfgF hfF _ hfmTy _ _ _ _ rfl
+  have hoTy : o.HasType td (.option (.list (.struct "Comment"))) :=
+    Eval.hasType hcall (Env.hasType_extend (.cons x hfmTy .nil) henv) (by simpa using hinfer)
+  have hget : Eval.Yields td (addRemoteComments.callEnv gs [state])
+      ((((Expression.varRef "state0").structGet "configuration").structGet
+        "getRemoteConversations").app [(Expression.varRef "state0").structGet "fileManager"]) o :=
+    .app (.structGet (.structGet (.varRef (by yields_lookup)) hcfgF) hfF)
+      (.cons (.structGet (.varRef (by yields_lookup)) hfmF) .nil) (.cons x hfmTy .nil) hcall
+  refine Eval.Yields.exists_let_ hget ?_
+  cases hoTy with
+  | optionNone =>
+    exact ⟨_, Eval.Yields.optionMatch_none (.varRef (by yields_lookup)) (.exceptError .stringLit)⟩
+  | @optionSome w _ hwTy =>
+  obtain ⟨comments, rfl, hcs⟩ := Value.eq_list_of_hasType hwTy
+  refine Eval.Yields.exists_optionMatch_some (.varRef (by yields_lookup)) ?_
+  have hnil : CommentBootstrapState.FileMapTy td [] := by simp [CommentBootstrapState.FileMapTy]
+  obtain ⟨T, B, C, hgroup, hT, hB, hC⟩ :=
+    addRemoteComments.groupComments.apply_exists hDeclares comments [] [] [] (by simp) hnil hnil hcs
+  refine Eval.Yields.exists_let_ (w := CommentBootstrapState.value [] [] [])
+    (.structNew (.cons "topLevelComments" .lnil (.cons "baseComments" .hashmapEmpty
+      (.cons "currentComments" .hashmapEmpty .nil)))) ?_
+  refine Eval.Yields.exists_let_ (.app_global (by yields_lookup using hDeclares.groupComments)
+    (by yields_lookup) (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup)) .nil))
+    hgroup) ?_
+  obtain ⟨ffvs, kvs, hfmF', hkvsF, hkvsK, hkvsV⟩ := State.fileManagerFields hd hstate
+  obtain rfl : fm = .struct "ModifiedFileManager" ffvs := Option.some.inj (hfmF.symm.trans hfmF')
+  obtain ⟨b1, hb1⟩ := CommentBatch.isWellFormed.apply_exists hDeclares hT
+  obtain ⟨b2, hb2, hgood2⟩ := CommentBootstrapState.checkFileCommentBatchesWellFormed.apply_exists
+    hDeclares hWellTyped hkvsK hkvsV hB.entries
+  obtain ⟨b3, hb3, hgood3⟩ := CommentBootstrapState.checkFileCommentBatchesWellFormed.apply_exists
+    hDeclares hWellTyped hkvsK hkvsV hC.entries
+  refine Eval.Yields.existsQ_ite (Q := fun _ => True) (.boolAnd (.boolAnd
+      (.app_global (by yields_lookup using hDeclares.isWellFormed) (by yields_lookup)
+        (.cons (.structGet (.varRef (by yields_lookup)) rfl) .nil) hb1)
+      fun _ => .app_global (by yields_lookup using hDeclares.checkFileCommentBatchesWellFormed)
+        (by yields_lookup) (.cons (.structGet (.structGet (.varRef (by yields_lookup)) hfmF) hkvsF)
+          (.cons (.hashmapToList (.structGet (.varRef (by yields_lookup)) rfl)) .nil)) hb2)
+      fun _ => .app_global (by yields_lookup using hDeclares.checkFileCommentBatchesWellFormed)
+        (by yields_lookup) (.cons (.structGet (.structGet (.varRef (by yields_lookup)) hfmF) hkvsF)
+          (.cons (.hashmapToList (.structGet (.varRef (by yields_lookup)) rfl)) .nil)) hb3)
+    (fun hall => ?_) (fun _ => ⟨_, .exceptError .stringLit, trivial⟩) |>.imp fun _ h => h.1
+  simp only [Bool.and_eq_true] at hall
+  obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hall
+  have hTWF := CommentBatch.wellFormed_of_isWellFormed hd hb1
+  have hgB := hgood2 rfl
+  have hgC := hgood3 rfl
+  -- clearing the file states keeps the files
+  obtain ⟨fm', kvs₁, kvs', hreset, hkvs₁, hfm'S, hkeys⟩ :=
+    ModifiedFileManager.resetCommentState.apply_exists hDeclares hfmTy
+  obtain rfl : kvs₁ = kvs := by simpa [Value.field?, hkvsF] using hkvs₁.symm
+  have hfm'Ty : fm'.HasType td (.struct "ModifiedFileManager") :=
+    Globals.apply_hasType hWellTyped hDeclares.resetCommentState hreset
+  obtain ⟨m', hm'F, hm'Ty⟩ := Value.hasType_field hfm'Ty hd.modifiedFileManager
+    (f := "state") (t := .hashmap (.struct "ModifiedFileRef") (.struct "ModifiedFileState")) rfl
+  obtain rfl : m' = .hashmap kvs' := Option.some.inj (hm'F.symm.trans hfm'S)
+  have hk' : (∀ q ∈ kvs', q.1.HasType td (.struct "ModifiedFileRef")) ∧
+      ∀ q ∈ kvs', q.2.HasType td (.struct "ModifiedFileState") := by
+    cases hm'Ty with
+    | hashmap hk hv => exact ⟨hk, hv⟩
+  have hentB : ∀ x ∈ B.map (fun p => Value.tuple [p.1, p.2]), ∃ fr cs fs, x = .tuple [fr, .list cs] ∧
+      fr.HasType td (.struct "ModifiedFileRef") ∧ KeyValues.lookup? kvs' fr = some (some fs) ∧
+      CommentBatch.WellFormed td cs := by
+    intro y hy
+    obtain ⟨fr, cs, fs, rfl, hlk, hwf⟩ := hgB y hy
+    obtain ⟨fr', cs', heq, hfr, -⟩ := hB.entries _ hy
+    obtain ⟨rfl, rfl⟩ : fr = fr' ∧ cs = cs' := by simpa using heq
+    obtain ⟨fs', h⟩ := KeyValues.lookup?_some_of_keys hkeys hlk
+    exact ⟨fr, cs, fs', rfl, hfr, h, CommentBatch.wellFormed_of_isWellFormed hd hwf⟩
+  obtain ⟨S1, hbase, hS1k, hS1v, hkeep1⟩ := FileThreadsBootstrapState.applyBaseThreads.apply_exists
+    hDeclares _ kvs' hk'.1 hk'.2 hentB
+  have hentC : ∀ x ∈ C.map (fun p => Value.tuple [p.1, p.2]), ∃ fr cs fs, x = .tuple [fr, .list cs] ∧
+      fr.HasType td (.struct "ModifiedFileRef") ∧ KeyValues.lookup? S1 fr = some (some fs) ∧
+      CommentBatch.WellFormed td cs := by
+    intro y hy
+    obtain ⟨fr, cs, fs, rfl, hlk, hwf⟩ := hgC y hy
+    obtain ⟨fr', cs', heq, hfr, -⟩ := hC.entries _ hy
+    obtain ⟨rfl, rfl⟩ : fr = fr' ∧ cs = cs' := by simpa using heq
+    obtain ⟨fs', h⟩ := KeyValues.lookup?_some_of_keys hkeys hlk
+    obtain ⟨fs'', h'⟩ := hkeep1 fr fs' hfr h
+    exact ⟨fr, cs, fs'', rfl, hfr, h', CommentBatch.wellFormed_of_isWellFormed hd hwf⟩
+  obtain ⟨S2, hcurrent, hS2k, hS2v, -⟩ := FileThreadsBootstrapState.applyCurrentThreads.apply_exists
+    hDeclares _ S1 hS1k hS1v hentC
+  have hS2Ty : (Value.struct "FileThreadsBootstrapState" [("state", .hashmap S2)]).HasType td
+      (.struct "FileThreadsBootstrapState") :=
+    Value.hasType_struct_of_fields hDeclares.fileThreadsBootstrapState rfl fun p hp => by
+      simp only [FileThreadsBootstrapState, List.zip_cons_cons, List.zip_nil_right,
+        List.mem_singleton] at hp
+      subst hp
+      exact .hashmap hS2k hS2v
+  obtain ⟨cm, hcm⟩ := CommentBootstrapState.toCommentManager.apply_exists hDeclares hTWF hB hC
+  obtain ⟨fm2, hfm2⟩ :=
+    FileThreadsBootstrapState.toModifiedFileManager.apply_exists hDeclares hS2Ty hfmTy
+  obtain ⟨sfvs, rfl⟩ := Value.eq_struct_of_hasType hstate
+  exact ⟨_, .let_ (.app_global (by yields_lookup using hDeclares.resetCommentState) (by yields_lookup)
+      (.cons (.structGet (.varRef (by yields_lookup)) hfmF) .nil) hreset)
+    (.let_ (.structNew (.cons "state" (.structGet (.varRef (by yields_lookup)) hfm'S) .nil))
+      (.let_ (.app_global (by yields_lookup using hDeclares.applyBaseThreads) (by yields_lookup)
+          (.cons (.varRef (by yields_lookup)) (.cons (.hashmapToList
+            (.structGet (.varRef (by yields_lookup)) rfl)) .nil)) hbase)
+        (.let_ (.app_global (by yields_lookup using hDeclares.applyCurrentThreads) (by yields_lookup)
+            (.cons (.varRef (by yields_lookup)) (.cons (.hashmapToList
+              (.structGet (.varRef (by yields_lookup)) rfl)) .nil)) hcurrent)
+          (.let_ (.structUpdate (.varRef (by yields_lookup))
+              (.cons "commentBeingEdited" .optionNone
+                (.cons "commentManager" (.app_global (by yields_lookup using hDeclares.toCommentManager)
+                    (by yields_lookup) (.cons (.varRef (by yields_lookup)) .nil) hcm)
+                  (.cons "fileManager" (.app_global
+                      (by yields_lookup using hDeclares.toModifiedFileManager) (by yields_lookup)
+                      (.cons (.varRef (by yields_lookup))
+                        (.cons (.structGet (.varRef (by yields_lookup)) hfmF) .nil)) hfm2) .nil))))
+            (.exceptOk (.varRef (by yields_lookup))))))), trivial⟩
+
 end

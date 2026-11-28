@@ -95,12 +95,40 @@ structure Model.Declares (td : TypeDecls) (gs : Globals) : Prop extends Model.De
     some completeCommentWithContent.finalizeTopLevel
   finalizeFileScoped : gs.lookup "completeCommentWithContent.finalizeFileScoped" =
     some completeCommentWithContent.finalizeFileScoped
+  batchScan : td.ss.lookup "BatchScan" = some BatchScan
+  commentBootstrapState : td.ss.lookup "CommentBootstrapState" = some CommentBootstrapState
+  fileThreadsBootstrapState :
+    td.ss.lookup "FileThreadsBootstrapState" = some FileThreadsBootstrapState
+  isWellFormed : gs.lookup "CommentBatch.isWellFormed" = some CommentBatch.isWellFormed
+  groupComments : gs.lookup "addRemoteComments.groupComments" = some addRemoteComments.groupComments
+  commentsByRef : gs.lookup "CommentBootstrapState.commentsByRef" =
+    some CommentBootstrapState.commentsByRef
+  toCommentManager : gs.lookup "CommentBootstrapState.toCommentManager" =
+    some CommentBootstrapState.toCommentManager
+  allComments : gs.lookup "CommentBootstrapState.allComments" =
+    some CommentBootstrapState.allComments
+  allEntries : gs.lookup "CommentBootstrapState.allEntries" = some CommentBootstrapState.allEntries
+  checkFileCommentBatchesWellFormed :
+    gs.lookup "CommentBootstrapState.checkFileCommentBatchesWellFormed" =
+      some CommentBootstrapState.checkFileCommentBatchesWellFormed
+  applyBaseThreads : gs.lookup "FileThreadsBootstrapState.applyBaseThreads" =
+    some FileThreadsBootstrapState.applyBaseThreads
+  applyCurrentThreads : gs.lookup "FileThreadsBootstrapState.applyCurrentThreads" =
+    some FileThreadsBootstrapState.applyCurrentThreads
+  toModifiedFileManager : gs.lookup "FileThreadsBootstrapState.toModifiedFileManager" =
+    some FileThreadsBootstrapState.toModifiedFileManager
+  resetCommentState : gs.lookup "ModifiedFileManager.resetCommentState" =
+    some ModifiedFileManager.resetCommentState
+  resetFileState : gs.lookup "ModifiedFileState.resetFileState" =
+    some ModifiedFileState.resetFileState
+  empty : gs.lookup "CommentThreads.empty" = some CommentThreads.empty
 
 /-- Prove the relationship between Lean-level declarations and
 the names they are referenced by in the model. -/
 theorem Model.declares_modelProgram :
     Model.Declares modelProgram.typeDecls modelProgram.globals :=
   ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
-    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end
