@@ -33,7 +33,7 @@ where
   | .boolNot a | .stringLength a | .optionSome a | .exceptOk _ a | .exceptError _ a |
     .listLength a | .listReverse a | .hashmapToList a | .structGet a _ | .tupleGet a _ =>
     go locals a
-  | .hashmapPut m k v => go locals m ++ go locals k ++ go locals v
+  | .hashmapPut m k v | .listFoldl m k v => go locals m ++ go locals k ++ go locals v
   | .let_ y v b => go locals v ++ go (y :: locals) b
   | .structNew _ fes => fes.flatMap (go locals ·.2)
   | .structUpdate s fes => go locals s ++ fes.flatMap (go locals ·.2)

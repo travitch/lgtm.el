@@ -190,6 +190,13 @@ namespace Interp
       let r ← findIdxM f as
       pure (r.map (· + 1))
 
+/-- `List.foldlM`, written out so that its lemmas are easy to state. -/
+@[expose] public def foldlM {α β : Type} (f : α → β → M α) : α → List β → M α
+  | a, [] => pure a
+  | a, x :: xs => do
+    let b ← f a x
+    foldlM f b xs
+
 /-- Call a closure: check the arguments against its parameters, then run its body with `ev`. -/
 @[expose] public def call (ev : Env → Expression → M Value) (td : TypeDecls) (cb : Bindings)
     (cg : Globals) (ps : Context) (body : Expression) (args : List Value) : M Value :=
@@ -375,6 +382,11 @@ open Interp in
       let .closure cb cg ps body ← ev env f | throw .stuck
       let _ ← mapM (fun a => mapM (fun b => callBool ev td cb cg ps body [a, b]) vs) vs
       pure (.list (Value.sortWith (cmpOf ev td cb cg ps body) vs))
+    | .listFoldl e i f => do
+      let .list vs ← ev env e | throw .stuck
+      let a ← ev env i
+      let .closure cb cg ps body ← ev env f | throw .stuck
+      foldlM (fun acc u => call ev td cb cg ps body [acc, u]) a vs
     | .hashmapEmpty _ _ => pure (.hashmap [])
     | .hashmapPut m k v => do
       let .hashmap kvs ← ev env m | throw .stuck

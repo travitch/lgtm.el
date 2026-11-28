@@ -175,6 +175,8 @@ def polymorphic (i : Nat) : TB Unit := do
     (some (listAndFn LC 1 O))
   add f "listSortBy" i [("l", .list LC), ("f", .fn [LC, LC] .bool)] (.listSortBy (v "l") (v "f"))
     (some (listAndFn LC 2 .bool))
+  add f "listFoldl" i [("l", .list LC), ("a", U), ("f", .fn [U, LC] U)]
+    (.listFoldl (v "l") (v "a") (v "f"))
   -- Hashmaps
   let K ← genCmpTy u 1
   let V ← anyTy

@@ -67,7 +67,7 @@ partial def sites (td : TypeDecls) (ctx : Context) (locals : List String) (under
       .hashmapMap a b => all [a, b]
     | .boolNot a | .stringLength a | .optionSome a | .exceptOk _ a | .exceptError _ a |
       .listLength a | .listReverse a | .hashmapToList a | .structGet a _ | .tupleGet a _ => sub a
-    | .hashmapPut m k v => all [m, k, v]
+    | .hashmapPut m k v | .listFoldl m k v => all [m, k, v]
     | .let_ x v b => do
       let t ← v.inferE td ctx
       return (← sub v) ++ (← sites td ((x, t) :: ctx) (x :: locals) underLam false b)

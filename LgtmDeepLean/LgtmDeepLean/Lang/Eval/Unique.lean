@@ -413,6 +413,16 @@ public theorem Eval.unique {td : TypeDecls} {env : Env} {e : Expression} {v w : 
       obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (ihf hf')
       exact congrArg Value.list
         (Value.sortWith_congr fun a ha b hb => Value.bool.inj (ihev a ha b hb (hev' a ha b hb)))
+  | EListFoldl e i f he hi hf hlen hat hev hlast ihe ihi ihf ihev =>
+    cases h₂ with
+    | EListFoldl _ _ _ he' hi' hf' hlen' _ hev' hlast' =>
+      obtain rfl := Value.list.inj (ihe he')
+      obtain rfl := ihi hi'
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (ihf hf')
+      obtain rfl :=
+        List.foldSteps_unique (R := fun acc x c => Eval td (Env.extend _ _ [acc, x]) _ c) hlen hlen'
+          (fun p hp c hc => (ihev p hp hc).symm) hev'
+      exact hlast.symm.trans hlast'
   | EHashmapEmpty kt vt => cases h₂; rfl
   | EHashmapPut m k v hm hk hv herase ihm ihk ihv =>
     cases h₂ with

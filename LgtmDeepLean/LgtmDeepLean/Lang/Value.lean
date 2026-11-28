@@ -973,6 +973,70 @@ public theorem Value.sortWith_congr {cmp₁ cmp₂ : Value → Value → Bool} {
     Value.sortWith cmp₁ vs = Value.sortWith cmp₂ vs :=
   List.mergeSort_congr vs h
 
+/-! ## Folding from the left
+
+What `Expression.listFoldl` threads through a list.  `EListFoldl` names the accumulator after each
+step, and `List.foldSteps` lines the steps up: the accumulator a step started from, the element, and
+the accumulator it produced. -/
+
+/-- The steps of a left fold from `a` over `vs`, where `accs` are the accumulators after each step. -/
+@[expose] public def List.foldSteps {α β : Type} (a : α) (vs : List β) (accs : List α) :
+    List ((α × β) × α) :=
+  ((a :: accs).zip vs).zip accs
+
+@[simp] public theorem List.foldSteps_nil {α β : Type} {a : α} {accs : List α} :
+    List.foldSteps a ([] : List β) accs = [] := by
+  simp [List.foldSteps]
+
+@[simp] public theorem List.foldSteps_cons_cons {α β : Type} {a b : α} {x : β} {vs : List β}
+    {accs : List α} :
+    List.foldSteps a (x :: vs) (b :: accs) = ((a, x), b) :: List.foldSteps b vs accs := by
+  simp [List.foldSteps]
+
+/-- A step's element is one of the list's. -/
+public theorem List.mem_of_mem_foldSteps {α β : Type} {a : α} {vs : List β} {accs : List α}
+    {p : (α × β) × α} (h : p ∈ List.foldSteps a vs accs) : p.1.2 ∈ vs :=
+  (List.of_mem_zip (List.of_mem_zip h).1).2
+
+/-- A property every step preserves holds of where the fold ends up. -/
+public theorem List.foldSteps_induct {α β : Type} {P : α → Prop} :
+    ∀ {a : α} {vs : List β} {accs : List α}, vs.length = accs.length → P a →
+      (∀ p ∈ List.foldSteps a vs accs, P p.1.1 → P p.2) → P (accs.getLastD a)
+  | _, [], [], _, ha, _ => ha
+  | a, x :: vs, b :: accs, hlen, ha, hstep => by
+    rw [List.getLastD_cons]
+    have hb : P b := hstep ((a, x), b) (by simp) ha
+    exact List.foldSteps_induct (by simpa using hlen) hb fun p hp => hstep p (by simp [hp])
+
+/-- Two runs of one fold whose steps are each determined by where they start are the same run. -/
+public theorem List.foldSteps_unique {α β : Type} {R : α → β → α → Prop} :
+    ∀ {a : α} {vs : List β} {accs accs' : List α}, vs.length = accs.length →
+      vs.length = accs'.length →
+      (∀ p ∈ List.foldSteps a vs accs, ∀ c, R p.1.1 p.1.2 c → c = p.2) →
+      (∀ p ∈ List.foldSteps a vs accs', R p.1.1 p.1.2 p.2) → accs = accs'
+  | _, [], [], [], _, _, _, _ => rfl
+  | a, x :: vs, b :: accs, b' :: accs', hlen, hlen', huniq, hrun => by
+    obtain rfl : b' = b := huniq ((a, x), b) (by simp) b' (hrun ((a, x), b') (by simp))
+    rw [List.foldSteps_unique (R := R) (a := b') (vs := vs) (accs := accs) (accs' := accs')
+      (by simpa using hlen) (by simpa using hlen')
+      (fun p hp => huniq p (by simp [hp])) (fun p hp => hrun p (by simp [hp]))]
+
+/-- A run over a prefix of the list agrees with a determined run over the whole list, so the step
+after that prefix starts from where the prefix ended up. -/
+public theorem List.foldSteps_prefix {α β : Type} {R : α → β → α → Prop} {x : β} {post : List β} :
+    ∀ {a : α} {pre : List β} {accs accs' : List α}, (pre ++ x :: post).length = accs.length →
+      pre.length = accs'.length →
+      (∀ p ∈ List.foldSteps a (pre ++ x :: post) accs, ∀ c, R p.1.1 p.1.2 c → c = p.2) →
+      (∀ p ∈ List.foldSteps a pre accs', R p.1.1 p.1.2 p.2) →
+      ∃ c, ((accs'.getLastD a, x), c) ∈ List.foldSteps a (pre ++ x :: post) accs
+  | a, [], c :: accs, [], _, _, _, _ => ⟨c, by simp⟩
+  | a, y :: pre, b :: accs, b' :: accs', hlen, hlen', huniq, hrun => by
+    obtain rfl : b' = b := huniq ((a, y), b) (by simp) b' (hrun ((a, y), b') (by simp))
+    obtain ⟨c, hc⟩ := List.foldSteps_prefix (R := R) (x := x) (post := post) (a := b') (pre := pre)
+      (accs := accs) (accs' := accs') (by simpa using hlen) (by simpa using hlen')
+      (fun p hp => huniq p (by simp [hp])) (fun p hp => hrun p (by simp [hp]))
+    exact ⟨c, by rw [List.getLastD_cons]; exact List.mem_cons_of_mem _ hc⟩
+
 /-! ## Reading an element of a list
 
 What `Expression.listIndex` hands back: the element at a position, or nothing where the list has no

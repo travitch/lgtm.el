@@ -345,6 +345,12 @@ a comparison is handed two and answers for the pair itself.  So this is the one 
 of any type — `Ty.orderable` is what a key must satisfy and a `bool` is a `bool` — which is what lets
 a list of structs be sorted by something no ordering reaches. -/
   | listSortBy : Expression → Expression → Expression
+  /-- Fold the given list from the left, threading an accumulator through the step function.
+
+> foldl (lst : list α) (init : β) (f : (β, α) → β) : β
+
+The step takes the accumulator first and the element second. -/
+  | listFoldl : Expression → Expression → Expression → Expression
   | hashmapEmpty : Ty → Ty → Expression
   /-- Augment the given hashmap `m` with a binding of `k` to `v`
 

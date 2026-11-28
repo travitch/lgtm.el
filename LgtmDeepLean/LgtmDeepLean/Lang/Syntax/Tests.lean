@@ -2695,6 +2695,63 @@ example :
     [lgtm| List.sortBy(Map.toList(m), f)] = Expression.listSortBy (.hashmapToList (.varRef "m")) (.varRef "f") :=
   rfl
 
+-- `List.foldl` takes three operands: the list, the initial accumulator and the step, whose
+-- parameters are the accumulator and then the element.
+example :
+    [lgtm| List.foldl(xs, 0, f)] = Expression.listFoldl (.varRef "xs") (.intLit 0) (.varRef "f") :=
+  rfl
+
+example :
+    [lgtm| List.foldl(xs, 0, fun (acc : int) (x : int) => acc + x)] =
+      Expression.listFoldl (.varRef "xs") (.intLit 0)
+        (.lam [("acc", .int), ("x", .int)] (.plus (.varRef "acc") (.varRef "x"))) :=
+  rfl
+
+@[lgtm] def sumFoldl(xs : list int) : int :=
+  List.foldl(xs, 0, fun (acc : int) (x : int) => acc + x)
+
+example :
+    sumFoldl.body =
+      Expression.listFoldl (.varRef "xs") (.intLit 0)
+        (.lam [("acc", .int), ("x", .int)] (.plus (.varRef "acc") (.varRef "x"))) :=
+  rfl
+
+-- The accumulator need not be of the element type.
+@[lgtm] def countFoldl(xs : list string) : int :=
+  List.foldl(xs, 0, fun (n : int) (s : string) => n + 1)
+
+example :
+    [lgtm| List.length(List.foldl(xs, [ : int], fun (acc : list int) (x : int) => x :: acc))] =
+      Expression.listLength
+        (.listFoldl (.varRef "xs") (.lnil .int)
+          (.lam [("acc", .list .int), ("x", .int)] (.lcons (.varRef "x") (.varRef "acc")))) :=
+  rfl
+
+/-- error: a step function must return the accumulator's type int, but this one returns bool -/
+#guard_msgs (error) in
+@[lgtm] def chkFoldlResult(xs : list int) : int :=
+  List.foldl(xs, 0, fun (acc : int) (x : int) => acc < x)
+
+/-- error: `foldl` over a list of int from a string needs a step function taking (string, int), but this one takes (int, string) -/
+#guard_msgs (error) in
+@[lgtm] def chkFoldlParams(xs : list int) : string :=
+  List.foldl(xs, "", fun (x : int) (acc : string) => acc)
+
+/-- error: `foldl` needs a list, but its first operand has type int -/
+#guard_msgs (error) in
+@[lgtm] def chkFoldlNotList(n : int) : int :=
+  List.foldl(n, 0, fun (acc : int) (x : int) => acc)
+
+/-- error: `foldl` needs a step function, but its third operand has type int -/
+#guard_msgs (error) in
+@[lgtm] def chkFoldlNotFn(xs : list int) : int :=
+  List.foldl(xs, 0, 1)
+
+/-- error: 'List.foldl' takes 3 argument(s), but 2 are given here -/
+#guard_msgs (error) in
+@[lgtm] def chkFoldlArity(xs : list int) : int :=
+  List.foldl(xs, 0)
+
 -- And of `sortBy`, the last of the eight.
 example : [lgtm| var"sortBy"] = Expression.varRef "sortBy" :=
   rfl

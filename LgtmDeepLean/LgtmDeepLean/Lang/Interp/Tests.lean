@@ -108,6 +108,17 @@ def intsV (is : List Int) : Value := .list (is.map .int)
   (.lam [("a", .int), ("b", .int)] (.ite (.equals (.varRef "a") (int 2)) (int 0) (.boolLit true))))).isStuck
 -- And a projection whose keys cannot be compared.
 #guard (run (.listSortOn (ints [1, 2]) (.lam [("n", .int)] (.lam [] (.varRef "n"))))).isStuck
+-- A fold runs from the left, the accumulator first.
+#guard (run (.listFoldl (ints [1, 2, 3]) (int 0)
+  (.lam [("acc", .int), ("x", .int)]
+    (.plus (.plus (.plus (.plus (.plus (.plus (.plus (.plus (.plus (.plus
+      (.varRef "acc") (.varRef "acc")) (.varRef "acc")) (.varRef "acc")) (.varRef "acc"))
+      (.varRef "acc")) (.varRef "acc")) (.varRef "acc")) (.varRef "acc")) (.varRef "acc"))
+      (.varRef "x"))))).is (.int 123)
+#guard (run (.listFoldl (.lnil .int) (.stringLit "init") (.lam [("a", .string), ("x", .int)] (.varRef "a")))).is
+  (.string "init")
+-- A step whose arguments do not fit is stuck.
+#guard (run (.listFoldl (ints [1]) (.stringLit "s") (.lam [("a", .int), ("x", .int)] (.varRef "a")))).isStuck
 
 /-! ## Hashmaps, structs, inductives -/
 

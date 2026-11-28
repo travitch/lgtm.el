@@ -708,6 +708,28 @@ comes out of a nest of forms names the innermost expression that nothing could b
       | .error m => .error m
     | .ok t => .error s!"`sortBy` needs a list, but its first operand has type {t}"
     | .error m => .error m
+  | .listFoldl l i f =>
+    match l.inferE td ctx with
+    | .ok (.list t) =>
+      match i.inferE td ctx with
+      | .ok a =>
+        match f.inferE td ctx with
+        | .ok (.fn ps r) =>
+          if ps != [a, t] then
+            .error
+              s!"`foldl` over a list of {t} from a {a} needs a step function taking \
+              ({Ty.renderGroup [a, t]}), but this one takes ({Ty.renderGroup ps})"
+          else
+            if r == a then .ok a
+            else
+              .error
+                s!"a step function must return the accumulator's type {a}, but this one \
+                returns {r}"
+        | .ok ft => .error s!"`foldl` needs a step function, but its third operand has type {ft}"
+        | .error m => .error m
+      | .error m => .error m
+    | .ok t => .error s!"`foldl` needs a list, but its first operand has type {t}"
+    | .error m => .error m
   | .hashmapEmpty kt vt =>
     if Ty.comparable td kt then .ok (.hashmap kt vt) else .error (Ty.keyProblem kt)
   | .hashmapPut m k v =>
@@ -1098,6 +1120,18 @@ public theorem Expression.infer_listSortBy_eq_some {td : TypeDecls} {ctx : Conte
           f.infer td ctx = some (.fn [t', t'] .bool) ∧ t = .list t' := by
   simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
   split <;> simp_all <;> grind
+
+/-- A `listFoldl` is typeable when its first operand is a list, its second has some type, and its
+third is a function from that type and the element type back to it — and then it has that type. -/
+@[simp, grind =]
+public theorem Expression.infer_listFoldl_eq_some {td : TypeDecls} {ctx : Context}
+    {l i f : Expression} {t : Ty} :
+    (Expression.listFoldl l i f).infer td ctx = some t ↔
+      ∃ t',
+        l.infer td ctx = some (.list t') ∧ i.infer td ctx = some t ∧
+          f.infer td ctx = some (.fn [t, t'] t) := by
+  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
+  split <;> (try split) <;> simp_all <;> grind
 
 /-- A `listFindIndex` is typeable when its first operand is a list and its second is a function of
 one parameter at that list's element type returning a `bool` — and then it is an `option int`.

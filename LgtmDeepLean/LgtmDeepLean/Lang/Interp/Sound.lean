@@ -402,6 +402,22 @@ theorem findIdxM_some {α : Type} {f : α → M Bool} :
       · exact hb
       · exact hpre u hu
 
+theorem foldlM_ok {α β : Type} {f : α → β → M α} :
+    ∀ {a : α} {xs : List β} {r : α}, foldlM f a xs = .ok r →
+      ∃ accs, xs.length = accs.length ∧ (∀ p ∈ List.foldSteps a xs accs, f p.1.1 p.1.2 = .ok p.2) ∧
+        accs.getLastD a = r
+  | a, [], r, h => by
+    simp only [foldlM, pure_eq_ok] at h
+    exact ⟨[], rfl, by simp, h⟩
+  | a, x :: xs, r, h => by
+    simp only [foldlM, bind_eq_ok] at h
+    obtain ⟨b, hb, h⟩ := h
+    obtain ⟨accs, hlen, hall, hr⟩ := foldlM_ok h
+    refine ⟨b :: accs, by simp [hlen], fun p hp => ?_, by rw [List.getLastD_cons]; exact hr⟩
+    rcases List.mem_cons.mp (List.foldSteps_cons_cons ▸ hp) with rfl | hp
+    · exact hb
+    · exact hall p hp
+
 section
 variable {ev : Env → Expression → M Value} {td : TypeDecls}
 
@@ -781,6 +797,18 @@ public theorem Expression.run_sound :
         exact .EListSortBy e f (ih h₁) (ih h₂)
           (fun a ha b hb => (callBool_ok hev (hpair a ha b hb)).1)
           (fun a ha b hb => (callBool_ok hev (hpair a ha b hb)).2)
+      · simp at h
+    · simp at h
+  | listFoldl e i f =>
+    simp only [Expression.run, bind_eq_ok] at h
+    obtain ⟨w₁, h₁, h⟩ := h
+    split at h
+    · obtain ⟨a, ha, h⟩ := bind_eq_ok.mp h
+      obtain ⟨w₂, h₂, h⟩ := bind_eq_ok.mp h
+      split at h
+      · obtain ⟨accs, hlen, hall, hr⟩ := foldlM_ok h
+        exact .EListFoldl e i f (ih h₁) (ih ha) (ih h₂) hlen
+          (fun p hp => (call_ok hev (hall p hp)).1) (fun p hp => (call_ok hev (hall p hp)).2) hr
       · simp at h
     · simp at h
   | hashmapEmpty kt vt =>

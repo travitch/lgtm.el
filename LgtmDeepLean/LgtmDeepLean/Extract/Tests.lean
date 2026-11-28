@@ -132,6 +132,13 @@ private def exErr (ctx : Context) (e : Expression) : String :=
     [("l", .list .int), ("f", .fn [.int, .int] .bool)] { locals := ["l", "f"] }
     (.listSortBy (.varRef "l") (.varRef "f")))).toOption.map (·.render) ==
   some "(lgtm--sort-by-checked l f)"
+#guard ex [("l", .list .int), ("a", .string), ("f", .fn [.string, .int] .string)]
+    (.listFoldl (.varRef "l") (.varRef "a") (.varRef "f")) ==
+  "(seq-reduce f l a)"
+-- Non-atomic operands are bound first, so the list is still evaluated before the step.
+#guard ex [("l", .list .int), ("g", .fn [] (.fn [.int, .int] .int))]
+    (.listFoldl (.listReverse (.varRef "l")) (.intLit 0) (.app (.varRef "g") [])) ==
+  "(let* ((lgtm--t0 (reverse l))\n       (lgtm--t1 (funcall g)))\n  (seq-reduce lgtm--t1 lgtm--t0 0))"
 #guard ex [] (.varRef "nope") == "error: no variable named 'nope' is in scope"
 
 /-! ## Call graph -/

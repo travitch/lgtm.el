@@ -488,6 +488,37 @@ failure. -/
       ArgsHaveType td ps [a, b] →
       Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [a, b]) body w →
       ¬w.IsBool → Stuck td env (.listSortBy e f)
+  /-- A fold is stuck in any of its three operands, on a list or a step of the wrong shape, or in
+the call it reaches once the calls over `pre` have answered: the accumulator so far and the next
+element not fitting the closure's parameters, or the call's body stuck.  Nothing is asked of what a
+call answers, since the accumulator may be of any type. -/
+  | listFoldlOperand : Stuck td env e → Stuck td env (.listFoldl e i f)
+  | listFoldlNotList : Eval td env e v → ¬v.IsList → Stuck td env (.listFoldl e i f)
+  | listFoldlInit : Stuck td env i → Stuck td env (.listFoldl e i f)
+  | listFoldlFn : Stuck td env f → Stuck td env (.listFoldl e i f)
+  | listFoldlFnNotClosure : Eval td env f v → ¬v.IsClosure → Stuck td env (.listFoldl e i f)
+  |
+  listFoldlArgs :
+    Eval td env e (.list (pre ++ x :: post)) →
+      Eval td env i a →
+      Eval td env f (.closure cbindings cglobals ps body) →
+      pre.length = accs.length →
+      (∀ p ∈ List.foldSteps a pre accs, ArgsHaveType td ps [p.1.1, p.1.2]) →
+      (∀ p ∈ List.foldSteps a pre accs,
+        Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [p.1.1, p.1.2]) body p.2) →
+      ¬ArgsHaveType td ps [accs.getLastD a, x] → Stuck td env (.listFoldl e i f)
+  |
+  listFoldlCall :
+    Eval td env e (.list (pre ++ x :: post)) →
+      Eval td env i a →
+      Eval td env f (.closure cbindings cglobals ps body) →
+      pre.length = accs.length →
+      (∀ p ∈ List.foldSteps a pre accs, ArgsHaveType td ps [p.1.1, p.1.2]) →
+      (∀ p ∈ List.foldSteps a pre accs,
+        Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [p.1.1, p.1.2]) body p.2) →
+      ArgsHaveType td ps [accs.getLastD a, x] →
+      Stuck td (Env.extend ⟨cbindings, cglobals⟩ ps [accs.getLastD a, x]) body →
+      Stuck td env (.listFoldl e i f)
   /-- A put is stuck in any of its three operands, on a first operand that is not a hashmap, or on a
 key the map carries that the new key cannot be compared with — which is `KeyValues.erase?` having no
 answer, and what `Ty.comparable` on the key type rules out.  All three operands are always
@@ -1037,6 +1068,31 @@ public theorem Eval.not_stuck {td : TypeDecls} {env : Env} {e : Expression} {v :
       obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
       obtain rfl := Eval.unique (hev _ ha _ hb) hev'
       exact hn ⟨_, rfl⟩
+  | EListFoldl e i f he hi hf hlen hat hev _ ihe ihi ihf ihev =>
+    rintro hs
+    cases hs with
+    | listFoldlOperand h => exact ihe h
+    | listFoldlNotList hev' hn => obtain rfl := Eval.unique he hev'; exact hn ⟨_, rfl⟩
+    | listFoldlInit h => exact ihi h
+    | listFoldlFn h => exact ihf h
+    | listFoldlFnNotClosure hev' hn =>
+      obtain rfl := Eval.unique hf hev'; exact hn ⟨_, _, _, _, rfl⟩
+    | listFoldlArgs hel hil hfl hlen' _ hpre hnat =>
+      obtain rfl := Value.list.inj (Eval.unique he hel)
+      obtain rfl := Eval.unique hi hil
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
+      obtain ⟨_, hc⟩ :=
+        List.foldSteps_prefix (R := fun acc x c => Eval td (Env.extend _ _ [acc, x]) _ c) hlen hlen'
+          (fun p hp _ hc => (Eval.unique (hev p hp) hc).symm) hpre
+      exact hnat (hat _ hc)
+    | listFoldlCall hel hil hfl hlen' _ hpre _ h =>
+      obtain rfl := Value.list.inj (Eval.unique he hel)
+      obtain rfl := Eval.unique hi hil
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
+      obtain ⟨_, hc⟩ :=
+        List.foldSteps_prefix (R := fun acc x c => Eval td (Env.extend _ _ [acc, x]) _ c) hlen hlen'
+          (fun p hp _ hc => (Eval.unique (hev p hp) hc).symm) hpre
+      exact ihev _ hc h
   | EHashmapEmpty kt vt => rintro hs; cases hs
   | EHashmapPut m k val hm hk hval herase ihm ihk ihval =>
     rintro hs

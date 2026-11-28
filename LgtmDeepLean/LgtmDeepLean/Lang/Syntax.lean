@@ -437,9 +437,9 @@ as tightly as one, so `Comparable.min(x, y) + 1` is the minimum plus one.
 A list literal carries its element type, because `lnil` does: `[1, 2 : int]` is
 `.lcons (.intLit 1) (.lcons (.intLit 2) (.lnil .int))`, and the empty list is `[: int]`.
 
-The eight list operations are `List.reverse(xs)`, `List.length(xs)`, `List.map(xs, f)`,
-`List.flatMap(xs, f)`, `List.filter(xs, f)`, `List.findIndex(xs, f)`, `List.sortOn(xs, f)` and
-`List.sortBy(xs, f)`, each written as a call of the operation it is: a name and its operands in one
+The list operations are `List.reverse(xs)`, `List.length(xs)`, `List.map(xs, f)`,
+`List.flatMap(xs, f)`, `List.filter(xs, f)`, `List.findIndex(xs, f)`, `List.sortOn(xs, f)`,
+`List.sortBy(xs, f)` and `List.foldl(xs, init, f)`, each written as a call of the operation it is: a name and its operands in one
 comma-separated group, the shape they would have had were they functions of a list library rather
 than forms of the language.  They differ in what comes back out: a reversal, a
 filter and the two sorts are lists of the same type, a mapping is a list of whatever its function
@@ -449,10 +449,10 @@ predicate accepts, and nothing where it accepts none.  A filter and a sort take 
 mapping does and still produce a list of the type they were given, because what the function returns
 is which elements come back or how they are ordered rather than what they become: kept or dropped
 under `List.filter`, a key apiece under `List.sortOn`, and the comparison itself under
-`List.sortBy`.
+`List.sortBy`.  A fold is of the type of its initial accumulator.
 
 A call is what each of them is written as rather than what each of them *is*: no form of the grammar
-is any of the eight — the call above is the form and the name is what says which operation it is — so
+is any of the nine — the call above is the form and the name is what says which operation it is — so
 how many operands each takes is nothing the parser imposes, and a list's mapping is
 `Expression.listMap` however a hashmap's is written.  Being written as a call means they bind as
 tightly as one and nest as one: `List.length(xs) + 1`, `List.map(List.reverse(xs), f)` and
@@ -460,7 +460,7 @@ tightly as one and nest as one: `List.length(xs) + 1`, `List.map(List.reverse(xs
 either, since a comma or the closing parenthesis is what ends it:
 `List.sortOn(xs, fun (x : int) => 0 - x)`.
 
-The ninth is `xs[i]`, an index, which is written as neither a call nor a keyword but as the brackets
+The tenth is `xs[i]`, an index, which is written as neither a call nor a keyword but as the brackets
 a hashmap lookup is written in: it hands back an `option` of the element type, `none` where the list
 has no element at that position, and which of the two readings the brackets have is decided by the
 type inferred for what is indexed.
@@ -668,8 +668,9 @@ syntax :max lgtmExpr:max noWs "[" lgtmExpr "]" : lgtmExpr
 
 /-! ### The list operations
 
-The eight are written as calls of names of their own — `List.reverse(xs)`, `List.map(xs, f)` and the
-six others — where each used to be a prefix keyword: `reverse xs`, `map xs f`.  Three things come of
+The nine are written as calls of names of their own — `List.reverse(xs)`, `List.map(xs, f)` and the
+seven others — where each but the later `List.foldl` used to be a prefix keyword: `reverse xs`,
+`map xs f`.  Three things come of
 the change, and together they are the whole of the reason for it.
 
 A call says where its operands end, so nothing has to be parenthesized to keep them apart.  A prefix
@@ -690,9 +691,9 @@ were not — `var "filter"` used to be the only way to reach one.  `map` and `to
 same way when the hashmap's two operations were written as calls in their turn, and `min` and `max`
 when the `int`'s two did.
 
-There is no form of the grammar for any of the eight, which is what it costs for them to read as
+There is no form of the grammar for any of the nine, which is what it costs for them to read as
 calls: `List.map(xs, f)` is the call form above over the dotted identifier `List.map`, since a
-keyword that is spelled as an identifier is one the identifier wins — so the eight names are told
+keyword that is spelled as an identifier is one the identifier wins — so the nine names are told
 from a call of anything else where a name is read rather than where one is parsed, in
 `namedOpOf?` and the call's case of `elabLgtmExprCore`.  What that costs in turn is those names as
 *callees*: `List.map(xs, f)` is the mapping whatever is declared, and a declaration named `List.map`
@@ -761,32 +762,21 @@ of its result, which is the type checker's business rather than the parser's, an
 what separates the two sorts: a key must be of a type with an ordering, where a comparison *is* the
 ordering and so needs none.  That is what lets this sort a list of anything at all, including the
 types `List.sortOn` could order by nothing.  Elements the comparison does not separate keep the
-order they were in, which is what `Eval` says of the form rather than anything here. -/
+order they were in, which is what `Eval` says of the form rather than anything here.
+
+`List.foldl(xs, init, f)` threads an accumulator through `xs` from the left: `f` is applied to the
+accumulator and each element in turn, starting from `init`, and what comes back is the last
+accumulator — `init` itself for an empty list.  The step takes two parameters, the accumulator first
+and the element second, so over a `list int` from a `string` it is of type `(string, int) -> string`,
+and the fold is a `string`.  That the step's types line up is the type checker's business. -/
 
 /-! ### The hashmap operations
 
-The three are written as calls of names of their own — `Map.insert(m, k, v)`, `Map.map(m, f)` and
-`Map.toList(m)` — where each used to be a form of the grammar: `{ m with [k] = v }` for the first,
-and the prefix keywords `map m f` and `toList m` for the other two.  What comes of the change is
-what came of it for the list's eight, in the same three pieces.  A call says where its operands end,
-so a function operand needs no parentheses of its own:
-`map m (fun (k : string) (v : int) => v + 1)` is `Map.map(m, fun (k : string) (v : int) => v + 1)`.
-A name that is the whole of the form says which operation it is, which is what took the last
-deduction out of a mapping.  And the names cost nothing where a keyword cost its name: `map` and
-`toList` are ordinary DSL variable names again, where `var "map"` used to be the only way to reach
-one.
+The following operations are under the `Map` namespace:
 
-An insertion is the one of the three whose old spelling was no keyword but a shape — the one a
-struct update is written in, told from it by the brackets a key took where a field is a name.  What
-the call gives back there is the shape itself: a `{ ... with ... }` is a struct update and only
-that, so there is nothing for the brackets to decide and no update that could mix the two.
-
-There is no form of the grammar for any of the three, for the reason there is none for the list's
-eight: `Map.map(m, f)` is the call form above over the dotted identifier `Map.map`, so the names are
-told from a call of anything else where a name is read rather than where one is parsed, in
-`namedOpOf?` and the call's case of `elabLgtmExprCore`.  What that costs is a *call* of a
-declaration named `Map.map`, which `var "Map.map"(m, f)` is the escape hatch for; `Map.map` with
-nothing after it is the field `map` read off a variable `Map`.
+- `Map.insert(m, k, v)`
+- `Map.map(m, f)`
+- `Map.toList(m)`
 
 `Map.insert(m, k, v)` is `m` with `k` bound to `v`, and any previous binding for `k` dropped.  Three
 operands where the other two take fewer, and the only hashmap operation taking more than one: the
@@ -810,7 +800,7 @@ mapping is `List.map(xs, f)`, which says in its name what the deduction used to 
 `Map.toList(m)` is the bindings of `m` as a list, one `tuple(k, v)` per binding, in the order the
 map carries them.  Its operand has to be a map, which is the type checker's business rather than the
 parser's: `Map.toList(m[k])` converts an option and does not check.  What comes back is an ordinary
-list, so the list's eight read it — `List.sortOn(Map.toList(m), f)` is how the bindings of a map are
+list, so the list's nine read it — `List.sortOn(Map.toList(m), f)` is how the bindings of a map are
 put in an order of one's own. -/
 
 /-! ### The `int` operations
@@ -824,7 +814,7 @@ is why — there is nothing to keep apart.
 
 What the change gives back is `min` and `max` as DSL variable names, which as keywords they were
 not: `var "min"` used to be the only way to reach one.  There is no form of the grammar for either
-of the two, for the reason there is none for the list's eight: `Comparable.min(a, b)` is the call
+of the two, for the reason there is none for the list's nine: `Comparable.min(a, b)` is the call
 form above over the dotted identifier `Comparable.min`, so the two names are told from a call of
 anything else where a name is read rather than where one is parsed, in `namedOpOf?` and the call's
 case of `elabLgtmExprCore`.  What that costs is a *call* of a declaration named `Comparable.min`,
@@ -1162,16 +1152,7 @@ private meta def checkCallArity (ref : Syntax) (f : Expression) (arity : Nat) : 
     reportAt ref
       s!"'{name}' takes {d.parameters.length} argument(s), but {arity} are given here"
 
-/-- The operation the name `name` is, if it is one of the fourteen written as a call of a name of its
-own — the list's eight under `List.`, the hashmap's three under `Map.`, the `int`'s two under
-`Comparable.` and the string's one under `String.`: what it builds from one operand, from two, or from three.
-
-`List.map(xs, f)` is the call form over the dotted identifier `List.map`, since a keyword spelled as
-an identifier is one the identifier wins — so this is where the fourteen are told from a call of
-anything else, and the name is the whole of what tells them.  What that costs is a *call* of a
-declaration named `List.map`, which `var "List.map"(xs, f)` is the escape hatch for.  The name on its
-own is an identifier like any other: `List.map` with nothing after it is the field `map` read off a
-variable `List`, exactly as it was before the fourteen were written this way. -/
+/-- The operation for the given `name` (if any).  This covers the operations that are function-like. -/
 private meta def namedOpOf? (name : String) :
     Option ((Expression → Expression) ⊕ (Expression → Expression → Expression) ⊕
       (Expression → Expression → Expression → Expression)) :=
@@ -1184,6 +1165,7 @@ private meta def namedOpOf? (name : String) :
   | "List.findIndex" => some (.inr (.inl .listFindIndex))
   | "List.sortOn" => some (.inr (.inl .listSortOn))
   | "List.sortBy" => some (.inr (.inl .listSortBy))
+  | "List.foldl" => some (.inr (.inr .listFoldl))
   | "Map.insert" => some (.inr (.inr .hashmapPut))
   | "Map.map" => some (.inr (.inl .hashmapMap))
   | "Map.toList" => some (.inl .hashmapToList)

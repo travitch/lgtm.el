@@ -87,7 +87,7 @@ partial def _root_.Expression.mentions (x : String) : Expression → Bool
   | .boolNot a | .stringLength a | .optionSome a | .exceptOk _ a | .exceptError _ a |
     .listLength a | .listReverse a | .hashmapToList a | .structGet a _ | .tupleGet a _ =>
     a.mentions x
-  | .hashmapPut m k v => m.mentions x || k.mentions x || v.mentions x
+  | .hashmapPut m k v | .listFoldl m k v => m.mentions x || k.mentions x || v.mentions x
   | .let_ y e b => e.mentions x || (y != x && b.mentions x)
   | .varRef y => y == x
   | .structNew _ fes => fes.any (·.2.mentions x)
@@ -113,7 +113,7 @@ partial def _root_.Expression.binders : Expression → List String
     .hashmapMap a b => a.binders ++ b.binders
   | .boolNot a | .stringLength a | .optionSome a | .exceptOk _ a | .exceptError _ a |
     .listLength a | .listReverse a | .hashmapToList a | .structGet a _ | .tupleGet a _ => a.binders
-  | .hashmapPut m k v => m.binders ++ k.binders ++ v.binders
+  | .hashmapPut m k v | .listFoldl m k v => m.binders ++ k.binders ++ v.binders
   | .let_ y e b => y :: e.binders ++ b.binders
   | .structNew _ fes => fes.flatMap (·.2.binders)
   | .structUpdate e fes => e.binders ++ fes.flatMap (·.2.binders)
@@ -497,6 +497,12 @@ partial def extractExpr (opts : ExtractOptions) (td : TypeDecls) (ctx : Context)
   -- reaching `unreachable` signals.
   | .listSortBy l f =>
     call (if opts.unreachableAsError then "lgtm--sort-by-checked" else "lgtm--sort-by") [l, f]
+  -- `seq-reduce` calls its function with the accumulator first, as `EListFoldl` does.
+  | .listFoldl l i f => do
+    let ops := [(← go l, l.isAtomic), (← go i, i.isAtomic), (← go f, f.isAtomic)]
+    sequenced ops [2, 0, 1] fun
+      | [fl, fi, ff] => .list [.atom "seq-reduce", ff, fl, fi]
+      | _ => .atom "nil"
   | .hashmapEmpty .. => return .list [.atom "make-hash-table", .atom ":test", fnRef "equal"]
   | .hashmapPut m k v => call "lgtm--hash-map-insert" [m, k, v]
   | .hashmapGet m k => do

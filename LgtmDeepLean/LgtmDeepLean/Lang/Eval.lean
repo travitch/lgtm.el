@@ -473,6 +473,22 @@ were in. -/
       (∀ a ∈ vs,
         ∀ b ∈ vs, Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [a, b]) body (.bool (cmp a b))) →
       Eval td env (.listSortBy e f) (.list (Value.sortWith cmp vs))
+  /-- A left fold evaluates the list, the initial accumulator and the step function, then calls the
+step on the accumulator and each element in order, and hands back the last accumulator.
+
+`accs` are the accumulators after each step, one per element, so `List.foldSteps` pairs each call's
+arguments with what it produced, the way `EListMap`'s zip pairs an element with its result.  An
+empty list makes no calls and hands back the initial accumulator. -/
+  |
+  EListFoldl (e i f : Expression) :
+    Eval td env e (.list vs) →
+      Eval td env i a →
+      Eval td env f (.closure cbindings cglobals ps body) →
+      vs.length = accs.length →
+      (∀ p ∈ List.foldSteps a vs accs, ArgsHaveType td ps [p.1.1, p.1.2]) →
+      (∀ p ∈ List.foldSteps a vs accs,
+        Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [p.1.1, p.1.2]) body p.2) →
+      accs.getLastD a = v → Eval td env (.listFoldl e i f) v
   /-- The empty hashmap, binding nothing.  Its two annotations go nowhere, for the reason `ENil` drops
 `lnil`'s and `ENone` drops `optionNone`'s: a value carries no type, so what they are for is
 `Expression.infer` alone. -/
@@ -848,6 +864,18 @@ comparison's own answers. -/
   cases h with
   | EListSortBy _ _ he _ _ _ => exact ⟨_, _, he, rfl⟩
 
+/-- A fold inverted: the list, the initial accumulator, the closure, and the run of calls ending at
+the value. -/
+@[grind →] public theorem Eval.listFoldl_inv {td : TypeDecls} {env : Env} {e i f : Expression}
+    {v : Value} (h : Eval td env (.listFoldl e i f) v) :
+    ∃ vs a accs cb cg ps body, Eval td env e (.list vs) ∧ Eval td env i a ∧
+      Eval td env f (.closure cb cg ps body) ∧ vs.length = accs.length ∧
+      (∀ p ∈ List.foldSteps a vs accs,
+        Eval td (Env.extend ⟨cb, cg⟩ ps [p.1.1, p.1.2]) body p.2) ∧ v = accs.getLastD a := by
+  cases h with
+  | EListFoldl _ _ _ he hi hf hlen _ hev hlast =>
+    exact ⟨_, _, _, _, _, _, _, he, hi, hf, hlen, hev, hlast.symm⟩
+
 /-- A search inverted is its two rules read as the two shapes its value can have: an index, with
 every element before it one the predicate turned down and the element at it the one it accepted, or
 the empty option with every element turned down.
@@ -914,7 +942,7 @@ constructor rather than passing one through. -/
   | .structNew .. | .structUpdate .. => some .struct
   | .indNew .. => some .ind
   | .app .. | .ite .. | .let_ .. | .varRef _ | .structGet .. | .indMatch .. | .optionMatch .. |
-      .exceptMatch .. | .listMatch .. | .tupleGet .. | .unreachable .. => none
+      .exceptMatch .. | .listMatch .. | .listFoldl .. | .tupleGet .. | .unreachable .. => none
 
 /-- And what it says is true of the value: the whole family of shape lemmas, one theorem.
 
@@ -1213,6 +1241,15 @@ public theorem Eval.hasType {td : TypeDecls} {env : Env} {ctx : Context} {e : Ex
     -- it to have produced: its answers settled the order and are `bool`s whatever the elements were.
     cases ihl henv hl with
     | list hall => exact .list (Value.hasType_sortWith hall)
+  | EListFoldl e i f _ _ _ hlen hat _ hlast _ ihi ihf
+    ihev =>
+    obtain ⟨t', -, hi, hf⟩ := Expression.infer_listFoldl_eq_some.mp ht
+    -- Every call returns the closure's result type, which is the accumulator's.
+    obtain ⟨cctx, r', hcenv, hbodyty, heqf⟩ := Value.hasType_closure_iff.mp (ihf henv hf)
+    injection heqf with _ hr
+    subst hr hlast
+    exact List.foldSteps_induct (P := (Value.HasType td · t)) hlen (ihi henv hi) fun p hp _ =>
+      ihev p hp (Env.hasType_extend (hat p hp) hcenv) (by simpa using hbodyty)
   | EHashmapPut m k v _ _ _ herase ihm ihk
     ihv =>
     obtain ⟨kt, vt, hm, hk, hv, -, rfl⟩ := Expression.infer_hashmapPut_eq_some.mp ht
