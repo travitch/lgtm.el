@@ -926,9 +926,20 @@ def CommentThreads.Fresh (threads comment : Value) : Prop :=
   ∀ ref, comment.field? "ref" = some ref → CommentThreads.node? threads ref = none ∧
     ∀ kvs, threads.field? "locationRoots" = some (.hashmap kvs) → ref ∉ KeyValues.listItems kvs
 
+/-- What adding the comment with ref `ref` to `threads` did to its nodes and roots, giving `v`: `ref`
+has a node, every old node is still there, and every node and root is `ref` or was there before. -/
+def CommentThreads.Extends (threads ref v : Value) : Prop :=
+  (∃ n, CommentThreads.node? v ref = some n) ∧
+  (∀ r n, CommentThreads.node? threads r = some n → ∃ n', CommentThreads.node? v r = some n') ∧
+  (∀ r n, CommentThreads.node? v r = some n →
+    r = ref ∨ ∃ n0, CommentThreads.node? threads r = some n0) ∧
+  (∀ kvs, v.field? "locationRoots" = some (.hashmap kvs) → ∀ r ∈ KeyValues.listItems kvs,
+    r = ref ∨ ∃ kvs0, threads.field? "locationRoots" = some (.hashmap kvs0) ∧
+      r ∈ KeyValues.listItems kvs0)
+
 /-- A call to `addComment` has a value: a well-formed pool, a comment with a server id, and — for a
-reply — a parent whose server id the pool has registered.  The value is a well-formed pool when the
-comment is new to it.
+reply — a parent whose server id the pool has registered.  The value extends the pool, and is a
+well-formed pool when the comment is new to it.
 
 `hBackendId` rules out the first `unreachable`, `hParent` the second, and
 `hThreadsWF.serverIdsRegistered` the third. -/
@@ -941,6 +952,7 @@ theorem CommentThreads.addComment.apply_wellFormed {td : TypeDecls} {gs : Global
     (hParent : ∀ pid, comment.field? "parent" = some (.option (some pid)) →
       ∃ ref, CommentThreads.serverRef? threads pid = some ref) :
     ∃ v, CommentThreads.addComment.Apply td gs [threads, comment] v ∧
+      (∀ ref, comment.field? "ref" = some ref → CommentThreads.Extends threads ref v) ∧
       (CommentThreads.Fresh threads comment → CommentThreads.WellFormed td v) := by
   have hd := hDeclares.toDeclaresTypes
   have hargs : ArgsHaveType td CommentThreads.addComment.parameters [threads, comment] :=
@@ -1040,7 +1052,7 @@ theorem CommentThreads.addComment.apply_wellFormed {td : TypeDecls} {gs : Global
       [("commentTreeNodes", .hashmap ((ref, nodeValue ref []) :: nodes1)),
         ("serverCommentIds", .hashmap ((sid, ref) :: sids1)),
         ("locationRoots", .hashmap ((loc, .list (ref :: existing)) :: rootsE))]),
-      .EApply _ hargs ?_, fun hFresh => ?_⟩
+      .EApply _ hargs ?_, fun ref' hr' => ?_, fun hFresh => ?_⟩
     show Eval.Yields td _ (.let_ _ _ _) _
     refine .let_ (.structNew (.cons "value" (.structGet (.varRef (by yields_lookup)) hrefF)
       (.cons "children" .lnil .nil))) ?_
@@ -1070,6 +1082,35 @@ theorem CommentThreads.addComment.apply_wellFormed {td : TypeDecls} {gs : Global
             (.hashmapPut (.structGet (.varRef (by yields_lookup)) hsF)
               (.varRef (by yields_lookup)) (.structGet (.varRef (by yields_lookup)) hrefF) herases)
             (.cons "locationRoots" (.varRef (by yields_lookup)) .nil)))
+    · -- the new root extends the pool
+      obtain rfl : ref = ref' := Option.some.inj (hrefF.symm.trans hr')
+      obtain ⟨hNF, -, hRF⟩ := hFieldsOf ((ref, nodeValue ref []) :: nodes1)
+        ((sid, ref) :: sids1) ((loc, .list (ref :: existing)) :: rootsE)
+      have hNewNode := CommentThreads.node?_iff_models hd hNF hnodes1
+      refine ⟨⟨_, (hNewNode _ _).mpr ⟨hrefTy, hfn1ref⟩⟩, fun r n h => ?_, fun r n h => ?_,
+        fun kvs hk r hr => ?_⟩
+      · obtain ⟨hrT, hf0⟩ := (hOldNode r n).mp h
+        by_cases hne : r = ref
+        · subst hne
+          exact ⟨_, (hNewNode _ _).mpr ⟨hrefTy, hfn1ref⟩⟩
+        · exact ⟨n, (hNewNode r n).mpr ⟨hrT, (hfn1 r hne).trans hf0⟩⟩
+      · obtain ⟨hrT, hf1⟩ := (hNewNode r n).mp h
+        by_cases hne : r = ref
+        · exact .inl hne
+        · exact .inr ⟨n, (hOldNode r n).mpr ⟨hrT, (hfn1 r hne).symm.trans hf1⟩⟩
+      · rw [hRF] at hk
+        cases hk
+        simp only [KeyValues.listItems, List.flatMap_cons, List.mem_append, List.mem_cons] at hr
+        refine hr.elim (fun h => h.elim .inl fun h => .inr ⟨roots, hrF, ?_⟩)
+          fun h => .inr ⟨roots, hrF, ?_⟩
+        · rcases hold with ⟨rfl, -⟩ | hfr
+          · simp at h
+          · have hl : KeyValues.lookup? roots loc = some (some (.list existing)) := by
+              simpa [Option.join_eq_some_iff] using hfr
+            obtain ⟨k', hmem⟩ := KeyValues.mem_of_lookup? hl
+            exact List.mem_flatMap.mpr ⟨_, hmem, by simpa using h⟩
+        · obtain ⟨p, hp, hrp⟩ := List.mem_flatMap.mp h
+          exact List.mem_flatMap.mpr ⟨p, hrmem p hp, hrp⟩
     · -- a new root: a childless node, a server id, and the ref on the front of its bucket
       obtain ⟨hfresh, hrfresh⟩ := hFresh ref hrefF
       obtain ⟨hNF, hSF, hRF⟩ := hFieldsOf ((ref, nodeValue ref []) :: nodes1)
@@ -1141,8 +1182,41 @@ theorem CommentThreads.addComment.apply_wellFormed {td : TypeDecls} {gs : Global
       [("commentTreeNodes", .hashmap ((pref, nodeValue pv (ref :: chs)) :: nodes2)),
         ("serverCommentIds", .hashmap ((sid, ref) :: sids1)),
         ("locationRoots", .hashmap roots)]),
-      .EApply _ hargs ?_, fun hFresh => ?_⟩
+      .EApply _ hargs ?_, fun ref' hr' => ?_, fun hFresh => ?_⟩
     rotate_left
+    · -- the reply extends the pool
+      obtain rfl : ref = ref' := Option.some.inj (hrefF.symm.trans hr')
+      obtain ⟨hNF, -, hRF⟩ := hFieldsOf ((pref, nodeValue pv (ref :: chs)) :: nodes2)
+        ((sid, ref) :: sids1) roots
+      have hNewNode := CommentThreads.node?_iff_models hd hNF hnodes2
+      have hrefNode : ∃ n, CommentThreads.node? (.struct "CommentThreads" (FieldValues.update fvs
+          [("commentTreeNodes", .hashmap ((pref, nodeValue pv (ref :: chs)) :: nodes2)),
+            ("serverCommentIds", .hashmap ((sid, ref) :: sids1)),
+            ("locationRoots", .hashmap roots)])) ref = some n := by
+        by_cases hpr : ref = pref
+        · subst hpr
+          exact ⟨_, (hNewNode _ _).mpr ⟨hrefTy, hfn2p⟩⟩
+        · exact ⟨_, (hNewNode _ _).mpr ⟨hrefTy, (hfn2 ref hpr).trans hfn1ref⟩⟩
+      refine ⟨hrefNode, fun r n h => ?_, fun r n h => ?_, fun kvs hk r hr => ?_⟩
+      · obtain ⟨hrT, hf0⟩ := (hOldNode r n).mp h
+        by_cases hr : r = pref
+        · subst hr
+          exact ⟨_, (hNewNode _ _).mpr ⟨hrT, hfn2p⟩⟩
+        · by_cases hne : r = ref
+          · subst hne
+            exact hrefNode
+          · exact ⟨n, (hNewNode r n).mpr ⟨hrT, (hfn2 r hr).trans ((hfn1 r hne).trans hf0)⟩⟩
+      · obtain ⟨hrT, hf2⟩ := (hNewNode r n).mp h
+        by_cases hne : r = ref
+        · exact .inl hne
+        · by_cases hr : r = pref
+          · subst hr
+            exact .inr ⟨pnode, hpnode⟩
+          · exact .inr ⟨n, (hOldNode r n).mpr
+              ⟨hrT, (hfn1 r hne).symm.trans ((hfn2 r hr).symm.trans hf2)⟩⟩
+      · rw [hRF] at hk
+        cases hk
+        exact .inr ⟨roots, hrF, hr⟩
     · -- a reply: a childless node, a server id, and the ref on the front of its parent's children
       obtain ⟨hfresh, -⟩ := hFresh ref hrefF
       have hpne : pref ≠ ref := by
@@ -1229,6 +1303,23 @@ theorem CommentThreads.addComment.apply_exists {td : TypeDecls} {gs : Globals}
     hBackendId hParent
   ⟨v, h⟩
 
+/-- A call to `addComment` extends the pool it was given. -/
+theorem CommentThreads.addComment.extends {td : TypeDecls} {gs : Globals}
+    {threads comment sid ref v : Value}
+    (hDeclares : Model.Declares td gs)
+    (hThreadsWF : CommentThreads.WellFormed td threads)
+    (hComment : comment.HasType td (.struct "Comment"))
+    (hBackendId : comment.field? "backendId" = some (.option (some sid)))
+    (hParent : ∀ pid, comment.field? "parent" = some (.option (some pid)) →
+      ∃ ref, CommentThreads.serverRef? threads pid = some ref)
+    (hRef : comment.field? "ref" = some ref)
+    (h : CommentThreads.addComment.Apply td gs [threads, comment] v) :
+    CommentThreads.Extends threads ref v := by
+  obtain ⟨v', h', hext, -⟩ := CommentThreads.addComment.apply_wellFormed hDeclares hThreadsWF
+    hComment hBackendId hParent
+  rw [h.unique h']
+  exact hext ref hRef
+
 /-- Adding a comment new to a well-formed pool gives a well-formed pool. -/
 theorem CommentThreads.addComment.wellFormed {td : TypeDecls} {gs : Globals}
     {threads comment sid v : Value}
@@ -1241,7 +1332,7 @@ theorem CommentThreads.addComment.wellFormed {td : TypeDecls} {gs : Globals}
     (hFresh : CommentThreads.Fresh threads comment)
     (h : CommentThreads.addComment.Apply td gs [threads, comment] v) :
     CommentThreads.WellFormed td v := by
-  obtain ⟨v', h', hwf⟩ := CommentThreads.addComment.apply_wellFormed hDeclares hThreadsWF hComment
+  obtain ⟨v', h', -, hwf⟩ := CommentThreads.addComment.apply_wellFormed hDeclares hThreadsWF hComment
     hBackendId hParent
   rw [h.unique h']
   exact hwf hFresh

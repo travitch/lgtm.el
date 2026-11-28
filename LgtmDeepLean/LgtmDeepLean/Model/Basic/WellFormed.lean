@@ -190,6 +190,40 @@ def State.threadsFor? (state c : Value) : Option Value :=
     | _, _ => none
   | _ => none
 
+/-- `ref` names a comment of the thread rooted at `thread`. -/
+inductive CommentThread.HasRef (threads : Value) : Value → Value → Prop where
+  | root {thread ref : Value} :
+    thread.field? "value" = some ref → CommentThread.HasRef threads thread ref
+  | child {thread childRef childNode ref : Value} {childRefs : List Value} :
+    thread.field? "children" = some (.list childRefs) → childRef ∈ childRefs →
+    CommentThreads.node? threads childRef = some childNode →
+    CommentThread.HasRef threads childNode ref →
+    CommentThread.HasRef threads thread ref
+
+/-- Every root a pool records has a node in it. -/
+def CommentThreads.RootsRegistered (threads : Value) : Prop :=
+  ∀ kvs, threads.field? "locationRoots" = some (.hashmap kvs) →
+    ∀ r ∈ KeyValues.listItems kvs, ∃ node, CommentThreads.node? threads r = some node
+
+/-- Both pools of every tracked file name only comments the manager holds, and every root they record
+has a node. -/
+def State.FilePoolsCovered (state : Value) : Prop :=
+  ∀ cm fm kvs, state.field? "commentManager" = some cm → state.field? "fileManager" = some fm →
+    fm.field? "state" = some (.hashmap kvs) →
+    ∀ p ∈ kvs, ∀ t, p.2.field? "baseThreads" = some t ∨ p.2.field? "currentThreads" = some t →
+      CommentThreads.NodesCovered cm t ∧ CommentThreads.RootsRegistered t
+
+/-- The selection of every tracked file is in the pool for its version: its thread is a node the
+pool holds, and its comment is in that thread. -/
+def State.SelectionsValid (state : Value) : Prop :=
+  ∀ fm kvs, state.field? "fileManager" = some fm → fm.field? "state" = some (.hashmap kvs) →
+    ∀ p ∈ kvs, ∀ sel v t, p.2.field? "selectedComment" = some (.option (some sel)) →
+      sel.field? "version" = some v →
+      (v = .ind "FileVersion" "Base" [] ∧ p.2.field? "baseThreads" = some t) ∨
+        (v = .ind "FileVersion" "Current" [] ∧ p.2.field? "currentThreads" = some t) →
+      ∃ thread ref rootRef, sel.field? "thread" = some thread ∧ sel.field? "comment" = some ref ∧
+        CommentThreads.node? t rootRef = some thread ∧ CommentThread.HasRef t thread ref
+
 /-- What a `State` value has to be: well typed, with a well-formed comment manager and thread pools,
 and a comment being edited that can be added to its pool. -/
 structure State.WellFormed (td : TypeDecls) (state : Value) : Prop where
@@ -212,6 +246,15 @@ structure State.WellFormed (td : TypeDecls) (state : Value) : Prop where
     State.threadsFor? state c = some t → c.field? "ref" = some ref →
     CommentThreads.node? t ref = none ∧
       ∀ kvs, t.field? "locationRoots" = some (.hashmap kvs) → ref ∉ KeyValues.listItems kvs
+  /-- The active reviewed file, if any, has a state in the file manager. -/
+  activeFileTracked : ∀ fileRef fm kvs,
+    state.field? "activeReviewedFile" = some (.option (some fileRef)) →
+    state.field? "fileManager" = some fm → fm.field? "state" = some (.hashmap kvs) →
+    ∃ fs, KeyValues.lookup? kvs fileRef = some (some fs)
+  /-- The file pools' nodes and roots resolve. -/
+  filePoolsCovered : State.FilePoolsCovered state
+  /-- Every file's selection is in the pool for its version. -/
+  selectionsValid : State.SelectionsValid state
 
 /-- A rank function decreasing across every descent is enough to witness `childEdgeWf`: every future
 construction proof will have a rank in hand rather than a `WellFounded` already assembled. -/

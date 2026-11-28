@@ -28,14 +28,16 @@ called directly. -/
   let commentManager1 := { state0.commentManager with comments := comments1 };
   match loc.version with
     | Base =>
-      let modifiedFileState1 := { modifiedFileState with baseThreads := threadsForFile1 };
+      let modifiedFileState1 := { modifiedFileState with baseThreads := threadsForFile1,
+                                                         selectedComment := none : struct SelectedComment };
       let newFileManagerState := Map.insert(state0.fileManager.state, fileRef, modifiedFileState1);
       let fileManager1 := { state0.fileManager with state := newFileManagerState };
       { state0 with commentBeingEdited := none : struct Comment,
                     commentManager := commentManager1,
                     fileManager := fileManager1 }
     | Current =>
-      let modifiedFileState1 := { modifiedFileState with currentThreads := threadsForFile1 };
+      let modifiedFileState1 := { modifiedFileState with currentThreads := threadsForFile1,
+                                                         selectedComment := none : struct SelectedComment };
       let newFileManagerState := Map.insert(state0.fileManager.state, fileRef, modifiedFileState1);
       let fileManager1 := { state0.fileManager with state := newFileManagerState };
       { state0 with commentBeingEdited := none : struct Comment,
@@ -142,6 +144,12 @@ called directly. -/
     | none => false
     | some(_fs) => CommentBatch.isWellFormed(entry.1))
 
+/-- Replace the selection of the file FILEREF (whose state is FILESTATE0) with SELECTION. -/
+@[lgtm] def State.withFileSelection (state0 : struct State) (fileRef : struct ModifiedFileRef) (fileState0 : struct ModifiedFileState) (selection : option (struct SelectedComment)) : struct State :=
+  let fileState1 := { fileState0 with selectedComment := selection };
+  let fileManager1 := { state0.fileManager with state := Map.insert(state0.fileManager.state, fileRef, fileState1) };
+  { state0 with fileManager := fileManager1 }
+
 def Model.Interface.Helpers.structDecls : List StructDecl :=
   [CommentBootstrapState, FileThreadsBootstrapState]
 
@@ -156,6 +164,7 @@ def Model.Interface.Helpers.funcDecls : List FuncDecl :=
   , CommentBootstrapState.checkFileCommentBatchesWellFormed
   , FileThreadsBootstrapState.applyBaseThreads
   , FileThreadsBootstrapState.applyCurrentThreads
-  , FileThreadsBootstrapState.toModifiedFileManager]
+  , FileThreadsBootstrapState.toModifiedFileManager
+  , State.withFileSelection]
 
 end

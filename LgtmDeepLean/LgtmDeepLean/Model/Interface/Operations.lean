@@ -67,8 +67,77 @@ public import LgtmDeepLean.Model.Interface.Helpers
         error("Malformed comments returned by the server violated the required structural invariants") : struct State
       )
 
+/-- Select the next thread in VERSION of the active reviewed file.
+
+    A no-op if there is no active reviewed file or no selected comment. -/
+@[lgtm, public_api] def selectNextThread (state0 : struct State) (version : inductive FileVersion) : struct State :=
+  match state0.activeReviewedFile with
+    | none => state0
+    | some(fileRef) =>
+      match state0.fileManager.state[fileRef] with
+        | none => (unreachable "The active reviewed file must be in the file manager" : struct State)
+        | some(fileState0) =>
+          match fileState0.selectedComment with
+            | none => state0
+            | some(selection0) =>
+              let threads := ModifiedFileState.threadsFor(fileState0, version);
+              let selection1 := CommentThreads.nextThread(threads, state0.commentManager, version, selection0);
+              State.withFileSelection(state0, fileRef, fileState0, selection1)
+
+/-- Select the previous thread in VERSION of the active reviewed file.
+
+    A no-op if there is no active reviewed file or no selected comment. -/
+@[lgtm, public_api] def selectPreviousThread (state0 : struct State) (version : inductive FileVersion) : struct State :=
+  match state0.activeReviewedFile with
+    | none => state0
+    | some(fileRef) =>
+      match state0.fileManager.state[fileRef] with
+        | none => (unreachable "The active reviewed file must be in the file manager" : struct State)
+        | some(fileState0) =>
+          match fileState0.selectedComment with
+            | none => state0
+            | some(selection0) =>
+              let threads := ModifiedFileState.threadsFor(fileState0, version);
+              let selection1 := CommentThreads.previousThread(threads, state0.commentManager, version, selection0);
+              State.withFileSelection(state0, fileRef, fileState0, selection1)
+
+/-- Select the next comment in the selected thread of the active reviewed file.
+
+    A no-op if there is no active reviewed file or no selected comment. -/
+@[lgtm, public_api] def selectNextComment (state0 : struct State) : struct State :=
+  match state0.activeReviewedFile with
+    | none => state0
+    | some(fileRef) =>
+      match state0.fileManager.state[fileRef] with
+        | none => (unreachable "The active reviewed file must be in the file manager" : struct State)
+        | some(fileState0) =>
+          match fileState0.selectedComment with
+            | none => state0
+            | some(selection0) =>
+              let threads := ModifiedFileState.threadsFor(fileState0, selection0.version);
+              let selection1 := CommentThreads.nextCommentInThread(threads, state0.commentManager, selection0);
+              State.withFileSelection(state0, fileRef, fileState0, some(selection1))
+
+/-- Select the previous comment in the selected thread of the active reviewed file.
+
+    A no-op if there is no active reviewed file or no selected comment. -/
+@[lgtm, public_api] def selectPreviousComment (state0 : struct State) : struct State :=
+  match state0.activeReviewedFile with
+    | none => state0
+    | some(fileRef) =>
+      match state0.fileManager.state[fileRef] with
+        | none => (unreachable "The active reviewed file must be in the file manager" : struct State)
+        | some(fileState0) =>
+          match fileState0.selectedComment with
+            | none => state0
+            | some(selection0) =>
+              let threads := ModifiedFileState.threadsFor(fileState0, selection0.version);
+              let selection1 := CommentThreads.previousCommentInThread(threads, state0.commentManager, selection0);
+              State.withFileSelection(state0, fileRef, fileState0, some(selection1))
+
 def Model.Interface.funcDecls : List FuncDecl :=
-  [cancelCommentCreation, completeCommentWithContent, addRemoteComments]
+  [cancelCommentCreation, completeCommentWithContent, addRemoteComments,
+   selectNextThread, selectPreviousThread, selectNextComment, selectPreviousComment]
 
 
 end

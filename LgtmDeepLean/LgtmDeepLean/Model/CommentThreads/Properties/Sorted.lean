@@ -484,16 +484,6 @@ theorem CommentThreads.toThreadsOrdered.groupsAreSorted_modelProgram {threads ma
   exact CommentThreads.toThreadsOrdered.groupsAreSorted Model.declares_modelProgram
     hThreadsWF hManagerWF happly
 
-/-- `ref` names a comment of the thread rooted at `thread`. -/
-inductive CommentThread.HasRef (threads : Value) : Value → Value → Prop where
-  | root {thread ref : Value} :
-    thread.field? "value" = some ref → CommentThread.HasRef threads thread ref
-  | child {thread childRef childNode ref : Value} {childRefs : List Value} :
-    thread.field? "children" = some (.list childRefs) → childRef ∈ childRefs →
-    CommentThreads.node? threads childRef = some childNode →
-    CommentThread.HasRef threads childNode ref →
-    CommentThread.HasRef threads thread ref
-
 /-- One call to `linearize` taken apart exactly: the list it returns is the comment the manager has
 under the ref the node names, followed by one run per child in the order some sort put the
 children in, each run the answer to a call on that child's node. -/

@@ -122,6 +122,14 @@ structure Model.Declares (td : TypeDecls) (gs : Globals) : Prop extends Model.De
   resetFileState : gs.lookup "ModifiedFileState.resetFileState" =
     some ModifiedFileState.resetFileState
   empty : gs.lookup "CommentThreads.empty" = some CommentThreads.empty
+  compare : gs.lookup "ThreadLocation.compare" = some ThreadLocation.compare
+  nextThread : gs.lookup "CommentThreads.nextThread" = some CommentThreads.nextThread
+  previousThread : gs.lookup "CommentThreads.previousThread" = some CommentThreads.previousThread
+  nextCommentInThread : gs.lookup "CommentThreads.nextCommentInThread" =
+    some CommentThreads.nextCommentInThread
+  previousCommentInThread : gs.lookup "CommentThreads.previousCommentInThread" =
+    some CommentThreads.previousCommentInThread
+  withFileSelection : gs.lookup "State.withFileSelection" = some State.withFileSelection
 
 /-- Prove the relationship between Lean-level declarations and
 the names they are referenced by in the model. -/
@@ -129,6 +137,7 @@ theorem Model.declares_modelProgram :
     Model.Declares modelProgram.typeDecls modelProgram.globals :=
   ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
     rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end

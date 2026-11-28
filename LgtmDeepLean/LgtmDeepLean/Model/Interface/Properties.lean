@@ -520,7 +520,7 @@ theorem completeCommentWithContent.clears_commentBeingEdited {td : TypeDecls} {g
       completeCommentWithContent.finalizeTopLevel.apply_inv hDeclares happ
     exact hcbe _ hstate _ (by simp [List.lookup])
   · obtain ⟨rfl, _⟩ : s = s' ∧ c = c2 := by simpa using hr
-    obtain ⟨hstate, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl, _, _, _, _, _, _, _, _, _, _, _,
+    obtain ⟨hstate, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl, _, _, _, _, _, _, _, _, _, _, _,
       -, rfl⟩ := completeCommentWithContent.finalizeFileScoped.apply_inv hDeclares happ
     exact hcbe _ hstate _ (by simp [List.lookup])
 
@@ -568,9 +568,13 @@ theorem completeCommentWithContent.preserves_wellFormed {td : TypeDecls} {gs : G
       (∀ fm kvs, s'.field? "fileManager" = some fm → fm.field? "state" = some (.hashmap kvs) →
         ∀ p ∈ kvs, ∀ t, p.2.field? "baseThreads" = some t ∨ p.2.field? "currentThreads" = some t →
           CommentThreads.WellFormed td t) →
+      (∀ ar fm kvs, s'.field? "activeReviewedFile" = some (.option (some ar)) →
+        s'.field? "fileManager" = some fm → fm.field? "state" = some (.hashmap kvs) →
+        ∃ fs, KeyValues.lookup? kvs ar = some (some fs)) →
+      State.FilePoolsCovered s' → State.SelectionsValid s' →
       State.WellFormed td s' := by
-    intro s' hTy hcbe hcm htl hfiles
-    refine ⟨hTy, hcm, htl, hfiles, fun c t pid hc => ?_, fun c t ref hc => ?_⟩ <;>
+    intro s' hTy hcbe hcm htl hfiles hact hcov hsel
+    refine ⟨hTy, hcm, htl, hfiles, fun c t pid hc => ?_, fun c t ref hc => ?_, hact, hcov, hsel⟩ <;>
       (rw [hcbe] at hc; cases hc)
   rcases hfin with ⟨hlocF, s', happ, hr⟩ |
     ⟨loc, fileRef, fm, kvs, fs, hlocF, hfrF, hfmF, hfsF, hlk, s', happ, hr⟩
@@ -594,7 +598,17 @@ theorem completeCommentWithContent.preserves_wellFormed {td : TypeDecls} {gs : G
       (f := "commentBeingEdited") (t := .option (.struct "Comment")) rfl
     simp only [Value.field?] at hcbeL
     refine hOf _ hsTy (by simp [Value.field?, hcbeL, List.lookup]) (fun cm hcm => ?_)
-      (fun cm t hcm ht => ?_) (fun fm kvs hfm => ?_)
+      (fun cm t hcm ht => ?_) (fun fm kvs hfm => ?_) (fun ar fm kvs ha hfm => ?_)
+      (fun cm fm kvs hcm hfm hkvs p hp t ht => ?_)
+      (fun fm kvs hfm => hWF.selectionsValid fm kvs (by simpa [Value.field?, List.lookup] using hfm))
+    rotate_right
+    · -- the file pools are untouched, and the manager only grew
+      simp only [Value.field?, FieldValues.lookup_update, hcmL, List.lookup] at hcm
+      obtain rfl := Option.some.inj hcm.symm
+      obtain ⟨hcov, hroots⟩ := hWF.filePoolsCovered _ fm kvs hcmF
+        (by simpa [Value.field?, List.lookup] using hfm) hkvs p hp t ht
+      exact ⟨CommentThreads.NodesCovered.put hd (hWF.commentManager _ hcmF) hcF hrefTy herase hcov,
+        hroots⟩
     · simp only [Value.field?, FieldValues.lookup_update, hcmL, List.lookup] at hcm
       obtain rfl := Option.some.inj hcm.symm
       exact CommentManager.WellFormed.put hd (hWF.commentManager _ hcmF) hcF hrefTy hrefF herase hwTy
@@ -604,10 +618,12 @@ theorem completeCommentWithContent.preserves_wellFormed {td : TypeDecls} {gs : G
       subst ht
       exact htl'WF
     · exact hWF.files fm kvs (by simpa [Value.field?, List.lookup] using hfm)
+    · exact hWF.activeFileTracked ar fm kvs (by simpa [Value.field?, List.lookup] using ha)
+        (by simpa [Value.field?, List.lookup] using hfm)
   · obtain ⟨rfl, rfl⟩ : s = s' ∧ c = c2 := by simpa using hr
     have hsTy : s.HasType td (.struct "State") :=
       Globals.apply_hasType hWellTyped hDeclares.finalizeFileScoped happ
-    obtain ⟨hstate, hc2Ty, hfsTy, sfvs, cmfvs, kvsC, ref, kvs', ffvs, fkvs, fkvs', mfvs, pool, t0, t1,
+    obtain ⟨hstate, hc2Ty, hfsTy, hfrTy, sfvs, cmfvs, kvsC, ref, kvs', ffvs, fkvs, fkvs', mfvs, pool, t0, t1,
       rfl, hcmF, hcF, hrefF, hrefTy, herase, hfmF', hfsL, hferase, rfl, hver, hpool, hadd, rfl⟩ :=
       completeCommentWithContent.finalizeFileScoped.apply_inv hDeclares happ
     obtain rfl : fm = .struct "ModifiedFileManager" ffvs := Option.some.inj (hfmF.symm.trans hfmF')
@@ -637,7 +653,9 @@ theorem completeCommentWithContent.preserves_wellFormed {td : TypeDecls} {gs : G
       (f := "commentBeingEdited") (t := .option (.struct "Comment")) rfl
     simp only [Value.field?] at hcbeL
     refine hOf _ hsTy (by simp [Value.field?, hcbeL, List.lookup]) (fun cm hcm => ?_)
-      (fun cm t hcm ht => ?_) (fun fm kvs hfm hkvs => ?_)
+      (fun cm t hcm ht => ?_) (fun fm kvs hfm hkvs => ?_) (fun ar fm kvs ha hfm hkvs => ?_)
+      (fun cm fm kvs hcm hfm hkvs p hp t ht => ?_)
+      (fun fm kvs hfm hkvs p hp sel v t hselF hv hpl => ?_)
     · simp only [Value.field?, FieldValues.lookup_update, hcmL, List.lookup] at hcm
       obtain rfl := Option.some.inj hcm.symm
       exact CommentManager.WellFormed.put hd (hWF.commentManager _ hcmF) hcF hrefTy hrefF herase hwTy
@@ -651,23 +669,106 @@ theorem completeCommentWithContent.preserves_wellFormed {td : TypeDecls} {gs : G
       intro p hp t ht
       rcases List.mem_cons.mp hp with rfl | hp
       · -- the file's state: one pool is the new one, the other is as it was
-        have hfield : ∀ f, (Value.struct "ModifiedFileState"
-            (FieldValues.update mfvs [(pool, t1)])).field? f = some t →
+        have hfield : ∀ f, f ≠ "selectedComment" → (Value.struct "ModifiedFileState"
+            (FieldValues.update mfvs [(pool, t1), ("selectedComment", .option none)])).field? f =
+              some t →
             (f = pool ∧ t = t1) ∨ (Value.struct "ModifiedFileState" mfvs).field? f = some t := by
-          intro f hf
+          intro f hsc hf
           by_cases hfp : f = pool
           · subst hfp
             simp [Value.field?, hpool] at hf
             exact .inl ⟨rfl, hf.symm⟩
           · have hfp' : (f == pool) = false := by simpa using hfp
+            have hsc' : (f == "selectedComment") = false := by simpa using hsc
             refine .inr ?_
-            simpa [Value.field?, List.lookup, hfp'] using hf
-        rcases ht with ht | ht <;> rcases hfield _ ht with ⟨-, rfl⟩ | ht'
+            simpa [Value.field?, List.lookup, hfp', hsc'] using hf
+        rcases ht with ht | ht <;> rcases hfield _ (by decide) ht with ⟨-, rfl⟩ | ht'
         · exact ht1WF
         · exact hWF.files _ fkvs hfmF hfsF _ hmem t (.inl ht')
         · exact ht1WF
         · exact hWF.files _ fkvs hfmF hfsF _ hmem t (.inr ht')
       · exact hWF.files _ fkvs hfmF hfsF p (KeyValues.mem_of_erase? hferase hp) t ht
+    · -- the put into the file map keeps the active file's binding
+      have ha0 : (Value.struct "State" sfvs).field? "activeReviewedFile" =
+          some (.option (some ar)) := by simpa [Value.field?, List.lookup] using ha
+      simp only [Value.field?, FieldValues.lookup_update, hfmL, List.lookup] at hfm
+      obtain rfl := Option.some.inj hfm.symm
+      simp [Value.field?, List.lookup, hfsL] at hkvs
+      subst hkvs
+      obtain ⟨w, hw⟩ := hWF.activeFileTracked ar _ fkvs ha0 hfmF hfsF
+      obtain ⟨ffvs2, fkvs2, hfmF2, hfsF2, hfkeys, -⟩ := State.fileManagerFields hd hstate
+      obtain rfl : ffvs2 = ffvs := by simpa [hfmF] using hfmF2.symm
+      obtain rfl : fkvs2 = fkvs := by simpa [hfsL] using hfsF2.symm
+      obtain ⟨av, haF, haTy⟩ := Value.hasType_field hstate hd.state
+        (f := "activeReviewedFile") (t := .option (.struct "ModifiedFileRef")) rfl
+      obtain rfl := Option.some.inj (haF.symm.trans ha0)
+      obtain ⟨_, harTy, he⟩ := Value.hasType_option_some_iff.mp haTy
+      cases he
+      exact KeyValues.lookup?_put_of_lookup? hd.comparableModifiedFileRef hfkeys harTy hfrTy
+        hferase hw
+    · -- the new pool's nodes are the comment's or old ones, and so are its roots
+      simp only [Value.field?, FieldValues.lookup_update, hcmL, List.lookup] at hcm
+      obtain rfl := Option.some.inj hcm.symm
+      simp only [Value.field?, FieldValues.lookup_update, hfmL, List.lookup] at hfm
+      obtain rfl := Option.some.inj hfm.symm
+      simp [Value.field?, List.lookup, hfsL] at hkvs
+      subst hkvs
+      have hmWF := hWF.commentManager _ hcmF
+      have hOldCov := hWF.filePoolsCovered _ _ fkvs hcmF hfmF hfsF
+      rcases List.mem_cons.mp hp with rfl | hp
+      · have hext := CommentThreads.addComment.extends hDeclares ht0WF hc2Ty hb2
+          (hParentFor t0 hthr) hrefF hadd
+        obtain ⟨hcov0, hroots0⟩ := hOldCov _ hmem t0 hpoolF
+        have hgetNew : ∃ c', CommentManager.get? (.struct "CommentManager"
+            (FieldValues.update cmfvs [("comments", .hashmap ((ref, c) :: kvs'))])) ref =
+              some c' := by
+          obtain ⟨b, hb, hbiff⟩ := hd.keyTyCommentRef ref ref hrefTy hrefTy
+          obtain rfl : b = true := hbiff.mpr rfl
+          exact ⟨c, by simp [CommentManager.get?, Value.lookupField?, Value.field?, hcF,
+            List.lookup, KeyValues.lookup?, hb]⟩
+        have ht1 : CommentThreads.NodesCovered (.struct "CommentManager"
+            (FieldValues.update cmfvs [("comments", .hashmap ((ref, c) :: kvs'))])) t1 ∧
+            CommentThreads.RootsRegistered t1 := by
+          refine ⟨fun r n hn => ?_, fun rkvs hk r hr => ?_⟩
+          · rcases hext.2.2.1 r n hn with rfl | ⟨n0, hn0⟩
+            · exact hgetNew
+            · exact CommentThreads.NodesCovered.put hd hmWF hcF hrefTy herase hcov0 r n0 hn0
+          · rcases hext.2.2.2 rkvs hk r hr with rfl | ⟨kvs0, hk0, hr0⟩
+            · exact hext.1
+            · obtain ⟨n0, hn0⟩ := hroots0 kvs0 hk0 r hr0
+              exact hext.2.1 r n0 hn0
+        have hfield : ∀ f, f ≠ "selectedComment" → (Value.struct "ModifiedFileState"
+            (FieldValues.update mfvs [(pool, t1), ("selectedComment", .option none)])).field? f =
+              some t →
+            (f = pool ∧ t = t1) ∨ (Value.struct "ModifiedFileState" mfvs).field? f = some t := by
+          intro f hsc hf
+          by_cases hfp : f = pool
+          · subst hfp
+            simp [Value.field?, hpool] at hf
+            exact .inl ⟨rfl, hf.symm⟩
+          · have hfp' : (f == pool) = false := by simpa using hfp
+            have hsc' : (f == "selectedComment") = false := by simpa using hsc
+            refine .inr ?_
+            simpa [Value.field?, List.lookup, hfp', hsc'] using hf
+        rcases ht with ht | ht <;> rcases hfield _ (by decide) ht with ⟨-, rfl⟩ | ht'
+        · exact ht1
+        · obtain ⟨hc, hr⟩ := hOldCov _ hmem t (.inl ht')
+          exact ⟨CommentThreads.NodesCovered.put hd hmWF hcF hrefTy herase hc, hr⟩
+        · exact ht1
+        · obtain ⟨hc, hr⟩ := hOldCov _ hmem t (.inr ht')
+          exact ⟨CommentThreads.NodesCovered.put hd hmWF hcF hrefTy herase hc, hr⟩
+      · obtain ⟨hc, hr⟩ := hOldCov p (KeyValues.mem_of_erase? hferase hp) t ht
+        exact ⟨CommentThreads.NodesCovered.put hd hmWF hcF hrefTy herase hc, hr⟩
+    · -- the file the comment went into has no selection; the others are untouched
+      simp only [Value.field?, FieldValues.lookup_update, hfmL, List.lookup] at hfm
+      obtain rfl := Option.some.inj hfm.symm
+      simp [Value.field?, List.lookup, hfsL] at hkvs
+      subst hkvs
+      rcases List.mem_cons.mp hp with rfl | hp
+      · rcases hver with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;>
+          simp [Value.field?, List.lookup] at hselF
+      · exact hWF.selectionsValid _ fkvs hfmF hfsF p (KeyValues.mem_of_erase? hferase hp) sel v t
+          hselF hv hpl
 
 /-- If completeCommentWithContent returns `ok` (is successful), the comment manager in the new state
 contains the returned comment, and it carries the content that was given. -/
@@ -708,7 +809,7 @@ theorem completeCommentWithContent.records_comment {td : TypeDecls} {gs : Global
       (by simp [List.lookup])
       (by simp [hcF])⟩
   · obtain ⟨rfl, rfl⟩ : s = s' ∧ c = c2 := by simpa using hr
-    obtain ⟨_, _, _, sfvs, cmfvs, kvs, ref, kvs', _, _, _, _, _, _, _, rfl, hcmF, hcF, _,
+    obtain ⟨_, _, _, _, sfvs, cmfvs, kvs, ref, kvs', _, _, _, _, _, _, _, rfl, hcmF, hcF, _,
       hrefTy, _, _, _, _, _, _, _, _, rfl⟩ :=
       completeCommentWithContent.finalizeFileScoped.apply_inv hDeclares happ
     exact ⟨hcontent, hget sfvs cmfvs ref kvs' [] _ hrefTy hcmF (by simp [List.lookup])
@@ -756,5 +857,113 @@ theorem addRemoteComments.progress_modelProgram {state : Value}
         addRemoteComments.body ∧
       ∃ v, addRemoteComments.Apply modelProgram.typeDecls modelProgram.globals [state] v :=
   addRemoteComments.progress Model.declares_modelProgram modelProgram.wellTyped hstate hReturns
+
+/-! # Progress and typing for the selection operations
+
+`selectNextThread` and `selectPreviousThread` read the pool for the given version of the active file
+through `toThreadsOrdered`, so they need its roots registered and its nodes covered by the manager
+(`State.WellFormed.filePoolsCovered`).  `selectNextComment` and `selectPreviousComment` linearize the
+selected thread, so they also need the selection to be in its pool
+(`State.WellFormed.selectionsValid`).  The `unreachable` on a missing active file is ruled out by
+`State.WellFormed.activeFileTracked`. -/
+
+/-- `selectNextThread` checks against the model's tables. -/
+theorem selectNextThread.wellTyped :
+    selectNextThread.WellTyped modelProgram.typeDecls modelProgram.globals :=
+  modelProgram.wellTyped "selectNextThread" _ rfl
+
+/-- Whatever `selectNextThread` returns under the model's tables is a `State`. -/
+theorem selectNextThread.apply_hasType_modelProgram {args : List Value} {v : Value}
+    (h : selectNextThread.Apply modelProgram.typeDecls modelProgram.globals args v) :
+    v.HasType modelProgram.typeDecls (.struct "State") :=
+  h.hasType modelProgram.wellTyped selectNextThread.wellTyped
+
+/-- `selectNextThread` never goes wrong and always answers, given a well-formed `State` and a
+`FileVersion`. -/
+@[lgtm_progress, lgtm_result]
+theorem selectNextThread.progress {td : TypeDecls} {gs : Globals} {state version : Value}
+    (hDeclares : Model.Declares td gs) (hWellTyped : Globals.WellTyped td gs)
+    (hWF : State.WellFormed td state)
+    (hVersion : version.HasType td (.ind "FileVersion")) :
+    ¬Stuck td (selectNextThread.callEnv gs [state, version]) selectNextThread.body ∧
+      ∃ v, selectNextThread.Apply td gs [state, version] v := by
+  obtain ⟨v, happly⟩ :=
+    selectNextThread.apply_exists hDeclares hWellTyped hWF hVersion
+  refine ⟨?_, v, happly⟩
+  cases happly with
+  | EApply _ _ hbody => exact Eval.not_stuck hbody
+
+/-- `selectPreviousThread` checks against the model's tables. -/
+theorem selectPreviousThread.wellTyped :
+    selectPreviousThread.WellTyped modelProgram.typeDecls modelProgram.globals :=
+  modelProgram.wellTyped "selectPreviousThread" _ rfl
+
+/-- Whatever `selectPreviousThread` returns under the model's tables is a `State`. -/
+theorem selectPreviousThread.apply_hasType_modelProgram {args : List Value} {v : Value}
+    (h : selectPreviousThread.Apply modelProgram.typeDecls modelProgram.globals args v) :
+    v.HasType modelProgram.typeDecls (.struct "State") :=
+  h.hasType modelProgram.wellTyped selectPreviousThread.wellTyped
+
+/-- `selectPreviousThread` never goes wrong and always answers, under
+`selectNextThread.progress`'s hypotheses. -/
+@[lgtm_progress, lgtm_result]
+theorem selectPreviousThread.progress {td : TypeDecls} {gs : Globals} {state version : Value}
+    (hDeclares : Model.Declares td gs) (hWellTyped : Globals.WellTyped td gs)
+    (hWF : State.WellFormed td state)
+    (hVersion : version.HasType td (.ind "FileVersion")) :
+    ¬Stuck td (selectPreviousThread.callEnv gs [state, version]) selectPreviousThread.body ∧
+      ∃ v, selectPreviousThread.Apply td gs [state, version] v := by
+  obtain ⟨v, happly⟩ :=
+    selectPreviousThread.apply_exists hDeclares hWellTyped hWF hVersion
+  refine ⟨?_, v, happly⟩
+  cases happly with
+  | EApply _ _ hbody => exact Eval.not_stuck hbody
+
+/-- `selectNextComment` checks against the model's tables. -/
+theorem selectNextComment.wellTyped :
+    selectNextComment.WellTyped modelProgram.typeDecls modelProgram.globals :=
+  modelProgram.wellTyped "selectNextComment" _ rfl
+
+/-- Whatever `selectNextComment` returns under the model's tables is a `State`. -/
+theorem selectNextComment.apply_hasType_modelProgram {args : List Value} {v : Value}
+    (h : selectNextComment.Apply modelProgram.typeDecls modelProgram.globals args v) :
+    v.HasType modelProgram.typeDecls (.struct "State") :=
+  h.hasType modelProgram.wellTyped selectNextComment.wellTyped
+
+/-- `selectNextComment` never goes wrong and always answers, given a well-formed `State`. -/
+@[lgtm_progress, lgtm_result]
+theorem selectNextComment.progress {td : TypeDecls} {gs : Globals} {state : Value}
+    (hDeclares : Model.Declares td gs) (hWellTyped : Globals.WellTyped td gs)
+    (hWF : State.WellFormed td state) :
+    ¬Stuck td (selectNextComment.callEnv gs [state]) selectNextComment.body ∧
+      ∃ v, selectNextComment.Apply td gs [state] v := by
+  obtain ⟨v, happly⟩ := selectNextComment.apply_exists hDeclares hWellTyped hWF
+  refine ⟨?_, v, happly⟩
+  cases happly with
+  | EApply _ _ hbody => exact Eval.not_stuck hbody
+
+/-- `selectPreviousComment` checks against the model's tables. -/
+theorem selectPreviousComment.wellTyped :
+    selectPreviousComment.WellTyped modelProgram.typeDecls modelProgram.globals :=
+  modelProgram.wellTyped "selectPreviousComment" _ rfl
+
+/-- Whatever `selectPreviousComment` returns under the model's tables is a `State`. -/
+theorem selectPreviousComment.apply_hasType_modelProgram {args : List Value} {v : Value}
+    (h : selectPreviousComment.Apply modelProgram.typeDecls modelProgram.globals args v) :
+    v.HasType modelProgram.typeDecls (.struct "State") :=
+  h.hasType modelProgram.wellTyped selectPreviousComment.wellTyped
+
+/-- `selectPreviousComment` never goes wrong and always answers, under
+`selectNextComment.progress`'s hypotheses. -/
+@[lgtm_progress, lgtm_result]
+theorem selectPreviousComment.progress {td : TypeDecls} {gs : Globals} {state : Value}
+    (hDeclares : Model.Declares td gs) (hWellTyped : Globals.WellTyped td gs)
+    (hWF : State.WellFormed td state) :
+    ¬Stuck td (selectPreviousComment.callEnv gs [state]) selectPreviousComment.body ∧
+      ∃ v, selectPreviousComment.Apply td gs [state] v := by
+  obtain ⟨v, happly⟩ := selectPreviousComment.apply_exists hDeclares hWellTyped hWF
+  refine ⟨?_, v, happly⟩
+  cases happly with
+  | EApply _ _ hbody => exact Eval.not_stuck hbody
 
 end
