@@ -16,7 +16,7 @@ and a type table built from them is read by `rfl`. -/
 @[lgtm] structure FileRef where
   path : string
 
-@[lgtm] inductive FileVersion where
+@[lgtm, public_api] inductive FileVersion where
   | Base
   | Current
 
@@ -37,7 +37,7 @@ and a type table built from them is read by `rfl`. -/
   path : string
   baseRevision: struct GitRevision
 
-@[lgtm] inductive ModificationType where
+@[lgtm, public_api] inductive ModificationType where
   | Modified
   | Added
   | Deleted
@@ -53,7 +53,7 @@ and a type table built from them is read by `rfl`. -/
   currentFileName : string
   currentFileHash : struct GitRevision
 
-@[lgtm] structure CommentFileLocation where
+@[lgtm, public_api] structure CommentFileLocation where
   version : inductive FileVersion
   fileRef : struct ModifiedFileRef
   startLine : int
@@ -61,14 +61,14 @@ and a type table built from them is read by `rfl`. -/
   endLine : int
   endColumn : int
 
-@[lgtm] inductive CommentLocation where
+@[lgtm, public_api] inductive CommentLocation where
   | TopLevel
   | FileLocation(struct CommentFileLocation)
 
-@[lgtm] structure ServerId where
+@[lgtm, public_api] structure ServerId where
   id : string
 
-@[lgtm] structure Comment where
+@[lgtm, public_api] structure Comment where
   ref : struct CommentRef
   backendId : option (struct ServerId)
   location : inductive CommentLocation
@@ -109,7 +109,7 @@ and a type table built from them is read by `rfl`. -/
   topLevelThreads : struct CommentThreads
   selectedComment : option (struct SelectedComment)
 
-@[lgtm] structure Repository where
+@[lgtm, public_api] structure Repository where
   name : string
   path : string
   baseRevision : struct GitRevision
@@ -131,10 +131,10 @@ and a type table built from them is read by `rfl`. -/
   state : hashmap (struct ModifiedFileRef) (struct ModifiedFileState)
   modifiedFiles : list (struct ModifiedFileRef)
 
-@[lgtm] structure ChangesetStatus where
+@[lgtm, public_api] structure ChangesetStatus where
   status : string
 
-@[lgtm] structure Configuration where
+@[lgtm, public_api] structure Configuration where
   user : string
   changesetId : string
   repositories : list (struct Repository)
