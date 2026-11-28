@@ -835,45 +835,6 @@ theorem CommentThreads.thread.Compared.eq_true {td : TypeDecls}
 
 /-! ## `CommentBatch.isWellFormed` -/
 
-/-- A search that came out empty, read off the match that answers `true` only then: the predicate
-said `false` of every element. -/
-theorem Eval.findIndex_lam_none {td : TypeDecls} {env : Env} {xs y : String} {vs : List Value}
-    {ps : List (String × Ty)} {body : Expression} {b : Bool} (hxs : env.lookup xs = some (.list vs))
-    (h : Eval td env
-      (.optionMatch (.listFindIndex (.varRef xs) (.lam ps body)) (.boolLit b) y (.boolLit (!b)))
-      (.bool b)) :
-    ∀ u ∈ vs, Eval td (Env.extend env ps [u]) body (.bool false) := by
-  cases h with
-  | EOptionMatchNone _ _ _ _ hs _ =>
-    obtain ⟨vs', cb, cg, ps', body', he, hf, hfound | ⟨hall, -⟩⟩ := Eval.listFindIndex_inv hs
-    · obtain ⟨_, _, _, _, _, _, h⟩ := hfound
-      cases h
-    · have := Eval.varRef_inv he
-      rw [hxs] at this
-      cases this
-      cases Eval.lam_inv hf
-      simpa [Env.closure] using hall
-  | EOptionMatchSome _ _ _ _ _ hb =>
-    cases b <;> cases hb
-
-/-- And one that came out with an index: the predicate said `true` of some element. -/
-theorem Eval.findIndex_lam_some {td : TypeDecls} {env : Env} {xs y : String} {vs : List Value}
-    {ps : List (String × Ty)} {body : Expression} (hxs : env.lookup xs = some (.list vs))
-    (h : Eval td env
-      (.optionMatch (.listFindIndex (.varRef xs) (.lam ps body)) (.boolLit true) y (.boolLit false))
-      (.bool false)) :
-    ∃ w ∈ vs, Eval td (Env.extend env ps [w]) body (.bool true) := by
-  cases h with
-  | EOptionMatchNone _ _ _ _ _ hb => cases hb
-  | EOptionMatchSome _ _ _ _ hs _ =>
-    obtain ⟨vs', cb, cg, ps', body', he, hf, ⟨pre, w, post, hsplit, -, hw, -⟩ | ⟨-, h⟩⟩ :=
-      Eval.listFindIndex_inv hs
-    · have := Eval.varRef_inv he
-      rw [hxs] at this
-      cases this
-      cases Eval.lam_inv hf
-      exact ⟨w, by simp [hsplit], by simpa [Env.closure] using hw⟩
-    · cases h
 
 theorem Eval.boolAnd_true_inv {td : TypeDecls} {env : Env} {l r : Expression}
     (h : Eval td env (.boolAnd l r) (.bool true)) :
@@ -891,198 +852,645 @@ theorem Eval.field?_of_structGet_varRef {td : TypeDecls} {env : Env} {x : String
   cases this
   simpa [Value.field?] using hf
 
-theorem CommentBatch.isWellFormed.backendIds {td : TypeDecls} {env : Env} {comments : List Value}
-    (hc : env.lookup "comments" = some (.list comments))
-    (h : Eval td env
-      (.optionMatch (.listFindIndex (.varRef "comments")
-          (.lam [("c", .struct "Comment")]
-            (.optionMatch (.structGet (.varRef "c") "backendId") (.boolLit true) "_sid"
-              (.boolLit false))))
-        (.boolLit true) "_i" (.boolLit false))
-      (.bool true)) :
-    ∀ c ∈ comments, ∃ sid, c.field? "backendId" = some (.option (some sid)) := by
-  intro c hmem
-  have hu := Eval.findIndex_lam_none (b := true) hc h c hmem
-  cases hu with
-  | EOptionMatchNone _ _ _ _ _ hb => cases hb
-  | EOptionMatchSome _ _ _ _ hs _ =>
-    exact ⟨_, Eval.field?_of_structGet_varRef (by simp [lgtm_env]) hs⟩
+/-- A key type whose values always compare, and compare `true` only with themselves. -/
+def Value.RigidKey (td : TypeDecls) (kt : Ty) : Prop :=
+  Value.Comparable td kt ∧ ∀ a b, a.HasType td kt → Value.beq? a b = some true → a = b
 
-theorem CommentBatch.isWellFormed.parentsInBatch {td : TypeDecls} {env : Env}
-    {comments : List Value} (hd : Model.DeclaresTypes td)
-    (hty : ∀ c ∈ comments, c.HasType td (.struct "Comment"))
-    (hc : env.lookup "comments" = some (.list comments))
-    (h : Eval td env
-      (.optionMatch (.listFindIndex (.varRef "comments")
-          (.lam [("c", .struct "Comment")]
-            (.optionMatch (.structGet (.varRef "c") "parent") (.boolLit false) "pid"
-              (.optionMatch (.listFindIndex (.varRef "comments")
-                  (.lam [("c2", .struct "Comment")]
-                    (.equals (.structGet (.varRef "c2") "backendId")
-                      (.optionSome (.varRef "pid")))))
-                (.boolLit true) "_j" (.boolLit false)))))
-        (.boolLit true) "_i" (.boolLit false))
-      (.bool true)) :
-    ∀ c ∈ comments, ∀ pid, c.field? "parent" = some (.option (some pid)) →
-      ∃ c' ∈ comments, c'.field? "backendId" = some (.option (some pid)) := by
-  intro c hmem pid hpid
-  have hu := Eval.findIndex_lam_none (b := true) hc h c hmem
-  cases hu with
+theorem Model.DeclaresTypes.rigidServerId {td : TypeDecls} (hd : Model.DeclaresTypes td) :
+    Value.RigidKey td (.struct "ServerId") :=
+  ⟨Value.comparable_struct hd.serverId (by decide) (by simp [ServerId, Value.comparable_string]),
+    ServerId.eq_of_beq? hd⟩
+
+theorem Model.DeclaresTypes.rigidCommentRef {td : TypeDecls} (hd : Model.DeclaresTypes td) :
+    Value.RigidKey td (.struct "CommentRef") :=
+  ⟨Value.comparable_struct hd.commentRef (by decide)
+      (by simp [CommentRef, Value.comparable_string]),
+    CommentRef.eq_of_beq? hd⟩
+
+theorem Value.RigidKey.beq?_self {td : TypeDecls} {kt : Ty} (hK : Value.RigidKey td kt) {a : Value}
+    (ha : a.HasType td kt) : Value.beq? a a = some true := by
+  obtain ⟨x, hx⟩ := hK.1 a a ha ha
+  cases x
+  · exact absurd rfl (Value.ne_of_beq? hx)
+  · exact hx
+
+theorem Value.RigidKey.beq?_ne {td : TypeDecls} {kt : Ty} (hK : Value.RigidKey td kt) {a b : Value}
+    (ha : a.HasType td kt) (hb : b.HasType td kt) (hne : a ≠ b) : Value.beq? a b = some false := by
+  obtain ⟨x, hx⟩ := hK.1 a b ha hb
+  cases x
+  · exact hx
+  · exact absurd (hK.2 a b ha hx) hne
+
+/-- A lookup right after a put of the same key. -/
+theorem KeyValues.lookup?_cons_self {kvs : KeyValues} {k v : Value}
+    (hk : Value.beq? k k = some true) : KeyValues.lookup? ((k, v) :: kvs) k = some (some v) := by
+  simp [KeyValues.lookup?, hk]
+
+/-- A lookup after a put of a different key is the lookup before it. -/
+theorem Value.RigidKey.lookup?_put_ne {td : TypeDecls} {kt : Ty} (hK : Value.RigidKey td kt)
+    {kvs kvs' : KeyValues} {k k' v : Value} (hkeys : ∀ p ∈ kvs, p.1.HasType td kt)
+    (hk : k.HasType td kt) (hk' : k'.HasType td kt) (hne : k ≠ k')
+    (her : KeyValues.erase? kvs k = some kvs') :
+    KeyValues.lookup? ((k, v) :: kvs') k' = KeyValues.lookup? kvs k' := by
+  have hkk' := hK.beq?_ne hk hk' hne
+  simp only [KeyValues.lookup?, hkk']
+  induction kvs generalizing kvs' with
+  | nil =>
+    obtain rfl : kvs' = [] := by simpa [KeyValues.erase?] using her.symm
+    rfl
+  | cons q kvs ih =>
+    obtain ⟨a, w⟩ := q
+    have ha := hkeys (a, w) List.mem_cons_self
+    have hkeys' : ∀ p ∈ kvs, p.1.HasType td kt := fun p hp => hkeys p (List.mem_cons_of_mem _ hp)
+    obtain ⟨b, hb⟩ := hK.1 a k ha hk
+    obtain ⟨r, hr⟩ := KeyValues.erase?_of_comparable hK.1 hkeys' hk
+    have ih' := ih hkeys' hr
+    rw [KeyValues.erase?, hb, hr] at her
+    cases b with
+    | true =>
+      obtain rfl := hK.2 a k ha hb
+      obtain rfl : kvs' = r := by simpa using her.symm
+      simp [KeyValues.lookup?, hkk', ih']
+    | false =>
+      obtain rfl : kvs' = (a, w) :: r := by simpa using her.symm
+      simp only [KeyValues.lookup?, ih']
+
+/-- A lookup that found a value found it under a key comparing `true` with the one asked for. -/
+theorem KeyValues.mem_of_lookup?_key {kvs : KeyValues} {k v : Value}
+    (h : KeyValues.lookup? kvs k = some (some v)) :
+    ∃ k', (k', v) ∈ kvs ∧ Value.beq? k' k = some true := by
+  induction kvs with
+  | nil => simp [KeyValues.lookup?] at h
+  | cons q kvs ih =>
+    obtain ⟨k', v'⟩ := q
+    rw [KeyValues.lookup?] at h
+    split at h
+    · rename_i hb
+      obtain rfl : v' = v := by simpa using h
+      exact ⟨k', List.mem_cons_self .., hb⟩
+    · obtain ⟨k'', hk'', hb⟩ := ih h
+      exact ⟨k'', List.mem_cons_of_mem _ hk'', hb⟩
+    · simp at h
+
+/-- `List.foldSteps_induct` with the elements folded so far in view. -/
+theorem List.foldSteps_induct_prefix {α β : Type} {P : List β → α → Prop} :
+    ∀ {a : α} {vs : List β} {accs : List α} {d : List β}, vs.length = accs.length → P d a →
+      (∀ p ∈ List.foldSteps a vs accs, ∀ d, P d p.1.1 → P (d ++ [p.1.2]) p.2) →
+      P (d ++ vs) (accs.getLastD a)
+  | _, [], [], _, _, ha, _ => by simpa using ha
+  | a, x :: vs, b :: accs, d, hlen, ha, hstep => by
+    rw [List.getLastD_cons]
+    have hb : P (d ++ [x]) b := hstep ((a, x), b) (by simp) d ha
+    simpa using List.foldSteps_induct_prefix (d := d ++ [x]) (by simpa using hlen) hb
+      fun p hp => hstep p (by simp [hp])
+
+/-- What the fold in `CommentBatch.isWellFormed` keeps of the comments `p` scanned so far, in the
+maps `R` (`seenRefs`), `L` (`latestCreated`) and `E` (`earliestReply`). -/
+structure CommentBatch.isWellFormed.Inv (td : TypeDecls) (p : List Value) (R L E : KeyValues) :
+    Prop where
+  hasType : ∀ c ∈ p, c.HasType td (.struct "Comment")
+  backendIds : ∀ c ∈ p, ∃ sid, c.field? "backendId" = some (.option (some sid))
+  refsDistinguish : ∀ c ∈ p, ∀ c' ∈ p, ∀ ref,
+    c.field? "ref" = some ref → c'.field? "ref" = some ref → c = c'
+  nodup : p.Nodup
+  seenKeys : ∀ q ∈ R, q.1.HasType td (.struct "CommentRef")
+  seen : ∀ c ∈ p, ∀ ref, c.field? "ref" = some ref → ∃ b, KeyValues.lookup? R ref = some (some b)
+  latestKeys : ∀ q ∈ L, q.1.HasType td (.struct "ServerId")
+  latest : ∀ c ∈ p, ∀ sid i, c.field? "backendId" = some (.option (some sid)) →
+    c.field? "createdTimestamp" = some (.int i) →
+    ∃ t, KeyValues.lookup? L sid = some (some (.int t)) ∧ i ≤ t
+  latestNone : ∀ k, k.HasType td (.struct "ServerId") →
+    (∀ c ∈ p, c.field? "backendId" ≠ some (.option (some k))) → KeyValues.lookup? L k = some none
+  replyKeys : ∀ q ∈ E, q.1.HasType td (.struct "ServerId")
+  reply : ∀ r ∈ p, ∀ pid i, r.field? "parent" = some (.option (some pid)) →
+    r.field? "createdTimestamp" = some (.int i) →
+    ∃ t, KeyValues.lookup? E pid = some (some (.int t)) ∧ t ≤ i
+  before : ∀ c ∈ p, ∀ pid i,
+    c.field? "parent" = some (.option (some pid)) →
+    c.field? "createdTimestamp" = some (.int i) →
+    ∀ c' ∈ p, ∀ j, c'.field? "backendId" = some (.option (some pid)) →
+      c'.field? "createdTimestamp" = some (.int j) → j < i
+
+theorem CommentBatch.isWellFormed.Inv.nil {td : TypeDecls} :
+    CommentBatch.isWellFormed.Inv td [] [] [] [] where
+  hasType := by simp
+  backendIds := by simp
+  refsDistinguish := by simp
+  nodup := List.nodup_nil
+  seenKeys := by simp
+  seen := by simp
+  latestKeys := by simp
+  latest := by simp
+  latestNone _ _ _ := rfl
+  replyKeys := by simp
+  reply := by simp
+  before := by simp
+
+/-- One comment scanned without a violation: its ref unseen, `asParentOk` (`hparent`), the two puts
+of `s1`, and either no parent or the `asReplyOk` check and the put into `earliestReply`. -/
+theorem CommentBatch.isWellFormed.Inv.push {td : TypeDecls} {p : List Value}
+    {R L E R' L' E₁ : KeyValues} {c ref sid : Value} {par : Option Value} {i m : Int}
+    (hd : Model.DeclaresTypes td) (hinv : CommentBatch.isWellFormed.Inv td p R L E)
+    (hc : c.HasType td (.struct "Comment")) (href : c.field? "ref" = some ref)
+    (hsid : c.field? "backendId" = some (.option (some sid)))
+    (hi : c.field? "createdTimestamp" = some (.int i))
+    (hpar : c.field? "parent" = some (.option par))
+    (hunseen : KeyValues.lookup? R ref = some none) (hR' : KeyValues.erase? R ref = some R')
+    (hL' : KeyValues.erase? L sid = some L') (him : i ≤ m)
+    (hm : ∀ t, KeyValues.lookup? L sid = some (some (.int t)) → t ≤ m)
+    (hparent : ∀ t, KeyValues.lookup? E sid = some (some (.int t)) → i < t)
+    (hE₁ : (par = none ∧ E₁ = E) ∨ ∃ pid m' E', par = some pid ∧ E₁ = (pid, .int m') :: E' ∧
+      KeyValues.erase? E pid = some E' ∧ m' ≤ i ∧
+      (∀ t, KeyValues.lookup? E pid = some (some (.int t)) → m' ≤ t) ∧
+      ∀ t, KeyValues.lookup? ((sid, .int m) :: L') pid = some (some (.int t)) → t < i) :
+    CommentBatch.isWellFormed.Inv td (p ++ [c]) ((ref, .bool true) :: R') ((sid, .int m) :: L')
+      E₁ := by
+  have hRef := hd.rigidCommentRef
+  have hSid := hd.rigidServerId
+  have hrefTy : ref.HasType td (.struct "CommentRef") := by
+    obtain ⟨ref₀, href₀, hrefTy⟩ := Comment.hasType_ref hd hc
+    rwa [Option.some.inj (href₀.symm.trans href)] at hrefTy
+  have hsidTy := Comment.hasType_backendId hd hc hsid
+  have hmem : ∀ x, x ∈ p ++ [c] ↔ x ∈ p ∨ x = c := by simp
+  have hnew : ∀ c₀ ∈ p, c₀.field? "ref" ≠ some ref := by
+    intro c₀ hc₀ h₀
+    obtain ⟨b, hb⟩ := hinv.seen c₀ hc₀ ref h₀
+    rw [hunseen] at hb
+    cases hb
+  have hRget : ∀ k, k.HasType td (.struct "CommentRef") → k ≠ ref →
+      KeyValues.lookup? ((ref, .bool true) :: R') k = KeyValues.lookup? R k :=
+    fun k hk hne => hRef.lookup?_put_ne hinv.seenKeys hrefTy hk (Ne.symm hne) hR'
+  have hLget : ∀ k, k.HasType td (.struct "ServerId") → k ≠ sid →
+      KeyValues.lookup? ((sid, .int m) :: L') k = KeyValues.lookup? L k :=
+    fun k hk hne => hSid.lookup?_put_ne hinv.latestKeys hsidTy hk (Ne.symm hne) hL'
+  have latest' : ∀ c₀ ∈ p ++ [c], ∀ sid₀ i₀, c₀.field? "backendId" = some (.option (some sid₀)) →
+      c₀.field? "createdTimestamp" = some (.int i₀) →
+      ∃ t, KeyValues.lookup? ((sid, .int m) :: L') sid₀ = some (some (.int t)) ∧ i₀ ≤ t := by
+    intro c₀ hc₀ sid₀ i₀ hs₀ hi₀
+    by_cases heq : sid₀ = sid
+    · subst heq
+      refine ⟨m, KeyValues.lookup?_cons_self (hSid.beq?_self hsidTy), ?_⟩
+      rcases (hmem c₀).mp hc₀ with hc₀ | rfl
+      · obtain ⟨t, ht, hle⟩ := hinv.latest c₀ hc₀ _ i₀ hs₀ hi₀
+        exact Int.le_trans hle (hm t ht)
+      · rw [hi] at hi₀
+        cases hi₀
+        exact him
+    · rcases (hmem c₀).mp hc₀ with hc₀ | rfl
+      · rw [hLget _ (Comment.hasType_backendId hd (hinv.hasType c₀ hc₀) hs₀) heq]
+        exact hinv.latest c₀ hc₀ _ _ hs₀ hi₀
+      · rw [hsid] at hs₀
+        cases hs₀
+        exact absurd rfl heq
+  refine
+    { hasType := ?_, backendIds := ?_, refsDistinguish := ?_, nodup := ?_, seenKeys := ?_,
+      seen := ?_, latestKeys := ?_, latest := latest', latestNone := ?_, replyKeys := ?_,
+      reply := ?_, before := ?_ }
+  · intro c₀ hc₀
+    rcases (hmem c₀).mp hc₀ with hc₀ | rfl
+    · exact hinv.hasType c₀ hc₀
+    · exact hc
+  · intro c₀ hc₀
+    rcases (hmem c₀).mp hc₀ with hc₀ | rfl
+    · exact hinv.backendIds c₀ hc₀
+    · exact ⟨sid, hsid⟩
+  · intro c₀ hc₀ c₁ hc₁ ref₁ h₀ h₁
+    rcases (hmem c₀).mp hc₀ with hq₀ | rfl <;> rcases (hmem c₁).mp hc₁ with hq₁ | rfl
+    · exact hinv.refsDistinguish c₀ hq₀ c₁ hq₁ ref₁ h₀ h₁
+    · exact absurd (h₀.trans (h₁.symm.trans href)) (hnew c₀ hq₀)
+    · exact absurd (h₁.trans (h₀.symm.trans href)) (hnew c₁ hq₁)
+    · rfl
+  · refine List.nodup_append.mpr ⟨hinv.nodup, by simp, ?_⟩
+    intro a ha b hb hab
+    rw [List.mem_singleton] at hb
+    subst hb hab
+    exact hnew a ha href
+  · intro q hq
+    rcases List.mem_cons.mp hq with rfl | hq
+    · exact hrefTy
+    · exact hinv.seenKeys q (KeyValues.mem_of_erase? hR' hq)
+  · intro c₀ hc₀ ref₀ h₀
+    by_cases heq : ref₀ = ref
+    · subst heq
+      exact ⟨_, KeyValues.lookup?_cons_self (hRef.beq?_self hrefTy)⟩
+    · rcases (hmem c₀).mp hc₀ with hc₀ | rfl
+      · obtain ⟨r, hr, hrTy⟩ := Comment.hasType_ref hd (hinv.hasType c₀ hc₀)
+        obtain rfl : r = ref₀ := Option.some.inj (hr.symm.trans h₀)
+        rw [hRget _ hrTy heq]
+        exact hinv.seen c₀ hc₀ _ h₀
+      · exact absurd (Option.some.inj (h₀.symm.trans href)) heq
+  · intro q hq
+    rcases List.mem_cons.mp hq with rfl | hq
+    · exact hsidTy
+    · exact hinv.latestKeys q (KeyValues.mem_of_erase? hL' hq)
+  · intro k hk hno
+    have hne : k ≠ sid := by
+      rintro rfl
+      exact hno c ((hmem c).mpr (.inr rfl)) hsid
+    rw [hLget k hk hne]
+    exact hinv.latestNone k hk fun c₀ hc₀ => hno c₀ ((hmem c₀).mpr (.inl hc₀))
+  · intro q hq
+    rcases hE₁ with ⟨-, rfl⟩ | ⟨pid, m', E', rfl, rfl, hE', -⟩
+    · exact hinv.replyKeys q hq
+    · rcases List.mem_cons.mp hq with rfl | hq
+      · exact Comment.hasType_parent hd hc hpar
+      · exact hinv.replyKeys q (KeyValues.mem_of_erase? hE' hq)
+  · intro r hr pid₀ i₀ hp₀ hi₀
+    rcases hE₁ with ⟨rfl, rfl⟩ | ⟨pid, m', E', rfl, rfl, hE', hm'i, hm'E, -⟩
+    · rcases (hmem r).mp hr with hr | rfl
+      · exact hinv.reply r hr pid₀ i₀ hp₀ hi₀
+      · rw [hpar] at hp₀
+        cases hp₀
+    · have hpidTy := Comment.hasType_parent hd hc hpar
+      by_cases heq : pid₀ = pid
+      · subst heq
+        refine ⟨m', KeyValues.lookup?_cons_self (hSid.beq?_self hpidTy), ?_⟩
+        rcases (hmem r).mp hr with hr | rfl
+        · obtain ⟨t, ht, hle⟩ := hinv.reply r hr _ i₀ hp₀ hi₀
+          exact Int.le_trans (hm'E t ht) hle
+        · rw [hi] at hi₀
+          cases hi₀
+          exact hm'i
+      · rcases (hmem r).mp hr with hr | rfl
+        · rw [hSid.lookup?_put_ne hinv.replyKeys hpidTy
+            (Comment.hasType_parent hd (hinv.hasType r hr) hp₀) (Ne.symm heq) hE']
+          exact hinv.reply r hr pid₀ i₀ hp₀ hi₀
+        · rw [hpar] at hp₀
+          cases hp₀
+          exact absurd rfl heq
+  · intro r hr pid₀ i₀ hp₀ hi₀ c' hc' j hs' hj
+    rcases (hmem r).mp hr with hrp | rfl
+    · rcases (hmem c').mp hc' with hc'p | rfl
+      · exact hinv.before r hrp pid₀ i₀ hp₀ hi₀ c' hc'p j hs' hj
+      · rw [hsid] at hs'
+        cases hs'
+        rw [hi] at hj
+        cases hj
+        obtain ⟨t, ht, hle⟩ := hinv.reply r hrp _ i₀ hp₀ hi₀
+        exact Int.lt_of_lt_of_le (hparent t ht) hle
+    · rw [hi] at hi₀
+      cases hi₀
+      rcases hE₁ with ⟨rfl, -⟩ | ⟨pid, m', E', rfl, -, -, -, -, hreply⟩
+      · rw [hpar] at hp₀
+        cases hp₀
+      · rw [hpar] at hp₀
+        cases hp₀
+        obtain ⟨t, ht, hle⟩ := latest' c' hc' _ j hs' hj
+        exact Int.lt_of_le_of_lt hle (hreply t ht)
+
+/-- An accumulator of the fold after scanning `p`: a violation found, or a `BatchScan` whose maps
+keep `CommentBatch.isWellFormed.Inv`. -/
+def CommentBatch.isWellFormed.Scan (td : TypeDecls) (p : List Value) (acc : Value) : Prop :=
+  acc = .option none ∨ ∃ s R L E, acc = .option (some s) ∧
+    s.field? "seenRefs" = some (.hashmap R) ∧ s.field? "latestCreated" = some (.hashmap L) ∧
+    s.field? "earliestReply" = some (.hashmap E) ∧ CommentBatch.isWellFormed.Inv td p R L E
+
+/-- The fold's step function, as `CommentBatch.isWellFormed` elaborates it; held to it by
+`wellFormed_of_isWellFormed` applying `step_scan` to the fold's steps. -/
+def CommentBatch.isWellFormed.step : Expression :=
+  .optionMatch (.varRef "acc") (.optionNone (.struct "BatchScan")) "s"
+    (.optionMatch (.structGet (.varRef "c") "backendId") (.optionNone (.struct "BatchScan")) "sid"
+      (.optionMatch
+        (.hashmapGet (.structGet (.varRef "s") "seenRefs") (.structGet (.varRef "c") "ref"))
+        (.let_ "asParentOk"
+          (.optionMatch (.hashmapGet (.structGet (.varRef "s") "earliestReply") (.varRef "sid"))
+            (.boolLit true) "t"
+            (.lt (.structGet (.varRef "c") "createdTimestamp") (.varRef "t")))
+          (.let_ "s1"
+            (.structUpdate (.varRef "s")
+              [("seenRefs",
+                  .hashmapPut (.structGet (.varRef "s") "seenRefs")
+                    (.structGet (.varRef "c") "ref") (.boolLit true)),
+                ("latestCreated",
+                  .hashmapPut (.structGet (.varRef "s") "latestCreated") (.varRef "sid")
+                    (.optionMatch
+                      (.hashmapGet (.structGet (.varRef "s") "latestCreated") (.varRef "sid"))
+                      (.structGet (.varRef "c") "createdTimestamp") "t"
+                      (.max (.varRef "t") (.structGet (.varRef "c") "createdTimestamp"))))])
+            (.optionMatch (.structGet (.varRef "c") "parent")
+              (.ite (.varRef "asParentOk") (.optionSome (.varRef "s1"))
+                (.optionNone (.struct "BatchScan")))
+              "pid"
+              (.let_ "asReplyOk"
+                (.optionMatch
+                  (.hashmapGet (.structGet (.varRef "s1") "latestCreated") (.varRef "pid"))
+                  (.boolLit true) "t"
+                  (.lt (.varRef "t") (.structGet (.varRef "c") "createdTimestamp")))
+                (.ite (.boolAnd (.varRef "asParentOk") (.varRef "asReplyOk"))
+                  (.optionSome
+                    (.structUpdate (.varRef "s1")
+                      [("earliestReply",
+                          .hashmapPut (.structGet (.varRef "s1") "earliestReply") (.varRef "pid")
+                            (.optionMatch
+                              (.hashmapGet (.structGet (.varRef "s1") "earliestReply")
+                                (.varRef "pid"))
+                              (.structGet (.varRef "c") "createdTimestamp") "t"
+                              (.min (.varRef "t")
+                                (.structGet (.varRef "c") "createdTimestamp"))))]))
+                  (.optionNone (.struct "BatchScan")))))))
+        "_b" (.optionNone (.struct "BatchScan"))))
+
+/-- One step of the fold keeps `Scan`. -/
+theorem CommentBatch.isWellFormed.step_scan {td : TypeDecls} {env : Env} {p : List Value}
+    {acc c acc' : Value} (hd : Model.DeclaresTypes td) (hc : c.HasType td (.struct "Comment"))
+    (hacc : env.lookup "acc" = some acc) (hcv : env.lookup "c" = some c)
+    (hP : CommentBatch.isWellFormed.Scan td p acc)
+    (h : Eval td env CommentBatch.isWellFormed.step acc') :
+    CommentBatch.isWellFormed.Scan td (p ++ [c]) acc' := by
+  obtain ⟨i, hi⟩ := Comment.hasType_createdTimestamp hd hc
+  unfold CommentBatch.isWellFormed.step at h
+  obtain rfl | ⟨s, R, L, E, rfl, hR, hL, hE, hinv⟩ := hP
+  · cases h with
+    | EOptionMatchNone _ _ _ _ _ hn => cases hn; exact .inl rfl
+    | EOptionMatchSome _ _ _ _ hs _ =>
+      replace hs := Eval.varRef_inv hs
+      rw [hacc] at hs
+      cases hs
+  cases h with
   | EOptionMatchNone _ _ _ _ hs _ =>
-    have := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env]) hs
-    rw [hpid] at this
-    cases this
-  | EOptionMatchSome _ _ _ _ hs hinner =>
-    have := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env]) hs
-    rw [hpid] at this
-    cases this
-    obtain ⟨c', hmem', hc'⟩ := Eval.findIndex_lam_some (vs := comments) (by simp [lgtm_env, hc]) hinner
-    cases hc' with
-    | EEquals _ _ hl hr hbeq =>
-      have hl := Eval.field?_of_structGet_varRef (u := c') (by simp [lgtm_env]) hl
-      cases hr with
-      | ESome _ hr =>
-        have hr := Eval.varRef_inv hr
+    replace hs := Eval.varRef_inv hs
+    rw [hacc] at hs
+    cases hs
+  | EOptionMatchSome _ _ _ _ hs h =>
+  rename_i w
+  replace hs := Eval.varRef_inv hs
+  rw [hacc] at hs
+  obtain rfl : s = w := by simpa using hs
+  clear hs
+  cases h with
+  | EOptionMatchNone _ _ _ _ _ hn => cases hn; exact .inl rfl
+  | EOptionMatchSome _ _ _ _ hb h =>
+  rename_i sid
+  have hsid := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env, hcv]) hb
+  clear hb
+  cases h with
+  | EOptionMatchSome _ _ _ _ _ hn => cases hn; exact .inl rfl
+  | EOptionMatchNone _ _ _ _ hg h =>
+  obtain ⟨kvs, ref, hm, hk, hunseen⟩ := Eval.hashmapGet_inv hg
+  clear hg
+  replace hm := Eval.field?_of_structGet_varRef (u := s) (by simp [lgtm_env]) hm
+  rw [hR] at hm
+  cases hm
+  have href := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env, hcv]) hk
+  clear hk
+  replace h := Eval.let_inv h
+  obtain ⟨bP, hbP, h⟩ := h
+  replace h := Eval.let_inv h
+  obtain ⟨s1, hs1, h⟩ := h
+  -- `asParentOk`, when it holds.
+  have hparent : bP = .bool true →
+      ∀ t, KeyValues.lookup? E sid = some (some (.int t)) → i < t := by
+    rintro rfl t ht
+    cases hbP with
+    | EOptionMatchNone _ _ _ _ hg _ =>
+      obtain ⟨kvs, vk, hm, hk, hl⟩ := Eval.hashmapGet_inv hg
+      replace hm := Eval.field?_of_structGet_varRef (u := s) (by simp [lgtm_env]) hm
+      rw [hE] at hm
+      cases hm
+      replace hk := Eval.varRef_inv hk
+      simp [lgtm_env] at hk
+      subst hk
+      rw [ht] at hl
+      cases hl
+    | EOptionMatchSome _ _ _ _ hg hlt =>
+      obtain ⟨kvs, vk, hm, hk, hl⟩ := Eval.hashmapGet_inv hg
+      replace hm := Eval.field?_of_structGet_varRef (u := s) (by simp [lgtm_env]) hm
+      rw [hE] at hm
+      cases hm
+      replace hk := Eval.varRef_inv hk
+      simp [lgtm_env] at hk
+      subst hk
+      rw [ht] at hl
+      cases hl
+      cases hlt with
+      | ELt _ _ hl hr hlt =>
+        replace hl := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env, hcv]) hl
+        replace hr := Eval.varRef_inv hr
+        rw [hi] at hl
+        cases hl
         simp [lgtm_env] at hr
         subst hr
-        obtain ⟨w, hw, hwTy⟩ := Value.hasType_field (hty c' hmem') hd.comment
-          (f := "backendId") (t := .option (.struct "ServerId")) rfl
-        rw [hl] at hw
-        cases hw
-        cases hwTy with
-        | optionNone => simp [Value.beq?] at hbeq
-        | optionSome hsTy =>
-          refine ⟨c', hmem', ?_⟩
-          rw [hl, ServerId.eq_of_beq? hd _ _ hsTy (by simpa [Value.beq?] using hbeq)]
-
-theorem CommentBatch.isWellFormed.refsUnique {td : TypeDecls} {env : Env} {comments : List Value}
-    (hc : env.lookup "comments" = some (.list comments))
-    (h : Eval td env
-      (.optionMatch (.listFindIndex (.varRef "comments")
-          (.lam [("c", .struct "Comment")]
-            (.boolNot (.equals (.listLength (.listFilter (.varRef "comments")
-                (.lam [("c2", .struct "Comment")]
-                  (.equals (.structGet (.varRef "c2") "ref") (.structGet (.varRef "c") "ref")))))
-              (.intLit 1)))))
-        (.boolLit true) "_i" (.boolLit false))
-      (.bool true)) :
-    ∀ c ∈ comments, ∃ p : Value → Bool, (comments.filter p).length = 1 ∧
-      ∀ c' ∈ comments, c'.field? "ref" = c.field? "ref" → p c' = true := by
-  intro c hmem
-  have hu := Eval.findIndex_lam_none (b := true) hc h c hmem
-  obtain ⟨b, hb, hbv⟩ := Eval.boolNot_inv hu
-  obtain rfl : b = true := by simpa using hbv
-  cases hb with
-  | EEquals _ _ hl hr hbeq =>
-    cases hr
-    obtain ⟨vs, hf, hlen⟩ := Eval.listLength_inv hl
-    obtain ⟨vs', p, cb, cg, ps, body, he, hlam, hall, hres⟩ := Eval.listFilter_inv hf
-    have := Eval.varRef_inv he
-    simp [lgtm_env, hc] at this
-    subst this
-    cases Eval.lam_inv hlam
-    simp only [Value.list.injEq] at hres
-    subst hres
-    refine ⟨p, ?_, ?_⟩
-    · simp only [hlen, Value.beq?] at hbeq
-      exact_mod_cast (by simpa using hbeq : ((comments.filter p).length : Int) = 1)
-    · intro c' hmem' hrefs
-      cases hall c' hmem' with
-      | EEquals _ _ hl' hr' hbeq' =>
-        have hl' := Eval.field?_of_structGet_varRef (u := c') (by simp [lgtm_env]) hl'
-        have hr' := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env]) hr'
-        rw [hrefs, hr'] at hl'
-        cases hl'
-        exact (Value.beq?_eq_some_iff _ _ _ hbeq').mpr (Value.Equiv.refl _)
-
-theorem CommentBatch.isWellFormed.parentsCreatedBefore {td : TypeDecls} {env : Env}
-    {comments : List Value} (hc : env.lookup "comments" = some (.list comments))
-    (h : Eval td env
-      (.optionMatch (.listFindIndex (.varRef "comments")
-          (.lam [("c", .struct "Comment")]
-            (.optionMatch (.structGet (.varRef "c") "parent") (.boolLit false) "pid"
-              (.optionMatch (.listFindIndex (.varRef "comments")
-                  (.lam [("c2", .struct "Comment")]
-                    (.boolAnd
-                      (.equals (.structGet (.varRef "c2") "backendId")
-                        (.optionSome (.varRef "pid")))
-                      (.boolNot (.lt (.structGet (.varRef "c2") "createdTimestamp")
-                        (.structGet (.varRef "c") "createdTimestamp"))))))
-                (.boolLit false) "_j" (.boolLit true)))))
-        (.boolLit true) "_i" (.boolLit false))
-      (.bool true)) :
-    ∀ c ∈ comments, ∀ pid i,
-      c.field? "parent" = some (.option (some pid)) →
-      c.field? "createdTimestamp" = some (.int i) →
-      ∀ c' ∈ comments, ∀ j, c'.field? "backendId" = some (.option (some pid)) →
-        c'.field? "createdTimestamp" = some (.int j) → j < i := by
-  intro c hmem pid i hpid hi c' hmem' j hsid hj
-  have hu := Eval.findIndex_lam_none (b := true) hc h c hmem
-  cases hu with
-  | EOptionMatchNone _ _ _ _ hs _ =>
-    have := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env]) hs
-    rw [hpid] at this
-    cases this
-  | EOptionMatchSome _ _ _ _ hs hinner =>
-    have := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env]) hs
-    rw [hpid] at this
-    cases this
-    have hev := Eval.findIndex_lam_none (b := false) (vs := comments) (by simp [lgtm_env, hc]) hinner c' hmem'
-    cases hev with
-    | EBoolAndFalse _ _ hl =>
-      cases hl with
-      | EEquals _ _ hl hr hbeq =>
-        have hl := Eval.field?_of_structGet_varRef (u := c') (by simp [lgtm_env]) hl
-        rw [hsid] at hl
-        cases hl
-        cases hr with
-        | ESome _ hr =>
-          have hr := Eval.varRef_inv hr
-          simp [lgtm_env] at hr
-          subst hr
-          exact absurd ((Value.beq?_eq_some_iff _ _ _ hbeq).mpr (Value.Equiv.refl _)) (by simp)
-    | EBoolAndTrue _ _ _ hr =>
-      obtain ⟨b, hb, hbv⟩ := Eval.boolNot_inv hr
-      obtain rfl : b = true := by simpa using hbv
-      cases hb with
-      | ELt _ _ hl hr hlt =>
-        have hl := Eval.field?_of_structGet_varRef (u := c') (by simp [lgtm_env]) hl
-        have hr := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env]) hr
-        rw [hj] at hl
-        rw [hi] at hr
-        cases hl
-        cases hr
         simpa [Value.lt?, Value.cmp?] using hlt
-
-/-- One ref per comment of the batch, the comment itself included, is a batch whose comments differ
-and whose refs tell them apart. -/
-theorem CommentBatch.refsUnique_spec {comments : List Value}
-    (h : ∀ c ∈ comments, ∃ p : Value → Bool, (comments.filter p).length = 1 ∧
-      ∀ c' ∈ comments, c'.field? "ref" = c.field? "ref" → p c' = true) :
-    (∀ c ∈ comments, ∀ c' ∈ comments, ∀ ref,
-      c.field? "ref" = some ref → c'.field? "ref" = some ref → c = c') ∧ comments.Nodup := by
-  constructor
-  · intro c hc c' hc' ref hr hr'
-    obtain ⟨p, hlen, hp⟩ := h c hc
-    obtain ⟨x, hx⟩ := List.length_eq_one_iff.mp hlen
-    have h1 : c ∈ comments.filter p := List.mem_filter.mpr ⟨hc, hp c hc rfl⟩
-    have h2 : c' ∈ comments.filter p := List.mem_filter.mpr ⟨hc', hp c' hc' (hr'.trans hr.symm)⟩
-    rw [hx, List.mem_singleton] at h1 h2
-    rw [h1, h2]
-  · -- Every sublist is duplicate-free: a repeat `a` would put `[a, a]` under the filter for `a`.
-    suffices ∀ s : List Value, s.Sublist comments → s.Nodup from this _ (List.Sublist.refl _)
-    intro s
-    induction s with
-    | nil => intro _; exact List.nodup_nil
-    | cons a t ih =>
-      intro hsub
-      refine List.nodup_cons.mpr ⟨fun hat => ?_, ih (List.sublist_of_cons_sublist hsub)⟩
-      have ha : a ∈ comments := hsub.subset List.mem_cons_self
-      obtain ⟨p, hlen, hp⟩ := h a ha
-      have haa : [a, a].Sublist comments :=
-        (List.Sublist.cons_cons a (List.singleton_sublist.mpr hat)).trans hsub
-      have := (haa.filter p).length_le
-      simp [hp a ha rfl, hlen] at this
+  -- `s1`: the two puts.
+  cases hs1 with
+  | EStructUpdate _ _ hsv hnames hus =>
+  rename_i name fvs us
+  replace hsv := Eval.varRef_inv hsv
+  simp [lgtm_env] at hsv
+  subst hsv
+  obtain ⟨u1, u2, rfl⟩ : ∃ u1 u2, us = [("seenRefs", u1), ("latestCreated", u2)] := by
+    rcases us with _ | ⟨⟨f1, u1⟩, _ | ⟨⟨f2, u2⟩, _ | _⟩⟩ <;> simp at hnames
+    obtain ⟨rfl, rfl⟩ := hnames
+    exact ⟨u1, u2, rfl⟩
+  simp only [List.zip_cons_cons, List.zip_nil_right, List.mem_cons, List.not_mem_nil,
+    forall_eq_or_imp, or_false, forall_eq] at hus
+  obtain ⟨hput1, hput2⟩ := hus
+  cases hput1 with
+  | @EHashmapPut _ _ _ _ R' _ _ _ hm hk hv her1 =>
+  replace hm := Eval.field?_of_structGet_varRef (u := .struct name fvs) (by simp [lgtm_env]) hm
+  rw [hR] at hm
+  cases hm
+  replace hk := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env, hcv]) hk
+  rw [href] at hk
+  cases hk
+  cases hv
+  cases hput2 with
+  | @EHashmapPut _ _ _ nv L' _ _ _ hm hk hv her2 =>
+  replace hm := Eval.field?_of_structGet_varRef (u := .struct name fvs) (by simp [lgtm_env]) hm
+  rw [hL] at hm
+  cases hm
+  replace hk := Eval.varRef_inv hk
+  simp [lgtm_env] at hk
+  subst hk
+  obtain ⟨m, rfl, him, hm⟩ : ∃ m : Int, nv = .int m ∧ i ≤ m ∧
+      ∀ t, KeyValues.lookup? L sid = some (some (.int t)) → t ≤ m := by
+    cases hv with
+    | EOptionMatchNone _ _ _ _ hg hts =>
+      obtain ⟨kvs, vk, hm, hk, hl⟩ := Eval.hashmapGet_inv hg
+      replace hm := Eval.field?_of_structGet_varRef (u := .struct name fvs) (by simp [lgtm_env]) hm
+      rw [hL] at hm
+      cases hm
+      replace hk := Eval.varRef_inv hk
+      simp [lgtm_env] at hk
+      subst hk
+      replace hts := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env, hcv]) hts
+      rw [hi] at hts
+      cases hts
+      refine ⟨i, rfl, Int.le_refl i, fun t ht => ?_⟩
+      rw [ht] at hl
+      cases hl
+    | EOptionMatchSome _ _ _ _ hg hmax =>
+      obtain ⟨kvs, vk, hm, hk, hl⟩ := Eval.hashmapGet_inv hg
+      replace hm := Eval.field?_of_structGet_varRef (u := .struct name fvs) (by simp [lgtm_env]) hm
+      rw [hL] at hm
+      cases hm
+      replace hk := Eval.varRef_inv hk
+      simp [lgtm_env] at hk
+      subst hk
+      cases hmax with
+      | EMax _ _ h1 h2 =>
+        replace h1 := Eval.varRef_inv h1
+        simp [lgtm_env] at h1
+        subst h1
+        replace h2 := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env, hcv]) h2
+        rw [hi] at h2
+        cases h2
+        refine ⟨_, rfl, Int.le_max_right _ _, fun t ht => ?_⟩
+        rw [ht] at hl
+        cases hl
+        exact Int.le_max_left _ _
+  -- The fields of `s1`.
+  have hs1 : ∀ f, (Value.struct name (FieldValues.update fvs
+      [("seenRefs", .hashmap ((ref, .bool true) :: R')),
+        ("latestCreated", .hashmap ((sid, .int m) :: L'))])).field? f =
+      (fvs.lookup f).map fun v =>
+        ([("seenRefs", Value.hashmap ((ref, .bool true) :: R')),
+          ("latestCreated", .hashmap ((sid, .int m) :: L'))].lookup f).getD v := by
+    intro f
+    simp [Value.field?]
+  simp only [Value.field?] at hR hL hE
+  have hs1E := (hs1 "earliestReply").trans
+    (show _ = some (Value.hashmap E) by rw [hE]; first | rfl | simp [List.lookup])
+  have hs1L := (hs1 "latestCreated").trans
+    (show _ = some (Value.hashmap ((sid, .int m) :: L')) by
+      rw [hL]; first | rfl | simp [List.lookup])
+  have hs1R := (hs1 "seenRefs").trans
+    (show _ = some (Value.hashmap ((ref, .bool true) :: R')) by
+      rw [hR]; first | rfl | simp [List.lookup])
+  clear hs1
+  cases h with
+  | EOptionMatchNone _ _ _ _ hp h =>
+    replace hp := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env, hcv]) hp
+    cases h with
+    | EIteFalse _ _ _ _ h => cases h; exact .inl rfl
+    | EIteTrue _ _ _ hcond h =>
+      replace hcond := Eval.varRef_inv hcond
+      simp [lgtm_env] at hcond
+      cases h with
+      | ESome _ h =>
+        replace h := Eval.varRef_inv h
+        simp [lgtm_env] at h
+        subst h
+        exact .inr ⟨_, _, _, _, rfl, hs1R, hs1L, hs1E, hinv.push hd hc href hsid hi hp hunseen
+          her1 her2 him hm (hparent hcond) (.inl ⟨rfl, rfl⟩)⟩
+  | EOptionMatchSome _ _ _ _ hp h =>
+    rename_i pid
+    replace hp := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env, hcv]) hp
+    replace h := Eval.let_inv h
+    obtain ⟨bR, hbR, h⟩ := h
+    cases h with
+    | EIteFalse _ _ _ _ h => cases h; exact .inl rfl
+    | EIteTrue _ _ _ hcond h =>
+    obtain ⟨hc1, hc2⟩ := Eval.boolAnd_true_inv hcond
+    clear hcond
+    replace hc1 := Eval.varRef_inv hc1
+    simp [lgtm_env] at hc1
+    replace hc2 := Eval.varRef_inv hc2
+    simp [lgtm_env] at hc2
+    subst hc2
+    -- `asReplyOk`.
+    have hreply : ∀ t, KeyValues.lookup? ((sid, .int m) :: L') pid = some (some (.int t)) →
+        t < i := by
+      intro t ht
+      cases hbR with
+      | EOptionMatchNone _ _ _ _ hg _ =>
+        obtain ⟨kvs, vk, hm, hk, hl⟩ := Eval.hashmapGet_inv hg
+        replace hm := Eval.field?_of_structGet_varRef (by simp [lgtm_env]; rfl) hm
+        rw [hs1L] at hm
+        cases hm
+        replace hk := Eval.varRef_inv hk
+        simp [lgtm_env] at hk
+        subst hk
+        rw [ht] at hl
+        cases hl
+      | EOptionMatchSome _ _ _ _ hg hlt =>
+        obtain ⟨kvs, vk, hm, hk, hl⟩ := Eval.hashmapGet_inv hg
+        replace hm := Eval.field?_of_structGet_varRef (by simp [lgtm_env]; rfl) hm
+        rw [hs1L] at hm
+        cases hm
+        replace hk := Eval.varRef_inv hk
+        simp [lgtm_env] at hk
+        subst hk
+        rw [ht] at hl
+        cases hl
+        cases hlt with
+        | ELt _ _ hl hr hlt =>
+          replace hl := Eval.varRef_inv hl
+          simp [lgtm_env] at hl
+          subst hl
+          replace hr := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env, hcv]) hr
+          rw [hi] at hr
+          cases hr
+          simpa [Value.lt?, Value.cmp?] using hlt
+    clear hbR
+    cases h with
+    | ESome _ h =>
+    cases h with
+    | EStructUpdate _ _ hsv hnames hus =>
+    rename_i us'
+    replace hsv := Eval.varRef_inv hsv
+    simp [lgtm_env] at hsv
+    obtain ⟨rfl, rfl⟩ := hsv
+    obtain ⟨u3, rfl⟩ : ∃ u3, us' = [("earliestReply", u3)] := by
+      rcases us' with _ | ⟨⟨f, u3⟩, _ | _⟩ <;> simp at hnames
+      subst hnames
+      exact ⟨u3, rfl⟩
+    simp only [List.zip_cons_cons, List.zip_nil_right, List.mem_cons, List.not_mem_nil,
+      or_false, forall_eq] at hus
+    cases hus with
+    | @EHashmapPut _ _ _ ev E' _ _ _ hm hk hv her3 =>
+    replace hm := Eval.field?_of_structGet_varRef (by simp [lgtm_env]; rfl) hm
+    rw [hs1E] at hm
+    cases hm
+    replace hk := Eval.varRef_inv hk
+    simp [lgtm_env] at hk
+    subst hk
+    obtain ⟨m', rfl, hm'i, hm'E⟩ : ∃ m' : Int, ev = .int m' ∧ m' ≤ i ∧
+        ∀ t, KeyValues.lookup? E pid = some (some (.int t)) → m' ≤ t := by
+      cases hv with
+      | EOptionMatchNone _ _ _ _ hg hts =>
+        obtain ⟨kvs, vk, hm, hk, hl⟩ := Eval.hashmapGet_inv hg
+        replace hm := Eval.field?_of_structGet_varRef (by simp [lgtm_env]; rfl) hm
+        rw [hs1E] at hm
+        cases hm
+        replace hk := Eval.varRef_inv hk
+        simp [lgtm_env] at hk
+        subst hk
+        replace hts := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env, hcv]) hts
+        rw [hi] at hts
+        cases hts
+        refine ⟨i, rfl, Int.le_refl i, fun t ht => ?_⟩
+        rw [ht] at hl
+        cases hl
+      | EOptionMatchSome _ _ _ _ hg hmin =>
+        obtain ⟨kvs, vk, hm, hk, hl⟩ := Eval.hashmapGet_inv hg
+        replace hm := Eval.field?_of_structGet_varRef (by simp [lgtm_env]; rfl) hm
+        rw [hs1E] at hm
+        cases hm
+        replace hk := Eval.varRef_inv hk
+        simp [lgtm_env] at hk
+        subst hk
+        obtain ⟨n₁, n₂, h1, h2, rfl⟩ := Eval.min_inv hmin
+        replace h1 := Eval.varRef_inv h1
+        simp [lgtm_env] at h1
+        subst h1
+        replace h2 := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env, hcv]) h2
+        rw [hi] at h2
+        cases h2
+        refine ⟨_, rfl, Int.min_le_right _ _, fun t ht => ?_⟩
+        rw [ht] at hl
+        cases hl
+        exact Int.min_le_left _ _
+    refine .inr ⟨_, _, _, _, rfl, ?_, ?_, ?_, hinv.push hd hc href hsid hi hp hunseen her1 her2
+      him hm (hparent hc1) (.inr ⟨pid, m', E', rfl, rfl, her3, hm'i, hm'E, hreply⟩)⟩
+    · simp only [Value.field?] at hs1R ⊢
+      simp [hs1R]
+      rfl
+    · simp only [Value.field?] at hs1L ⊢
+      simp [hs1L]
+      rfl
+    · simp only [Value.field?] at hs1E ⊢
+      simp [hs1E]
 
 theorem CommentBatch.wellFormed_of_isWellFormed {td : TypeDecls} {gs : Globals}
     {comments : List Value} (hd : Model.DeclaresTypes td)
@@ -1097,28 +1505,88 @@ theorem CommentBatch.wellFormed_of_isWellFormed {td : TypeDecls} {gs : Globals}
     | list hall => exact hall
   obtain ⟨b1, h1, hbody⟩ := Eval.let_inv hbody
   obtain ⟨b2, h2, hbody⟩ := Eval.let_inv hbody
-  obtain ⟨b3, h3, hbody⟩ := Eval.let_inv hbody
-  obtain ⟨b4, h4, hbody⟩ := Eval.let_inv hbody
-  obtain ⟨hbody, e4⟩ := Eval.boolAnd_true_inv hbody
-  obtain ⟨hbody, e3⟩ := Eval.boolAnd_true_inv hbody
-  obtain ⟨e1, e2⟩ := Eval.boolAnd_true_inv hbody
-  have hv1 := Eval.varRef_inv e1
-  have hv2 := Eval.varRef_inv e2
-  have hv3 := Eval.varRef_inv e3
-  have hv4 := Eval.varRef_inv e4
-  simp [lgtm_env] at hv1 hv2 hv3 hv4
-  subst b1 b2 b3 b4
-  obtain ⟨hdist, hnodup⟩ := CommentBatch.refsUnique_spec
-    (CommentBatch.isWellFormed.refsUnique (comments := comments) (by simp [lgtm_env, CommentBatch.isWellFormed]) h3)
+  -- The initial `BatchScan`: three empty maps.
+  have hinit : CommentBatch.isWellFormed.Scan td [] (.option (some b1)) := by
+    cases h1 with
+    | @EStructNew fvs _ _ _ hnames hfs =>
+    rcases fvs with _ | ⟨⟨f1, v1⟩, _ | ⟨⟨f2, v2⟩, _ | ⟨⟨f3, v3⟩, _ | _⟩⟩⟩ <;> simp at hnames
+    obtain ⟨rfl, rfl, rfl⟩ := hnames
+    simp only [List.zip_cons_cons, List.zip_nil_right, List.mem_cons, List.not_mem_nil,
+      forall_eq_or_imp, or_false, forall_eq] at hfs
+    obtain ⟨e1, e2, e3⟩ := hfs
+    cases e1
+    cases e2
+    cases e3
+    exact .inr ⟨_, [], [], [], rfl, rfl, rfl, rfl, CommentBatch.isWellFormed.Inv.nil⟩
+  obtain ⟨vs, a, accs, cb, cg, ps, body, he, hi, hf, hlen, hev, rfl⟩ := Eval.listFoldl_inv h2
+  have he := Eval.varRef_inv he
+  simp [lgtm_env, CommentBatch.isWellFormed] at he
+  subst he
+  cases hi with
+  | ESome _ hi =>
+  have hi := Eval.varRef_inv hi
+  simp [lgtm_env] at hi
+  subst hi
+  cases Eval.lam_inv hf
+  have hscan : CommentBatch.isWellFormed.Scan td comments (accs.getLastD (.option (some b1))) := by
+    simpa using List.foldSteps_induct_prefix (P := CommentBatch.isWellFormed.Scan td) (d := [])
+      hlen hinit fun p hp d hP =>
+        CommentBatch.isWellFormed.step_scan hd (hty _ (List.mem_of_mem_foldSteps hp))
+          (by simp [lgtm_env]) (by simp [lgtm_env]) hP (hev p hp)
+  -- The final check: every parent a reply named has a `latestCreated` binding.
+  cases hbody with
+  | EOptionMatchNone _ _ _ _ _ hb => cases hb
+  | EOptionMatchSome _ _ _ _ hs hbody =>
+  have hs := Eval.varRef_inv hs
+  simp only [lgtm_env, Option.some.injEq] at hs
+  rw [hs] at hscan
+  obtain hnone | ⟨s, R, L, E, hsv, hR, hL, hE, hinv⟩ := hscan
+  · cases hnone
+  cases hsv
+  have hcarried : ∀ q ∈ E, ∃ c' ∈ comments, c'.field? "backendId" = some (.option (some q.1)) := by
+    cases hbody with
+    | EOptionMatchSome _ _ _ _ _ hb => cases hb
+    | EOptionMatchNone _ _ _ _ hfi _ =>
+    obtain ⟨vs', cb', cg', ps', body', hl, hf', hfound | ⟨hall, -⟩⟩ := Eval.listFindIndex_inv hfi
+    · obtain ⟨_, _, _, _, _, _, h⟩ := hfound
+      cases h
+    obtain ⟨kvs, hm, rfl⟩ := Eval.hashmapToList_inv hl
+    have hm := Eval.field?_of_structGet_varRef (by simp [lgtm_env]; rfl) hm
+    rw [hE] at hm
+    cases hm
+    cases Eval.lam_inv hf'
+    intro q hq
+    have hq' := hall (.tuple [q.1, q.2]) (List.mem_map.mpr ⟨q, hq, rfl⟩)
+    cases hq' with
+    | EOptionMatchNone _ _ _ _ _ hb => cases hb
+    | EOptionMatchSome _ _ _ _ hg _ =>
+    obtain ⟨kvs', vk, hm', hk, hlook⟩ := Eval.hashmapGet_inv hg
+    have hm' := Eval.field?_of_structGet_varRef (by simp [lgtm_env]; rfl) hm'
+    rw [hL] at hm'
+    cases hm'
+    obtain ⟨tvs, ht, hidx⟩ := Eval.tupleGet_inv hk
+    have ht := Eval.varRef_inv ht
+    simp [lgtm_env] at ht
+    subst ht
+    simp at hidx
+    subst hidx
+    refine Classical.byContradiction fun hno => ?_
+    have hno' : ∀ c ∈ comments, c.field? "backendId" ≠ some (.option (some q.1)) :=
+      fun c hc hc' => hno ⟨c, hc, hc'⟩
+    rw [hinv.latestNone q.1 (hinv.replyKeys q hq) hno'] at hlook
+    cases hlook
   exact {
     hasType := hty
-    backendIds := CommentBatch.isWellFormed.backendIds
-      (comments := comments) (by simp [lgtm_env, CommentBatch.isWellFormed]) h1
-    parentsInBatch := CommentBatch.isWellFormed.parentsInBatch hd hty
-      (comments := comments) (by simp [lgtm_env, CommentBatch.isWellFormed]) h2
-    refsDistinguish := hdist
-    parentsCreatedBefore := CommentBatch.isWellFormed.parentsCreatedBefore
-      (comments := comments) (by simp [lgtm_env, CommentBatch.isWellFormed]) h4
-    nodup := hnodup }
+    backendIds := hinv.backendIds
+    parentsInBatch := by
+      intro c hc pid hpid
+      obtain ⟨i, hi⟩ := Comment.hasType_createdTimestamp hd (hty c hc)
+      obtain ⟨t, ht, -⟩ := hinv.reply c hc pid i hpid hi
+      obtain ⟨k, hk, hb⟩ := KeyValues.mem_of_lookup?_key ht
+      obtain rfl := hd.rigidServerId.2 k pid (hinv.replyKeys _ hk) hb
+      exact hcarried _ hk
+    refsDistinguish := hinv.refsDistinguish
+    parentsCreatedBefore := hinv.before
+    nodup := hinv.nodup }
 
 end

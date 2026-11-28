@@ -49,7 +49,7 @@ written in.  Order means nothing to the type checker — every body is checked a
 globals, its own and those declared after it alike — but extraction preserves it, so it is the
 declaration order of the model and worth keeping stable. -/
 def modelProgram : Program where
-  structDecls := Model.Basic.structDecls
+  structDecls := Model.Basic.structDecls ++ Model.CommentThreads.Helpers.structDecls
   inductiveDecls := Model.Basic.inductiveDecls
   funcDecls := List.flatten [ Model.Basic.funcDecls, Model.CommentThreads.funcDecls, Model.CommentThreads.Helpers.funcDecls, Model.CommentManager.funcDecls, Model.Location.funcDecls, Model.Files.funcDecls, Model.Interface.funcDecls, Model.Interface.Helpers.funcDecls]
 
