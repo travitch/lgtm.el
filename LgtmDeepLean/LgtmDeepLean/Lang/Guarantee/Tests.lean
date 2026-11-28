@@ -2,10 +2,11 @@ module
 
 public import LgtmDeepLean.Lang.Guarantee
 public import LgtmDeepLean.Lang.Progress
+public import LgtmDeepLean.Model.Basic.WellFormed
 meta import LgtmDeepLean.Lang.Syntax
 meta import LgtmDeepLean.Lang.Guarantee
 
-/-! # Tests for `@[lgtm_progress]` and `@[lgtm_result]` -/
+/-! # Tests for `@[lgtm_progress]`, `@[lgtm_result]` and `@[lgtm_well_formed]` -/
 
 open Lean
 
@@ -17,7 +18,7 @@ public section
 meta def gtPairEntries : CoreM (List (String × Name × List String)) := do
   return (← getGuaranteeEntries).filterMap fun e =>
     if e.irName == "gtPair" then
-      some (match e.role with | .progress => "progress" | .result => "result",
+      some (match e.role with | .progress => "progress" | .result => "result" | .wellFormed => "wellFormed",
         e.theoremName, e.hypotheses)
     else none
 
@@ -101,5 +102,38 @@ theorem gtPlain.result {td : TypeDecls} {gs : Globals} (hf : False) :
 #guard_msgs in
 @[lgtm_result]
 def gtPair.notThm : Nat := 0
+
+/-! ## `@[lgtm_well_formed]` -/
+
+@[lgtm] def gtState (s : int) : except string int := ok(s) : string
+
+-- The `Apply` hypothesis is not a precondition; the result may wrap the state.
+@[lgtm_well_formed]
+theorem gtState.wellFormed {td : TypeDecls} {gs : Globals} {state s : Value}
+    (hf : False) (_h : gtState.Apply td gs [state] (.except (.ok s))) :
+    True ∧ State.WellFormed td s :=
+  hf.elim
+
+/-- info: [(GuaranteeRole.wellFormed, `gtState.wellFormed, ["False"])] -/
+#guard_msgs in
+run_meta do
+  let es := (← getGuaranteeEntries).filterMap fun e =>
+    if e.irName == "gtState" then some (e.role, e.theoremName, e.hypotheses) else none
+  logInfo m!"{repr es}"
+
+/-- error: 'gtState.unrelated' has no hypothesis `FuncDecl.Apply F td gs args r` for a conjunct `State.WellFormed td s` of its conclusion, with `s` a variable occurring in `r` -/
+#guard_msgs in
+@[lgtm_well_formed]
+theorem gtState.unrelated {td : TypeDecls} {gs : Globals} {state s v : Value}
+    (hWF : State.WellFormed td s) (_h : gtState.Apply td gs [state] v) :
+    State.WellFormed td s :=
+  hWF
+
+/-- error: 'gtState.noApply' has no hypothesis `FuncDecl.Apply F td gs args r` for a conjunct `State.WellFormed td s` of its conclusion, with `s` a variable occurring in `r` -/
+#guard_msgs in
+@[lgtm_well_formed]
+theorem gtState.noApply {td : TypeDecls} {s : Value} (hWF : State.WellFormed td s) :
+    State.WellFormed td s :=
+  hWF
 
 end

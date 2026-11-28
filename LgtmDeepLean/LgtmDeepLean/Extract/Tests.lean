@@ -352,6 +352,26 @@ private def closure : Expression :=
     body := .app closure [.varRef "o"] }] } == "ok"
 -- Error mode needs no theorems.
 #guard (extractProgram { unreachableAsError := true } [] { funcDecls := [unwrapper "api" true] }).isOk
+-- A public function returning a `State` needs a well-formedness theorem.
+private def stateDecl : StructDecl := { name := "State", fields := [] }
+private def stateFn (resultType : Ty) (body : Expression) : FuncDecl :=
+  { docstring := "Keep.", name := "keep", isPublic := true,
+    parameters := [("s", .struct "State")], resultType, body }
+#guard checkErr [guarded "keep"]
+    { structDecls := [stateDecl], funcDecls := [stateFn (.struct "State") (.varRef "s")] } ==
+  "the guarantee checks failed:\n  public function 'keep' returns a State, so it needs a theorem \
+    that the State is well formed (@[lgtm_well_formed])"
+#guard checkErr [guarded "keep"]
+    { structDecls := [stateDecl],
+      funcDecls := [stateFn (.except .string (.tuple [.struct "State", .int]))
+        (.exceptOk .string (.tupleNew [.varRef "s", .intLit 0]))] } ==
+  "the guarantee checks failed:\n  public function 'keep' returns a State, so it needs a theorem \
+    that the State is well formed (@[lgtm_well_formed])"
+#guard checkErr [("keep", { progress := [thm "p"], result := [thm "p"], wellFormed := [thm "w"] })]
+    { structDecls := [stateDecl], funcDecls := [stateFn (.struct "State") (.varRef "s")] } == "ok"
+-- Not needed for a result with no `State` in it.
+#guard checkErr [guarded "keep"]
+    { structDecls := [stateDecl], funcDecls := [stateFn .int (.intLit 0)] } == "ok"
 
 /-! ## The guarantee paragraph -/
 

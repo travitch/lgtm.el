@@ -70,6 +70,7 @@ theorem cancelCommentCreation.preserves_other_fields {td : TypeDecls} {gs : Glob
 
 /-- If cancelCommentCreation is given a well-formed state and it succeeds, it produces a well-formed
 state. -/
+@[lgtm_well_formed]
 theorem cancelCommentCreation.preserves_wellFormed {td : TypeDecls} {gs : Globals}
     {state s : Value}
     (hDeclares : Model.Declares td gs)
@@ -568,6 +569,7 @@ theorem completeCommentWithContent.content_nonempty {td : TypeDecls} {gs : Globa
 
 /-- If completeCommentWithContent is given a well-formed state and it succeeds, it produces a
 well-formed state. -/
+@[lgtm_well_formed]
 theorem completeCommentWithContent.preserves_wellFormed {td : TypeDecls} {gs : Globals}
     {state content s c : Value}
     (hDeclares : Model.Declares td gs)
@@ -889,6 +891,7 @@ theorem addRemoteComments.progress_modelProgram {state : Value}
 
 /-- If addRemoteComments is given a well-formed state and it succeeds, it produces a well-formed
 state. -/
+@[lgtm_well_formed]
 theorem addRemoteComments.preserves_wellFormed {td : TypeDecls} {gs : Globals}
     {state s : Value}
     (hDeclares : Model.Declares td gs)
@@ -940,6 +943,7 @@ theorem selectNextThread.progress {td : TypeDecls} {gs : Globals} {state version
   | EApply _ _ hbody => exact Eval.not_stuck hbody
 
 /-- If selectNextThread is given a well-formed state, it produces a well-formed state. -/
+@[lgtm_well_formed]
 theorem selectNextThread.preserves_wellFormed {td : TypeDecls} {gs : Globals}
     {state version s : Value}
     (hDeclares : Model.Declares td gs)
@@ -981,6 +985,7 @@ theorem selectPreviousThread.progress {td : TypeDecls} {gs : Globals} {state ver
   | EApply _ _ hbody => exact Eval.not_stuck hbody
 
 /-- If selectPreviousThread is given a well-formed state, it produces a well-formed state. -/
+@[lgtm_well_formed]
 theorem selectPreviousThread.preserves_wellFormed {td : TypeDecls} {gs : Globals}
     {state version s : Value}
     (hDeclares : Model.Declares td gs)
@@ -1019,6 +1024,7 @@ theorem selectNextComment.progress {td : TypeDecls} {gs : Globals} {state : Valu
   | EApply _ _ hbody => exact Eval.not_stuck hbody
 
 /-- If selectNextComment is given a well-formed state, it produces a well-formed state. -/
+@[lgtm_well_formed]
 theorem selectNextComment.preserves_wellFormed {td : TypeDecls} {gs : Globals}
     {state s : Value}
     (hDeclares : Model.Declares td gs)
@@ -1054,6 +1060,7 @@ theorem selectPreviousComment.progress {td : TypeDecls} {gs : Globals} {state : 
   | EApply _ _ hbody => exact Eval.not_stuck hbody
 
 /-- If selectPreviousComment is given a well-formed state, it produces a well-formed state. -/
+@[lgtm_well_formed]
 theorem selectPreviousComment.preserves_wellFormed {td : TypeDecls} {gs : Globals}
     {state s : Value}
     (hDeclares : Model.Declares td gs)

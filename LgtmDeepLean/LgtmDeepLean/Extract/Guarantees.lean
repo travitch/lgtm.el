@@ -5,7 +5,7 @@ public meta import LgtmDeepLean.Lang.Guarantee
 
 /-! # Guarantees as extractor input
 
-`lgtm_guarantees%` is the guarantee theorems recorded by `@[lgtm_progress]` and `@[lgtm_result]` in
+`lgtm_guarantees%` is the guarantee theorems recorded by `@[lgtm_progress]`, `@[lgtm_result]` and `@[lgtm_well_formed]` in
 everything the module using it imports, as a `Guarantees` literal, so `extractProgram` stays pure
 and no `.olean` is read at run time.  `modelGuarantees` is in `Extract.ModelGuarantees`. -/
 
@@ -23,6 +23,8 @@ structure GuaranteeThm where
 structure GuaranteeInfo where
   progress : List GuaranteeThm := []
   result : List GuaranteeThm := []
+  /-- Theorems that a returned state is well formed. -/
+  wellFormed : List GuaranteeThm := []
   deriving Repr, BEq, Inhabited
 
 /-- Each guaranteed function's IR name with its theorems. -/
@@ -43,7 +45,8 @@ meta def guaranteesExpr (es : List GuaranteeEntry) : MetaM Expr := do
   let thms (n : String) (r : GuaranteeRole) : MetaM Expr :=
     mkListLit (mkConst ``GuaranteeThm) ((es.filter fun e => e.irName == n && e.role == r).map thm)
   let pairs ← names.mapM fun n => do
-    let info := mkApp2 (mkConst ``GuaranteeInfo.mk) (← thms n .progress) (← thms n .result)
+    let info := mkApp3 (mkConst ``GuaranteeInfo.mk) (← thms n .progress) (← thms n .result)
+      (← thms n .wellFormed)
     return mkApp4 (mkConst ``Prod.mk [.zero, .zero]) (mkConst ``String)
       (mkConst ``GuaranteeInfo) (toExpr n) info
   mkListLit (mkApp2 (mkConst ``Prod [.zero, .zero]) (mkConst ``String)

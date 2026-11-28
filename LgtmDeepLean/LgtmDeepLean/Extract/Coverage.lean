@@ -8,6 +8,7 @@ public import LgtmDeepLean.Extract.Guarantees
 
 Run before a default-mode extraction, which drops `unreachable` branches:
 * every public function has a progress and a result theorem;
+* every public function whose result type holds a `State` has a well-formedness theorem;
 * every `unreachable` is a branch of a match or `ite`;
 * every function containing one is covered: guarded by both theorems, or not a root and entered
   (called from outside its recursive group, or through a root member) only from covered functions
@@ -35,6 +36,15 @@ partial def _root_.Ty.mentionsFn (td : TypeDecls) (seen : List String := []) : T
     !seen.contains k && match td.is.lookup i with
       | some d => d.constructors.any (·.2.any (·.mentionsFn td (k :: seen)))
       | none => false
+  | _ => false
+
+/-- Whether a value of type `t` holds a `State` without calling a function: written in `t`, not
+looked up through declared types. -/
+def _root_.Ty.holdsState : Ty → Bool
+  | .struct s => s == "State"
+  | .option t | .list t => t.holdsState
+  | .except a b | .hashmap a b => a.holdsState || b.holdsState
+  | .tuple ts => ts.attach.any fun ⟨t, _⟩ => t.holdsState
   | _ => false
 
 /-- A subexpression with what is in scope there. -/
@@ -156,6 +166,9 @@ def checkGuarantees (p : Program) (g : Guarantees) (roots : List String) : Excep
     if d.isPublic && !(g.info d.name).guarded then
       errs := errs.push s!"public function '{d.name}' needs both a progress theorem \
         (@[lgtm_progress]) and a result theorem (@[lgtm_result])"
+    if d.isPublic && d.resultType.holdsState && (g.info d.name).wellFormed.isEmpty then
+      errs := errs.push s!"public function '{d.name}' returns a State, so it needs a theorem that \
+        the State is well formed (@[lgtm_well_formed])"
   let covered := coveredFunctions p g roots
   for d in p.funcDecls do
     let ss ← (sites td (d.parameters ++ gctx) (d.parameters.map (·.1)) false false d.body).mapError

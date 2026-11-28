@@ -7,7 +7,7 @@ import LgtmDeepLean.Lang.Progress
 /-! # Guarantee annotations
 
 `@[lgtm_progress]` and `@[lgtm_result]` mark theorems as the guarantees of a model function, for
-the extractor's `unreachable` checks.  The theorem's conclusion is a conjunction, one conjunct of
+the extractor's `unreachable` checks (`@[lgtm_well_formed]`, below, for its well-formedness check).  The theorem's conclusion is a conjunction, one conjunct of
 which is
 * `¬Stuck td (FuncDecl.callEnv F gs args) (FuncDecl.body F)` for `@[lgtm_progress]`;
 * `∃ v, FuncDecl.Apply F td gs args w` for `@[lgtm_result]`, where `w` may be any term (it is `v`
@@ -15,7 +15,12 @@ which is
 
 `F` is the Lean constant an `lgtm` command declared and `args` a list of distinct bound variables of
 the theorem, one per parameter of `F`: the theorem holds for every argument, and its hypotheses are
-the preconditions.  One theorem may carry both attributes. -/
+the preconditions.  One theorem may carry both attributes.
+
+`@[lgtm_well_formed]` marks a theorem that `F` keeps states well formed: one of its hypotheses is
+`FuncDecl.Apply F td gs args r` and one conjunct of its conclusion is `State.WellFormed td s`, for a
+bound variable `s` occurring in `r` (e.g. `r` is `s` or `.except (.ok s)`).  The `Apply` hypothesis
+is not recorded among the preconditions. -/
 
 open Lean Meta
 
@@ -27,6 +32,8 @@ inductive GuaranteeRole where
   | progress
   /-- The call has a value. -/
   | result
+  /-- A state the call returns is well formed. -/
+  | wellFormed
   deriving Inhabited, BEq, Repr
 
 /-- One guarantee theorem, as the attribute recorded it. -/
@@ -92,11 +99,28 @@ def findGuaranteeConjunct (role : GuaranteeRole) (concl : Expr) : MetaM (Option 
             return some (as[0]!, as[3]!)
         return none
       if found.isSome then return found
+    | .wellFormed => pure ()
+  return none
+
+/-- The hypothesis among `xs` that is `FuncDecl.Apply F td gs args r` with `r` holding a variable
+some conjunct of `concl` says is `State.WellFormed`, with its function and argument list. -/
+def findWellFormedApply (xs : Array Expr) (concl : Expr) : MetaM (Option (Expr × Expr × Expr)) := do
+  let states := (conjuncts concl).filterMap fun c =>
+    if c.isAppOfArity `State.WellFormed 2 then
+      let s := c.appArg!.consumeMData
+      if s.isFVar then some s.fvarId! else none
+    else none
+  for x in xs do
+    let t := (← instantiateMVars (← inferType x)).consumeMData
+    unless t.isAppOfArity ``FuncDecl.Apply 5 do continue
+    let as := t.getAppArgs
+    if states.any (as[4]!.containsFVar ·) then return some (x, as[0]!, as[3]!)
   return none
 
 def roleDescription : GuaranteeRole → String
   | .progress => "¬Stuck td (FuncDecl.callEnv F gs args) (FuncDecl.body F)"
   | .result => "∃ v, FuncDecl.Apply F td gs args v"
+  | .wellFormed => "State.WellFormed td s"
 
 /-- Check that `thm` is a guarantee of kind `role` and record it. -/
 def addGuarantee (role : GuaranteeRole) (decl : Name) : MetaM Unit := do
@@ -106,8 +130,16 @@ def addGuarantee (role : GuaranteeRole) (decl : Name) : MetaM Unit := do
   unless (info matches .thmInfo _ || info matches .axiomInfo _) && (← isProp info.type) do
     throwError "a guarantee must be a theorem, but '{thm}' is not one"
   forallTelescope info.type fun xs concl => do
-    let some (f, args) ← findGuaranteeConjunct role concl
-      | throwError "the conclusion of '{thm}' has no conjunct of the form `{roleDescription role}`"
+    let (applyHyp, f, args) ← if role == .wellFormed then
+        let some r ← findWellFormedApply xs concl
+          | throwError "'{thm}' has no hypothesis `FuncDecl.Apply F td gs args r` for a conjunct \
+              `{roleDescription role}` of its conclusion, with `s` a variable occurring in `r`"
+        pure (some r.1, r.2)
+      else
+        let some r ← findGuaranteeConjunct role concl
+          | throwError "the conclusion of '{thm}' has no conjunct of the form \
+              `{roleDescription role}`"
+        pure (none, r)
     let f := f.consumeMData
     let some fName := f.constName?
       | throwError "the function in '{thm}' must be a declared constant, not `{f}`"
@@ -135,6 +167,7 @@ def addGuarantee (role : GuaranteeRole) (decl : Name) : MetaM Unit := do
       (← getLCtx)
     let mut hyps := #[]
     for x in xs do
+      if applyHyp == some x then continue
       let t ← inferType x
       if ← isProp t then
         let fmt ← withLCtx lctx (← getLocalInstances) <|
@@ -159,5 +192,7 @@ initialize
     "a theorem that an `lgtm` function's body is not stuck"
   registerGuaranteeAttr `lgtm_result .result
     "a theorem that a call of an `lgtm` function has a value"
+  registerGuaranteeAttr `lgtm_well_formed .wellFormed
+    "a theorem that an `lgtm` function keeps states well formed"
 
 end
