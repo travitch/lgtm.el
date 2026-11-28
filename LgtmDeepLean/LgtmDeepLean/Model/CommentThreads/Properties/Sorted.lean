@@ -7,6 +7,7 @@ public import LgtmDeepLean.Model.Basic.WellFormed
 public import LgtmDeepLean.Model.CommentManager.Properties
 public import LgtmDeepLean.Model.CommentThreads.Operations
 public import LgtmDeepLean.Model.Program
+meta import LgtmDeepLean.Lang.Guarantee
 
 /-! # The order `CommentThreads.toThreadsOrdered` returns threads in
 
@@ -775,6 +776,7 @@ registered node names a comment the manager holds, which is what `expectComment`
 of the list and at each pair the sort compares; `CommentManager.WellFormed` is what gives those
 comments `int` timestamps (`CommentManager.timestampIsInt`), which is what `refLe` compares and so
 what makes `Eval.EListSortBy` have a `cmp` to be held to at every pair of children. -/
+@[lgtm_result]
 theorem CommentThread.linearize.apply_exists {td : TypeDecls} {gs : Globals}
     {threads manager thread ref : Value}
     (hDeclares : Model.Declares td gs)
@@ -924,6 +926,7 @@ expression with a value does not reach a form no rule of `Eval` can fire on.
 So this asks for exactly what the construction proof asks for and nothing more — `Globals.WellTyped`
 in particular is gone, where the mirrored refutation proof needed it to read the result type of the
 two calls whose values its mismatch rules objected to. -/
+@[lgtm_progress]
 theorem CommentThread.linearize.not_stuck_body {td : TypeDecls} {gs : Globals}
     {threads manager thread ref : Value}
     (hDeclares : Model.Declares td gs)

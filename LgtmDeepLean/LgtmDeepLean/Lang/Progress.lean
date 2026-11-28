@@ -1667,7 +1667,7 @@ what a proof of it still needs. -/
 /-- A struct of two `int` fields: the smallest declaration two values of one type can be written
 against in two different orders. -/
 @[expose] public def Stuck.pairDecls : TypeDecls :=
-  { ss := Structs.ofDecls [⟨"P", [("a", .int), ("b", .int)]⟩] }
+  { ss := Structs.ofDecls [{ name := "P", fields := [("a", .int), ("b", .int)] }] }
 
 /-- Two `P`s with the same fields bound to the same values, written in opposite orders, compared. -/
 @[expose] public def Stuck.pairEquals : Expression :=

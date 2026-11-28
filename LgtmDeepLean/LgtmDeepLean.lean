@@ -2,10 +2,20 @@ module
 -- This module serves as the root of the `LgtmDeepLean` library.
 -- Import modules here that should be built as part of the library.
 public import LgtmDeepLean.Basic
+public import LgtmDeepLean.Extract
+public import LgtmDeepLean.Extract.ModelGuarantees
+import LgtmDeepLean.Extract.Tests
+public import LgtmDeepLean.Extract.Test.Eq
+public import LgtmDeepLean.Extract.Test.Templates
 public import LgtmDeepLean.Lang.Eval
 import LgtmDeepLean.Lang.Eval.Tests
+public import LgtmDeepLean.Lang.Guarantee
+import LgtmDeepLean.Lang.Guarantee.Tests
 public import LgtmDeepLean.Lang.Eval.Unique
 public import LgtmDeepLean.Lang.Eval.Yields
+public import LgtmDeepLean.Lang.Interp
+public import LgtmDeepLean.Lang.Interp.Sound
+import LgtmDeepLean.Lang.Interp.Tests
 public import LgtmDeepLean.Lang.IR
 public import LgtmDeepLean.Lang.Progress
 public import LgtmDeepLean.Lang.Syntax
@@ -22,6 +32,7 @@ public import LgtmDeepLean.Model.Basic
 public import LgtmDeepLean.Model.Basic.WellFormed
 public import LgtmDeepLean.Model.CommentManager.Operations
 public import LgtmDeepLean.Model.CommentManager.Properties
+public import LgtmDeepLean.Model.CommentThreads.Helpers
 public import LgtmDeepLean.Model.CommentThreads.Operations
 public import LgtmDeepLean.Model.CommentThreads.Lemmas
 public import LgtmDeepLean.Model.CommentThreads.Properties

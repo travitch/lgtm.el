@@ -10,6 +10,7 @@ public import LgtmDeepLean.Model.Interface.Lemmas
 public import LgtmDeepLean.Model.Interface.Operations
 public import LgtmDeepLean.Model.Program
 public import LgtmDeepLean.Model.WellTyped
+meta import LgtmDeepLean.Lang.Guarantee
 
 /-! # Progress and typing for `cancelCommentCreation`
 
@@ -19,6 +20,7 @@ The body is a struct update of its argument followed by an `ok`: nothing it eval
 @[expose] public section
 
 /-- `cancelCommentCreation` never goes wrong and always answers, given a `State`. -/
+@[lgtm_progress, lgtm_result]
 theorem cancelCommentCreation.progress {td : TypeDecls} {gs : Globals} {state : Value}
     (hstate : state.HasType td (.struct "State")) :
     ¬Stuck td (cancelCommentCreation.callEnv gs [state]) cancelCommentCreation.body ∧
@@ -438,6 +440,7 @@ theorem completeCommentWithContent.apply_hasType_modelProgram {args : List Value
 
 /-- `completeCommentWithContent` never goes wrong and always answers, given a well-formed state and
 a `createComment` that always answers. -/
+@[lgtm_progress, lgtm_result]
 theorem completeCommentWithContent.progress {td : TypeDecls} {gs : Globals} {state content : Value}
     (hDeclares : Model.Declares td gs)
     (hWF : State.WellFormed td state)

@@ -46,6 +46,8 @@ Field names must be unique (see `StructDecl.FieldNamesUnique` [ref:struct_field_
 public structure StructDecl where
   name : String
   fields : List (FieldName × Ty)
+  /-- Part of the public API of the extracted code (`@[lgtm, public_api]`). -/
+  isPublic : Bool := false
   deriving Repr
 
 public abbrev CtorName :=
@@ -59,6 +61,8 @@ inductives. -/
 public structure InductiveDecl where
   name : String
   constructors : List (CtorName × List Ty)
+  /-- Part of the public API of the extracted code (`@[lgtm, public_api]`). -/
+  isPublic : Bool := false
   deriving Repr
 
 mutual
@@ -412,6 +416,8 @@ public structure FuncDecl where
   parameters : List (String × Ty)
   body : Expression
   resultType : Ty
+  /-- Part of the public API of the extracted code (`@[lgtm, public_api]`). -/
+  isPublic : Bool := false
 
 /-- A whole program.
 

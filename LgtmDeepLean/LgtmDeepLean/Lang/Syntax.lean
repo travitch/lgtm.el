@@ -23,6 +23,7 @@ Five entry points:
 * `@[lgtm] inductive` is a command that declares an `InductiveDecl`.
 * `@[lgtm, forward] def` is a command that declares a signature and nothing else, for two
   declarations that call each other.
+* `@[lgtm, public_api] def | structure | inductive` is `@[lgtm] ...` with `isPublic` set.
 
 The four commands are spelled the way the Lean declaration each of them generates is: an attribute,
 then `def`, `structure` or `inductive`, with a `structure`'s fields and an `inductive`'s
@@ -1630,9 +1631,16 @@ elab_rules : term
         LgtmElabM.run' (report := false) (elabFuncDecl "" ir.getString n.getId xs ts rt b)
       return lgtmTerm d.body st
 
-elab_rules : command
-  | `($[$doc:docComment]? @[lgtm] $[$vis:lgtmVis]? def $n:ident $[as $ir:str]?
-        $[($xs:ident : $ts:lgtmTy)]* : $rt:lgtmTy := $body:lgtmExpr) => do
+/-- `@[lgtm, public_api] def`: an `@[lgtm] def` whose `FuncDecl.isPublic` is set.  Spelled like
+`@[lgtm, forward]`, for the same reason. -/
+syntax (docComment)? "@[" &"lgtm" ", " &"public_api" "] " (lgtmVis)? "def " ident (&"as" str)?
+  ("(" ident " : " lgtmTy ")")* " : " lgtmTy " := " lgtmExpr : command
+
+/-- What `@[lgtm] def` and `@[lgtm, public_api] def` do, the latter with `isPublic`. -/
+meta def elabLgtmDefCommand (isPublic : Bool)
+    (doc : Option (TSyntax ``Lean.Parser.Command.docComment)) (vis : Option (TSyntax `lgtmVis))
+    (n : Ident) (ir : Option StrLit) (xs : Array Ident) (ts : Array (TSyntax `lgtmTy))
+    (rt : TSyntax `lgtmTy) (body : TSyntax `lgtmExpr) : Elab.Command.CommandElabM Unit := do
       let irName := (ir.map (·.getString)).getD n.getId.toString
       let docText := match doc with
         | some d => d.getDocString.trimAscii.toString
@@ -1647,7 +1655,8 @@ elab_rules : command
                     parameters := [$ps,*]
                     body :=
                       [lgtm_body| $n $(Lean.quote irName) $[($xs : $ts)]* : $rt := $body]
-                    resultType := [lgtm_ty| $rt] : FuncDecl })
+                    resultType := [lgtm_ty| $rt]
+                    isPublic := $(Lean.quote isPublic) : FuncDecl })
       -- The Lean declaration is documented with the DSL signature as well as with the doc comment,
       -- since a mention of the IR name hovers to this constant.
       let leanDoc := mkDocComment (declDocString irName xs ts rt docText)
@@ -1661,6 +1670,7 @@ elab_rules : command
       Elab.Command.liftTermElabM do
         let ((d, td), st) : (FuncDecl × TypeDecls) × LgtmElabState ←
           LgtmElabM.run' (report := true) (elabFuncDecl docText irName leanName xs ts rt body)
+        let d := { d with isPublic }
         addLgtmEntry { irName, leanName, decl := .fn d }
         addNodeTyInfo td st.nodes
         unless st.reported || !st.splices.isEmpty do
@@ -1674,6 +1684,14 @@ elab_rules : command
               match firstIllTyped? td st.nodes with
               | some (stx, m') => logErrorAt stx m'
               | none => logErrorAt body m
+
+elab_rules : command
+  | `($[$doc:docComment]? @[lgtm] $[$vis:lgtmVis]? def $n:ident $[as $ir:str]?
+        $[($xs:ident : $ts:lgtmTy)]* : $rt:lgtmTy := $body:lgtmExpr) =>
+      elabLgtmDefCommand false doc vis n ir xs ts rt body
+  | `($[$doc:docComment]? @[lgtm, public_api] $[$vis:lgtmVis]? def $n:ident $[as $ir:str]?
+        $[($xs:ident : $ts:lgtmTy)]* : $rt:lgtmTy := $body:lgtmExpr) =>
+      elabLgtmDefCommand true doc vis n ir xs ts rt body
 
 /-- `@[lgtm, forward] def f (x : int) : int` says that `f` is declared further down, so that
 something written before it may call it.
@@ -1767,9 +1785,15 @@ in, unlike a `FuncDecl`. -/
 syntax (docComment)? "@[lgtm] " (lgtmVis)? "structure " ident (&"as" str)? " where "
   manyIndent(ppLine lgtmField) : command
 
-elab_rules : command
-  | `($[$doc:docComment]? @[lgtm] $[$vis:lgtmVis]? structure $n:ident $[as $ir:str]?
-        where $[$fieldStxs:lgtmField]*) => do
+/-- `@[lgtm, public_api] structure`: an `@[lgtm] structure` whose `StructDecl.isPublic` is set. -/
+syntax (docComment)? "@[" &"lgtm" ", " &"public_api" "] " (lgtmVis)? "structure " ident
+  (&"as" str)? " where " manyIndent(ppLine lgtmField) : command
+
+/-- What `@[lgtm] structure` and `@[lgtm, public_api] structure` do, the latter with `isPublic`. -/
+meta def elabLgtmStructureCommand (isPublic : Bool)
+    (doc : Option (TSyntax ``Lean.Parser.Command.docComment)) (vis : Option (TSyntax `lgtmVis))
+    (n : Ident) (ir : Option StrLit) (fieldStxs : Array (TSyntax `lgtmField)) :
+    Elab.Command.CommandElabM Unit := do
       let parts ← fieldStxs.mapM lgtmFieldParts
       let fs := parts.map Prod.fst
       let ts := parts.map Prod.snd
@@ -1777,7 +1801,8 @@ elab_rules : command
       let irName := (ir.map (·.getString)).getD n.getId.toString
       let fields ← (fs.zip ts).mapM fun (f, t) =>
         `(($(Lean.quote f.getId.toString), [lgtm_ty| $t]))
-      let val ← `({ name := $(Lean.quote irName), fields := [$fields,*] : StructDecl })
+      let val ← `({ name := $(Lean.quote irName), fields := [$fields,*],
+                    isPublic := $(Lean.quote isPublic) : StructDecl })
       Elab.Command.elabCommand <| ←
         match vis with
         | some _ => `($[$doc:docComment]? private def $n : StructDecl := $val)
@@ -1792,8 +1817,16 @@ elab_rules : command
               { irName, leanName, decl := .st { name := irName, fields := [] } }) do
           let fields ← (fs.zip ts).toList.mapM fun (f, t) => do
             return (f.getId.toString, ← elabLgtmTy t)
-          return ({ name := irName, fields } : StructDecl)
+          return ({ name := irName, fields, isPublic } : StructDecl)
         addLgtmEntry { irName, leanName, decl := .st d }
+
+elab_rules : command
+  | `($[$doc:docComment]? @[lgtm] $[$vis:lgtmVis]? structure $n:ident $[as $ir:str]?
+        where $[$fieldStxs:lgtmField]*) =>
+      elabLgtmStructureCommand false doc vis n ir fieldStxs
+  | `($[$doc:docComment]? @[lgtm, public_api] $[$vis:lgtmVis]? structure $n:ident $[as $ir:str]?
+        where $[$fieldStxs:lgtmField]*) =>
+      elabLgtmStructureCommand true doc vis n ir fieldStxs
 
 /-- One constructor of an `@[lgtm] inductive`: its name, and the types of the data it carries.  A
 constructor that carries nothing takes no parentheses, which is what makes a plain enumeration look
@@ -1834,16 +1867,23 @@ meta def lgtmCtorParts (c : TSyntax `lgtmCtor) :
   | `(lgtmCtor| $cn:ident $[($ts:lgtmTy,*)]?) => return (cn, (ts.map (·.getElems)).getD #[])
   | _ => throwErrorAt c "not a constructor of an `@[lgtm] inductive`"
 
-elab_rules : command
-  | `($[$doc:docComment]? @[lgtm] $[$vis:lgtmVis]? inductive $n:ident $[as $ir:str]?
-        where $[| $cs:lgtmCtor]*) => do
+/-- `@[lgtm, public_api] inductive`: an `@[lgtm] inductive` whose `InductiveDecl.isPublic` is set. -/
+syntax (docComment)? "@[" &"lgtm" ", " &"public_api" "] " (lgtmVis)? "inductive " ident
+  (&"as" str)? " where " manyIndent(ppLine "| " lgtmCtor) : command
+
+/-- What `@[lgtm] inductive` and `@[lgtm, public_api] inductive` do, the latter with `isPublic`. -/
+meta def elabLgtmInductiveCommand (isPublic : Bool)
+    (doc : Option (TSyntax ``Lean.Parser.Command.docComment)) (vis : Option (TSyntax `lgtmVis))
+    (n : Ident) (ir : Option StrLit) (cs : Array (TSyntax `lgtmCtor)) :
+    Elab.Command.CommandElabM Unit := do
       let parts ← cs.mapM lgtmCtorParts
       throwOnRepeatedName "constructor" (parts.map Prod.fst)
       let irName := (ir.map (·.getString)).getD n.getId.toString
       let ctors ← parts.mapM fun (cn, ts) => do
         let tys ← ts.mapM fun t => `([lgtm_ty| $t])
         `(($(Lean.quote cn.getId.toString), [$tys,*]))
-      let val ← `({ name := $(Lean.quote irName), constructors := [$ctors,*] : InductiveDecl })
+      let val ← `({ name := $(Lean.quote irName), constructors := [$ctors,*],
+                    isPublic := $(Lean.quote isPublic) : InductiveDecl })
       Elab.Command.elabCommand <| ←
         match vis with
         | some _ => `($[$doc:docComment]? private def $n : InductiveDecl := $val)
@@ -1855,5 +1895,13 @@ elab_rules : command
               { irName, leanName, decl := .ind { name := irName, constructors := [] } }) do
           let constructors ← parts.toList.mapM fun (cn, ts) => do
             return (cn.getId.toString, ← ts.toList.mapM elabLgtmTy)
-          return ({ name := irName, constructors } : InductiveDecl)
+          return ({ name := irName, constructors, isPublic } : InductiveDecl)
         addLgtmEntry { irName, leanName, decl := .ind d }
+
+elab_rules : command
+  | `($[$doc:docComment]? @[lgtm] $[$vis:lgtmVis]? inductive $n:ident $[as $ir:str]?
+        where $[| $cs:lgtmCtor]*) =>
+      elabLgtmInductiveCommand false doc vis n ir cs
+  | `($[$doc:docComment]? @[lgtm, public_api] $[$vis:lgtmVis]? inductive $n:ident $[as $ir:str]?
+        where $[| $cs:lgtmCtor]*) =>
+      elabLgtmInductiveCommand true doc vis n ir cs

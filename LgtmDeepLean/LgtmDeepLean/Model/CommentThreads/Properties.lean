@@ -12,6 +12,7 @@ public import LgtmDeepLean.Model.CommentThreads.Properties.Nodup
 public import LgtmDeepLean.Model.CommentThreads.Properties.Sorted
 public import LgtmDeepLean.Model.Program
 public import LgtmDeepLean.Model.WellTyped
+meta import LgtmDeepLean.Lang.Guarantee
 
 /-! # Progress for `CommentThreads.nextCommentInThread` and `previousCommentInThread`
 
@@ -70,6 +71,7 @@ The rest is what the `unreachable`s cost, one hypothesis per `unreachable` reach
 The index read needs nothing further: a found index is in range and the list is non-empty, so
 `min (i + 1) (length - 1)` is in range too, which is the second `unreachable` ruled out by
 arithmetic rather than by an invariant. -/
+@[lgtm_progress, lgtm_result]
 theorem CommentThreads.nextCommentInThread.progress {td : TypeDecls} {gs : Globals}
     {threads manager selection thread ref rootRef : Value}
     (hDeclares : Model.Declares td gs)
@@ -95,6 +97,7 @@ theorem CommentThreads.nextCommentInThread.progress {td : TypeDecls} {gs : Globa
 `CommentThreads.nextCommentInThread.progress` does: the bodies differ only in the index they read at,
 and this one's is in range by arithmetic alone.  Every hypothesis is the same one, spent the same
 way. -/
+@[lgtm_progress, lgtm_result]
 theorem CommentThreads.previousCommentInThread.progress {td : TypeDecls} {gs : Globals}
     {threads manager selection thread ref rootRef : Value}
     (hDeclares : Model.Declares td gs)
@@ -1244,6 +1247,7 @@ theorem CommentThreads.addComment.wellFormed {td : TypeDecls} {gs : Globals}
   exact hwf hFresh
 
 /-- `addComment` never goes wrong and always answers, under `apply_exists`'s hypotheses. -/
+@[lgtm_progress, lgtm_result]
 theorem CommentThreads.addComment.progress {td : TypeDecls} {gs : Globals}
     {threads comment sid : Value}
     (hDeclares : Model.Declares td gs)

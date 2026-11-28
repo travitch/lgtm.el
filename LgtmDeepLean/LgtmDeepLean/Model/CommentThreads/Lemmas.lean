@@ -6,6 +6,7 @@ meta import LgtmDeepLean.Lang.Syntax
 public import LgtmDeepLean.Lang.Value
 public import LgtmDeepLean.Model.Basic.WellFormed
 public import LgtmDeepLean.Model.CommentManager.Properties
+public import LgtmDeepLean.Model.CommentThreads.Helpers
 public import LgtmDeepLean.Model.CommentThreads.Operations
 public import LgtmDeepLean.Model.CommentThreads.Properties.Assemble
 public import LgtmDeepLean.Model.CommentThreads.Properties.Nodup
@@ -831,5 +832,293 @@ theorem CommentThreads.thread.Compared.eq_true {td : TypeDecls}
   obtain ⟨x, hx, hb⟩ := h.root hThread hRoot
   obtain rfl : x = r := Option.some.inj (hx.symm.trans hr)
   rw [hx, CommentRef.eq_of_beq? hd x ref hrTy hb]
+
+/-! ## `CommentBatch.isWellFormed` -/
+
+/-- A search that came out empty, read off the match that answers `true` only then: the predicate
+said `false` of every element. -/
+theorem Eval.findIndex_lam_none {td : TypeDecls} {env : Env} {xs y : String} {vs : List Value}
+    {ps : List (String × Ty)} {body : Expression} {b : Bool} (hxs : env.lookup xs = some (.list vs))
+    (h : Eval td env
+      (.optionMatch (.listFindIndex (.varRef xs) (.lam ps body)) (.boolLit b) y (.boolLit (!b)))
+      (.bool b)) :
+    ∀ u ∈ vs, Eval td (Env.extend env ps [u]) body (.bool false) := by
+  cases h with
+  | EOptionMatchNone _ _ _ _ hs _ =>
+    obtain ⟨vs', cb, cg, ps', body', he, hf, hfound | ⟨hall, -⟩⟩ := Eval.listFindIndex_inv hs
+    · obtain ⟨_, _, _, _, _, _, h⟩ := hfound
+      cases h
+    · have := Eval.varRef_inv he
+      rw [hxs] at this
+      cases this
+      cases Eval.lam_inv hf
+      simpa [Env.closure] using hall
+  | EOptionMatchSome _ _ _ _ _ hb =>
+    cases b <;> cases hb
+
+/-- And one that came out with an index: the predicate said `true` of some element. -/
+theorem Eval.findIndex_lam_some {td : TypeDecls} {env : Env} {xs y : String} {vs : List Value}
+    {ps : List (String × Ty)} {body : Expression} (hxs : env.lookup xs = some (.list vs))
+    (h : Eval td env
+      (.optionMatch (.listFindIndex (.varRef xs) (.lam ps body)) (.boolLit true) y (.boolLit false))
+      (.bool false)) :
+    ∃ w ∈ vs, Eval td (Env.extend env ps [w]) body (.bool true) := by
+  cases h with
+  | EOptionMatchNone _ _ _ _ _ hb => cases hb
+  | EOptionMatchSome _ _ _ _ hs _ =>
+    obtain ⟨vs', cb, cg, ps', body', he, hf, ⟨pre, w, post, hsplit, -, hw, -⟩ | ⟨-, h⟩⟩ :=
+      Eval.listFindIndex_inv hs
+    · have := Eval.varRef_inv he
+      rw [hxs] at this
+      cases this
+      cases Eval.lam_inv hf
+      exact ⟨w, by simp [hsplit], by simpa [Env.closure] using hw⟩
+    · cases h
+
+theorem Eval.boolAnd_true_inv {td : TypeDecls} {env : Env} {l r : Expression}
+    (h : Eval td env (.boolAnd l r) (.bool true)) :
+    Eval td env l (.bool true) ∧ Eval td env r (.bool true) := by
+  cases h with
+  | EBoolAndTrue _ _ hl hr => exact ⟨hl, hr⟩
+
+/-- A field read off a variable is that field of the value the variable is bound to. -/
+theorem Eval.field?_of_structGet_varRef {td : TypeDecls} {env : Env} {x : String} {f : FieldName}
+    {u v : Value} (hx : env.lookup x = some u) (h : Eval td env (.structGet (.varRef x) f) v) :
+    u.field? f = some v := by
+  obtain ⟨name, fvs, he, hf⟩ := Eval.structGet_inv h
+  have := Eval.varRef_inv he
+  rw [hx] at this
+  cases this
+  simpa [Value.field?] using hf
+
+theorem CommentBatch.isWellFormed.backendIds {td : TypeDecls} {env : Env} {comments : List Value}
+    (hc : env.lookup "comments" = some (.list comments))
+    (h : Eval td env
+      (.optionMatch (.listFindIndex (.varRef "comments")
+          (.lam [("c", .struct "Comment")]
+            (.optionMatch (.structGet (.varRef "c") "backendId") (.boolLit true) "_sid"
+              (.boolLit false))))
+        (.boolLit true) "_i" (.boolLit false))
+      (.bool true)) :
+    ∀ c ∈ comments, ∃ sid, c.field? "backendId" = some (.option (some sid)) := by
+  intro c hmem
+  have hu := Eval.findIndex_lam_none (b := true) hc h c hmem
+  cases hu with
+  | EOptionMatchNone _ _ _ _ _ hb => cases hb
+  | EOptionMatchSome _ _ _ _ hs _ =>
+    exact ⟨_, Eval.field?_of_structGet_varRef (by simp [lgtm_env]) hs⟩
+
+theorem CommentBatch.isWellFormed.parentsInBatch {td : TypeDecls} {env : Env}
+    {comments : List Value} (hd : Model.DeclaresTypes td)
+    (hty : ∀ c ∈ comments, c.HasType td (.struct "Comment"))
+    (hc : env.lookup "comments" = some (.list comments))
+    (h : Eval td env
+      (.optionMatch (.listFindIndex (.varRef "comments")
+          (.lam [("c", .struct "Comment")]
+            (.optionMatch (.structGet (.varRef "c") "parent") (.boolLit false) "pid"
+              (.optionMatch (.listFindIndex (.varRef "comments")
+                  (.lam [("c2", .struct "Comment")]
+                    (.equals (.structGet (.varRef "c2") "backendId")
+                      (.optionSome (.varRef "pid")))))
+                (.boolLit true) "_j" (.boolLit false)))))
+        (.boolLit true) "_i" (.boolLit false))
+      (.bool true)) :
+    ∀ c ∈ comments, ∀ pid, c.field? "parent" = some (.option (some pid)) →
+      ∃ c' ∈ comments, c'.field? "backendId" = some (.option (some pid)) := by
+  intro c hmem pid hpid
+  have hu := Eval.findIndex_lam_none (b := true) hc h c hmem
+  cases hu with
+  | EOptionMatchNone _ _ _ _ hs _ =>
+    have := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env]) hs
+    rw [hpid] at this
+    cases this
+  | EOptionMatchSome _ _ _ _ hs hinner =>
+    have := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env]) hs
+    rw [hpid] at this
+    cases this
+    obtain ⟨c', hmem', hc'⟩ := Eval.findIndex_lam_some (vs := comments) (by simp [lgtm_env, hc]) hinner
+    cases hc' with
+    | EEquals _ _ hl hr hbeq =>
+      have hl := Eval.field?_of_structGet_varRef (u := c') (by simp [lgtm_env]) hl
+      cases hr with
+      | ESome _ hr =>
+        have hr := Eval.varRef_inv hr
+        simp [lgtm_env] at hr
+        subst hr
+        obtain ⟨w, hw, hwTy⟩ := Value.hasType_field (hty c' hmem') hd.comment
+          (f := "backendId") (t := .option (.struct "ServerId")) rfl
+        rw [hl] at hw
+        cases hw
+        cases hwTy with
+        | optionNone => simp [Value.beq?] at hbeq
+        | optionSome hsTy =>
+          refine ⟨c', hmem', ?_⟩
+          rw [hl, ServerId.eq_of_beq? hd _ _ hsTy (by simpa [Value.beq?] using hbeq)]
+
+theorem CommentBatch.isWellFormed.refsUnique {td : TypeDecls} {env : Env} {comments : List Value}
+    (hc : env.lookup "comments" = some (.list comments))
+    (h : Eval td env
+      (.optionMatch (.listFindIndex (.varRef "comments")
+          (.lam [("c", .struct "Comment")]
+            (.boolNot (.equals (.listLength (.listFilter (.varRef "comments")
+                (.lam [("c2", .struct "Comment")]
+                  (.equals (.structGet (.varRef "c2") "ref") (.structGet (.varRef "c") "ref")))))
+              (.intLit 1)))))
+        (.boolLit true) "_i" (.boolLit false))
+      (.bool true)) :
+    ∀ c ∈ comments, ∃ p : Value → Bool, (comments.filter p).length = 1 ∧
+      ∀ c' ∈ comments, c'.field? "ref" = c.field? "ref" → p c' = true := by
+  intro c hmem
+  have hu := Eval.findIndex_lam_none (b := true) hc h c hmem
+  obtain ⟨b, hb, hbv⟩ := Eval.boolNot_inv hu
+  obtain rfl : b = true := by simpa using hbv
+  cases hb with
+  | EEquals _ _ hl hr hbeq =>
+    cases hr
+    obtain ⟨vs, hf, hlen⟩ := Eval.listLength_inv hl
+    obtain ⟨vs', p, cb, cg, ps, body, he, hlam, hall, hres⟩ := Eval.listFilter_inv hf
+    have := Eval.varRef_inv he
+    simp [lgtm_env, hc] at this
+    subst this
+    cases Eval.lam_inv hlam
+    simp only [Value.list.injEq] at hres
+    subst hres
+    refine ⟨p, ?_, ?_⟩
+    · simp only [hlen, Value.beq?] at hbeq
+      exact_mod_cast (by simpa using hbeq : ((comments.filter p).length : Int) = 1)
+    · intro c' hmem' hrefs
+      cases hall c' hmem' with
+      | EEquals _ _ hl' hr' hbeq' =>
+        have hl' := Eval.field?_of_structGet_varRef (u := c') (by simp [lgtm_env]) hl'
+        have hr' := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env]) hr'
+        rw [hrefs, hr'] at hl'
+        cases hl'
+        exact (Value.beq?_eq_some_iff _ _ _ hbeq').mpr (Value.Equiv.refl _)
+
+theorem CommentBatch.isWellFormed.parentsCreatedBefore {td : TypeDecls} {env : Env}
+    {comments : List Value} (hc : env.lookup "comments" = some (.list comments))
+    (h : Eval td env
+      (.optionMatch (.listFindIndex (.varRef "comments")
+          (.lam [("c", .struct "Comment")]
+            (.optionMatch (.structGet (.varRef "c") "parent") (.boolLit false) "pid"
+              (.optionMatch (.listFindIndex (.varRef "comments")
+                  (.lam [("c2", .struct "Comment")]
+                    (.boolAnd
+                      (.equals (.structGet (.varRef "c2") "backendId")
+                        (.optionSome (.varRef "pid")))
+                      (.boolNot (.lt (.structGet (.varRef "c2") "createdTimestamp")
+                        (.structGet (.varRef "c") "createdTimestamp"))))))
+                (.boolLit false) "_j" (.boolLit true)))))
+        (.boolLit true) "_i" (.boolLit false))
+      (.bool true)) :
+    ∀ c ∈ comments, ∀ pid i,
+      c.field? "parent" = some (.option (some pid)) →
+      c.field? "createdTimestamp" = some (.int i) →
+      ∀ c' ∈ comments, ∀ j, c'.field? "backendId" = some (.option (some pid)) →
+        c'.field? "createdTimestamp" = some (.int j) → j < i := by
+  intro c hmem pid i hpid hi c' hmem' j hsid hj
+  have hu := Eval.findIndex_lam_none (b := true) hc h c hmem
+  cases hu with
+  | EOptionMatchNone _ _ _ _ hs _ =>
+    have := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env]) hs
+    rw [hpid] at this
+    cases this
+  | EOptionMatchSome _ _ _ _ hs hinner =>
+    have := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env]) hs
+    rw [hpid] at this
+    cases this
+    have hev := Eval.findIndex_lam_none (b := false) (vs := comments) (by simp [lgtm_env, hc]) hinner c' hmem'
+    cases hev with
+    | EBoolAndFalse _ _ hl =>
+      cases hl with
+      | EEquals _ _ hl hr hbeq =>
+        have hl := Eval.field?_of_structGet_varRef (u := c') (by simp [lgtm_env]) hl
+        rw [hsid] at hl
+        cases hl
+        cases hr with
+        | ESome _ hr =>
+          have hr := Eval.varRef_inv hr
+          simp [lgtm_env] at hr
+          subst hr
+          exact absurd ((Value.beq?_eq_some_iff _ _ _ hbeq).mpr (Value.Equiv.refl _)) (by simp)
+    | EBoolAndTrue _ _ _ hr =>
+      obtain ⟨b, hb, hbv⟩ := Eval.boolNot_inv hr
+      obtain rfl : b = true := by simpa using hbv
+      cases hb with
+      | ELt _ _ hl hr hlt =>
+        have hl := Eval.field?_of_structGet_varRef (u := c') (by simp [lgtm_env]) hl
+        have hr := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env]) hr
+        rw [hj] at hl
+        rw [hi] at hr
+        cases hl
+        cases hr
+        simpa [Value.lt?, Value.cmp?] using hlt
+
+/-- One ref per comment of the batch, the comment itself included, is a batch whose comments differ
+and whose refs tell them apart. -/
+theorem CommentBatch.refsUnique_spec {comments : List Value}
+    (h : ∀ c ∈ comments, ∃ p : Value → Bool, (comments.filter p).length = 1 ∧
+      ∀ c' ∈ comments, c'.field? "ref" = c.field? "ref" → p c' = true) :
+    (∀ c ∈ comments, ∀ c' ∈ comments, ∀ ref,
+      c.field? "ref" = some ref → c'.field? "ref" = some ref → c = c') ∧ comments.Nodup := by
+  constructor
+  · intro c hc c' hc' ref hr hr'
+    obtain ⟨p, hlen, hp⟩ := h c hc
+    obtain ⟨x, hx⟩ := List.length_eq_one_iff.mp hlen
+    have h1 : c ∈ comments.filter p := List.mem_filter.mpr ⟨hc, hp c hc rfl⟩
+    have h2 : c' ∈ comments.filter p := List.mem_filter.mpr ⟨hc', hp c' hc' (hr'.trans hr.symm)⟩
+    rw [hx, List.mem_singleton] at h1 h2
+    rw [h1, h2]
+  · -- Every sublist is duplicate-free: a repeat `a` would put `[a, a]` under the filter for `a`.
+    suffices ∀ s : List Value, s.Sublist comments → s.Nodup from this _ (List.Sublist.refl _)
+    intro s
+    induction s with
+    | nil => intro _; exact List.nodup_nil
+    | cons a t ih =>
+      intro hsub
+      refine List.nodup_cons.mpr ⟨fun hat => ?_, ih (List.sublist_of_cons_sublist hsub)⟩
+      have ha : a ∈ comments := hsub.subset List.mem_cons_self
+      obtain ⟨p, hlen, hp⟩ := h a ha
+      have haa : [a, a].Sublist comments :=
+        (List.Sublist.cons_cons a (List.singleton_sublist.mpr hat)).trans hsub
+      have := (haa.filter p).length_le
+      simp [hp a ha rfl, hlen] at this
+
+theorem CommentBatch.wellFormed_of_isWellFormed {td : TypeDecls} {gs : Globals}
+    {comments : List Value} (hd : Model.DeclaresTypes td)
+    (h : CommentBatch.isWellFormed.Apply td gs [.list comments] (.bool true)) :
+    CommentBatch.WellFormed td comments := by
+  cases h with
+  | EApply _ hargs hbody =>
+  have hty : ∀ c ∈ comments, c.HasType td (.struct "Comment") := by
+    have hv : (Value.list comments).HasType td (.list (.struct "Comment")) := by
+      cases hargs; assumption
+    cases hv with
+    | list hall => exact hall
+  obtain ⟨b1, h1, hbody⟩ := Eval.let_inv hbody
+  obtain ⟨b2, h2, hbody⟩ := Eval.let_inv hbody
+  obtain ⟨b3, h3, hbody⟩ := Eval.let_inv hbody
+  obtain ⟨b4, h4, hbody⟩ := Eval.let_inv hbody
+  obtain ⟨hbody, e4⟩ := Eval.boolAnd_true_inv hbody
+  obtain ⟨hbody, e3⟩ := Eval.boolAnd_true_inv hbody
+  obtain ⟨e1, e2⟩ := Eval.boolAnd_true_inv hbody
+  have hv1 := Eval.varRef_inv e1
+  have hv2 := Eval.varRef_inv e2
+  have hv3 := Eval.varRef_inv e3
+  have hv4 := Eval.varRef_inv e4
+  simp [lgtm_env] at hv1 hv2 hv3 hv4
+  subst b1 b2 b3 b4
+  obtain ⟨hdist, hnodup⟩ := CommentBatch.refsUnique_spec
+    (CommentBatch.isWellFormed.refsUnique (comments := comments) (by simp [lgtm_env, CommentBatch.isWellFormed]) h3)
+  exact {
+    hasType := hty
+    backendIds := CommentBatch.isWellFormed.backendIds
+      (comments := comments) (by simp [lgtm_env, CommentBatch.isWellFormed]) h1
+    parentsInBatch := CommentBatch.isWellFormed.parentsInBatch hd hty
+      (comments := comments) (by simp [lgtm_env, CommentBatch.isWellFormed]) h2
+    refsDistinguish := hdist
+    parentsCreatedBefore := CommentBatch.isWellFormed.parentsCreatedBefore
+      (comments := comments) (by simp [lgtm_env, CommentBatch.isWellFormed]) h4
+    nodup := hnodup }
 
 end

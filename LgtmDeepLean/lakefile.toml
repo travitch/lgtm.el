@@ -1,6 +1,7 @@
 name = "LgtmDeepLean"
 version = "0.1.0"
 defaultTargets = ["lgtmdeeplean"]
+testDriver = "extracttest"
 
 [[lean_lib]]
 name = "LgtmDeepLean"
@@ -18,3 +19,11 @@ needs = ["LgtmDeepLean"]
 name = "lean-fmt"
 scope = "jcreinhold"
 rev = "v4.35.0"
+
+[[lean_exe]]
+name = "extract"
+root = "ExtractMain"
+
+[[lean_exe]]
+name = "extracttest"
+root = "ExtractTest"

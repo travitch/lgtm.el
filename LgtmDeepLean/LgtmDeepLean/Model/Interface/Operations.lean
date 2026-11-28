@@ -9,11 +9,11 @@ public import LgtmDeepLean.Model.Interface.Helpers
 
 @[expose] public section
 
-@[lgtm] def cancelCommentCreation (state0 : struct State) : except string (struct State) :=
+@[lgtm, public_api] def cancelCommentCreation (state0 : struct State) : except string (struct State) :=
   let state1 := { state0 with commentBeingEdited := none : struct Comment };
   ok(state1) : string
 
-@[lgtm] def completeCommentWithContent (state0 : struct State) (newContent : string) : except string tuple(struct State, struct Comment) :=
+@[lgtm, public_api] def completeCommentWithContent (state0 : struct State) (newContent : string) : except string tuple(struct State, struct Comment) :=
   match state0.commentBeingEdited with
     | none => error("No active comment") : tuple(struct State, struct Comment)
     | some(comment0) =>

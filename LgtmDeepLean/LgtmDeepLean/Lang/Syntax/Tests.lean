@@ -3247,3 +3247,50 @@ example : NoFieldsAtAll.fields = [] :=
 
 example : NoCtorsAtAll = { name := "no-ctors-at-all", constructors := [] } :=
   rfl
+
+/-! ## `@[lgtm, public_api]`
+
+The same commands with `isPublic` set, which nothing else changes; without it the flag is `false`.
+`private` is the Lean declaration's visibility and is orthogonal. -/
+
+@[lgtm, public_api] def pubF(n : int) : int := n + 1
+
+/-- Documented. -/
+@[lgtm, public_api] private def pubPrivF as "pub-private-f"(n : int) : int := n
+
+@[lgtm, public_api] structure PubSt where
+  x : int
+
+@[lgtm, public_api] private inductive PubInd as "pub-ind" where
+  | A
+  | B(int)
+
+#guard pubF.isPublic
+#guard pubF.name == "pubF"
+#guard pubPrivF.isPublic && pubPrivF.name == "pub-private-f" && pubPrivF.docstring == "Documented."
+#guard PubSt.isPublic
+#guard PubInd.isPublic && PubInd.name == "pub-ind"
+#guard !chkFine.isPublic
+#guard !EndsAtIndent.isPublic
+#guard !NoCtorsAtAll.isPublic
+
+example : PubSt = { name := "PubSt", fields := [("x", .int)], isPublic := true } :=
+  rfl
+
+-- The scope entry carries the flag too.
+run_cmd do
+  let s ← getLgtmScope
+  for n in ["pubF", "pub-private-f", "PubSt", "pub-ind"] do
+    let ok := match (s.find? n).map LgtmEntry.decl with
+      | some (.fn d) => d.isPublic
+      | some (.st d) => d.isPublic
+      | some (.ind d) => d.isPublic
+      | none => false
+    unless ok do throwError "{n} is not public in the scope"
+  match (s.find? "chkFine").map LgtmEntry.decl with
+  | some (.fn d) => if d.isPublic then throwError "chkFine is public in the scope"
+  | _ => throwError "chkFine is missing from the scope"
+
+-- A public declaration is called like any other.
+#guard_msgs (error) in
+@[lgtm] def callsPub(n : int) : int := pubF(n)
