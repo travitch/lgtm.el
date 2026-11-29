@@ -86,7 +86,7 @@ partial def _root_.Expression.mentions (x : String) : Expression → Bool
     .hashmapMap a b | .arrayIndex a b => a.mentions x || b.mentions x
   | .boolNot a | .stringLength a | .optionSome a | .exceptOk _ a | .exceptError _ a |
     .listLength a | .listReverse a | .hashmapToList a | .structGet a _ | .tupleGet a _ |
-    .arrayToList a | .arrayFromList a =>
+    .arrayToList a | .arrayFromList a | .filePathFileName a =>
     a.mentions x
   | .hashmapPut m k v | .listFoldl m k v => m.mentions x || k.mentions x || v.mentions x
   | .let_ y e b => e.mentions x || (y != x && b.mentions x)
@@ -114,7 +114,7 @@ partial def _root_.Expression.binders : Expression → List String
     .hashmapMap a b | .arrayIndex a b => a.binders ++ b.binders
   | .boolNot a | .stringLength a | .optionSome a | .exceptOk _ a | .exceptError _ a |
     .listLength a | .listReverse a | .hashmapToList a | .structGet a _ | .tupleGet a _ |
-    .arrayToList a | .arrayFromList a => a.binders
+    .arrayToList a | .arrayFromList a | .filePathFileName a => a.binders
   | .hashmapPut m k v | .listFoldl m k v => m.binders ++ k.binders ++ v.binders
   | .let_ y e b => y :: e.binders ++ b.binders
   | .structNew _ fes => fes.flatMap (·.2.binders)
@@ -307,6 +307,8 @@ partial def extractExpr (opts : ExtractOptions) (td : TypeDecls) (ctx : Context)
       | some el => return fnRef el
       | none => throw s!"no variable named '{x}' is in scope"
   | .stringLength a => call "length" [a]
+  -- `option string` is unboxed: `nil` or the string.
+  | .filePathFileName a => call "lgtm--file-path-file-name" [a]
   | .structNew name fes => do
     let sd ← liftExcept (match td.ss.lookup name with
       | some sd => .ok sd | none => .error s!"no struct named '{name}' is declared")

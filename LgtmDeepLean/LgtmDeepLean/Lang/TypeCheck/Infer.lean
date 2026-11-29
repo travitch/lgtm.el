@@ -542,6 +542,9 @@ comes out of a nest of forms names the innermost expression that nothing could b
   | .stringLength e => do
     (e.inferE td ctx).expect .string "the operand of `String.length`"
     .ok .int
+  | .filePathFileName e => do
+    (e.inferE td ctx).expect .string "the operand of `FilePath.fileName`"
+    .ok (.option .string)
   | .optionNone t => .ok (.option t)
   | .optionSome e => do
     let t ← e.inferE td ctx
@@ -914,6 +917,16 @@ public theorem Expression.infer_stringLength_eq_some {td : TypeDecls} {ctx : Con
     {e : Expression} {t : Ty} :
     (Expression.stringLength e).infer td ctx = some t ↔
       e.infer td ctx = some .string ∧ t = .int := by
+  simp [Expression.infer, Expression.inferE]
+  grind
+
+/-- A `filePathFileName` is typeable exactly when its operand is a `string`, and then it is an
+`option string`. -/
+@[simp, grind =]
+public theorem Expression.infer_filePathFileName_eq_some {td : TypeDecls} {ctx : Context}
+    {e : Expression} {t : Ty} :
+    (Expression.filePathFileName e).infer td ctx = some t ↔
+      e.infer td ctx = some .string ∧ t = .option .string := by
   simp [Expression.infer, Expression.inferE]
   grind
 

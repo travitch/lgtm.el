@@ -32,7 +32,7 @@ where
     .hashmapMap a b | .arrayIndex a b => go locals a ++ go locals b
   | .boolNot a | .stringLength a | .optionSome a | .exceptOk _ a | .exceptError _ a |
     .listLength a | .listReverse a | .hashmapToList a | .structGet a _ | .tupleGet a _ |
-    .arrayToList a | .arrayFromList a =>
+    .arrayToList a | .arrayFromList a | .filePathFileName a =>
     go locals a
   | .hashmapPut m k v | .listFoldl m k v => go locals m ++ go locals k ++ go locals v
   | .let_ y v b => go locals v ++ go (y :: locals) b
@@ -57,9 +57,9 @@ def callers (p : Program) : List (String × List String) :=
   let g := callGraph p
   g.map fun (f, _) => (f, (g.filter fun (_, cs) => cs.contains f).map (·.1))
 
-/-- The functions extraction starts from.  A marker for private roots would add them here. -/
+/-- The functions extraction starts from: the public ones and the `@[lgtm, private_api]` ones. -/
 def extractionRoots (p : Program) : List String :=
-  (p.funcDecls.filter (·.isPublic)).map (·.name)
+  (p.funcDecls.filter fun d => d.isPublic || d.isExported).map (·.name)
 
 /-- The functions of `p` reachable from `roots` through `callGraph`, in program order. -/
 def reachableFrom (p : Program) (roots : List String) : List String := Id.run do

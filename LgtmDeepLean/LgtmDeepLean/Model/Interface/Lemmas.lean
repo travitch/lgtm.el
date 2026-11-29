@@ -877,22 +877,6 @@ theorem optionNone {td : TypeDecls} {env : Env} {t : Ty} :
 theorem optionSome {td : TypeDecls} {env : Env} {e : Expression} {v : Value}
     (h : Yields td env e v) : Yields td env (.optionSome e) (.option (some v)) := Eval.ESome _ h
 
-theorem tupleGet {td : TypeDecls} {env : Env} {e : Expression} {vs : List Value} {i : Nat}
-    {v : Value} (h : Yields td env e (.tuple vs)) (hi : vs[i]? = some v) :
-    Yields td env (.tupleGet e i) v := Eval.ETupleGet _ _ h hi
-
-theorem hashmapToList {td : TypeDecls} {env : Env} {m : Expression} {kvs : KeyValues}
-    (h : Yields td env m (.hashmap kvs)) :
-    Yields td env (.hashmapToList m) (.list (kvs.map fun p => .tuple [p.1, p.2])) :=
-  Eval.EHashmapToList _ h
-
-theorem boolAnd {td : TypeDecls} {env : Env} {l r : Expression} {b₁ b₂ : Bool}
-    (hl : Yields td env l (.bool b₁)) (hr : b₁ = true → Yields td env r (.bool b₂)) :
-    Yields td env (.boolAnd l r) (.bool (b₁ && b₂)) := by
-  cases b₁ with
-  | false => exact Eval.EBoolAndFalse _ _ hl
-  | true => exact Eval.EBoolAndTrue _ _ hl (hr rfl)
-
 theorem exists_lt_int {td : TypeDecls} {env : Env} {l r : Expression} {a b : Int}
     (hl : Yields td env l (.int a)) (hr : Yields td env r (.int b)) :
     ∃ x, Yields td env (.lt l r) (.bool x) :=

@@ -77,7 +77,7 @@ partial def sites (td : TypeDecls) (ctx : Context) (locals : List String) (under
       .hashmapMap a b | .arrayIndex a b => all [a, b]
     | .boolNot a | .stringLength a | .optionSome a | .exceptOk _ a | .exceptError _ a |
       .listLength a | .listReverse a | .hashmapToList a | .structGet a _ | .tupleGet a _ |
-      .arrayToList a | .arrayFromList a => sub a
+      .arrayToList a | .arrayFromList a | .filePathFileName a => sub a
     | .hashmapPut m k v | .listFoldl m k v => all [m, k, v]
     | .let_ x v b => do
       let t ← v.inferE td ctx

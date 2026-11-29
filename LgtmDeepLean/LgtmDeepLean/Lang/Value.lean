@@ -1053,6 +1053,17 @@ public theorem List.foldSteps_prefix {α β : Type} {R : α → β → α → Pr
       (fun p hp => huniq p (by simp [hp])) (fun p hp => hrun p (by simp [hp]))
     exact ⟨c, by rw [List.getLastD_cons]; exact List.mem_cons_of_mem _ hc⟩
 
+/-! ## The file name of a path
+
+What `Expression.filePathFileName` hands back. -/
+
+/-- The final component of the POSIX path `s`: what follows its last `/` (all of `s` if there is
+none), or `none` where that is empty, `.` or `..`.  This is `(System.FilePath.mk s).fileName` on
+POSIX, written out so that it does not depend on the platform's separators. -/
+@[expose] public def String.posixFileName (s : String) : Option String :=
+  let n := ((s.splitOn "/").getLast?).getD s
+  if n == "" || n == "." || n == ".." then none else some n
+
 /-! ## Reading an element of a list
 
 What `Expression.listIndex` hands back: the element at a position, or nothing where the list has no
@@ -2131,7 +2142,7 @@ their predicates answered. -/
 its index. -/
 @[expose] public def Value.IsInt (v : Value) : Prop := ∃ i, v = .int i
 
-/-- `v` is a `string`: what `stringLength` asks of its operand. -/
+/-- `v` is a `string`: what `stringLength` and `filePathFileName` ask of their operands. -/
 @[expose] public def Value.IsString (v : Value) : Prop := ∃ s, v = .string s
 
 /-- `v` is an option: what `optionMatch` asks of its scrutinee. -/

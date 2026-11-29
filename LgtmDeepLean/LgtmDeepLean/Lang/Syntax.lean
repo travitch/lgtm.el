@@ -24,6 +24,7 @@ Five entry points:
 * `@[lgtm, forward] def` is a command that declares a signature and nothing else, for two
   declarations that call each other.
 * `@[lgtm, public_api] def | structure | inductive` is `@[lgtm] ...` with `isPublic` set.
+* `@[lgtm, private_api] def` is `@[lgtm] def` with `isExported` set.
 
 The four commands are spelled the way the Lean declaration each of them generates is: an attribute,
 then `def`, `structure` or `inductive`, with a `structure`'s fields and an `inductive`'s
@@ -815,6 +816,11 @@ put in an order of one's own. -/
 - `a[i]` is the element of `a` at position `i`, as an `option`, the bracket form maps and lists use;
   it is an array index when `a` is inferred to be an array. -/
 
+/-! ### The path operations
+
+- `FilePath.fileName(s)` is the final component of the POSIX path in the `string` `s`, as an
+  `option string`: `none` where that component is empty, `.` or `..` (`String.posixFileName`). -/
+
 /-! ### The `int` operations
 
 The two are `Comparable.min(a, b)` and `Comparable.max(a, b)`, written as calls of names of their
@@ -1186,6 +1192,7 @@ private meta def namedOpOf? (name : String) :
   | "Comparable.min" => some (.inr (.inl .min))
   | "Comparable.max" => some (.inr (.inl .max))
   | "String.length" => some (.inl .stringLength)
+  | "FilePath.fileName" => some (.inl .filePathFileName)
   | _ => none
 
 /-- How many operands the operation `op` takes, for the report when a call of one is given another
@@ -1633,8 +1640,14 @@ elab_rules : term
 syntax (docComment)? "@[" &"lgtm" ", " &"public_api" "] " (lgtmVis)? "def " ident (&"as" str)?
   ("(" ident " : " lgtmTy ")")* " : " lgtmTy " := " lgtmExpr : command
 
-/-- What `@[lgtm] def` and `@[lgtm, public_api] def` do, the latter with `isPublic`. -/
-meta def elabLgtmDefCommand (isPublic : Bool)
+/-- `@[lgtm, private_api] def`: an `@[lgtm] def` whose `FuncDecl.isExported` is set, so that
+extraction starts from it although it is not public. -/
+syntax (docComment)? "@[" &"lgtm" ", " &"private_api" "] " (lgtmVis)? "def " ident (&"as" str)?
+  ("(" ident " : " lgtmTy ")")* " : " lgtmTy " := " lgtmExpr : command
+
+/-- What `@[lgtm] def`, `@[lgtm, public_api] def` and `@[lgtm, private_api] def` do, the latter two
+with `isPublic` and `isExported` respectively. -/
+meta def elabLgtmDefCommand (isPublic isExported : Bool)
     (doc : Option (TSyntax ``Lean.Parser.Command.docComment)) (vis : Option (TSyntax `lgtmVis))
     (n : Ident) (ir : Option StrLit) (xs : Array Ident) (ts : Array (TSyntax `lgtmTy))
     (rt : TSyntax `lgtmTy) (body : TSyntax `lgtmExpr) : Elab.Command.CommandElabM Unit := do
@@ -1653,7 +1666,8 @@ meta def elabLgtmDefCommand (isPublic : Bool)
                     body :=
                       [lgtm_body| $n $(Lean.quote irName) $[($xs : $ts)]* : $rt := $body]
                     resultType := [lgtm_ty| $rt]
-                    isPublic := $(Lean.quote isPublic) : FuncDecl })
+                    isPublic := $(Lean.quote isPublic)
+                    isExported := $(Lean.quote isExported) : FuncDecl })
       -- The Lean declaration is documented with the DSL signature as well as with the doc comment,
       -- since a mention of the IR name hovers to this constant.
       let leanDoc := mkDocComment (declDocString irName xs ts rt docText)
@@ -1667,7 +1681,7 @@ meta def elabLgtmDefCommand (isPublic : Bool)
       Elab.Command.liftTermElabM do
         let ((d, td), st) : (FuncDecl × TypeDecls) × LgtmElabState ←
           LgtmElabM.run' (report := true) (elabFuncDecl docText irName leanName xs ts rt body)
-        let d := { d with isPublic }
+        let d := { d with isPublic, isExported }
         addLgtmEntry { irName, leanName, decl := .fn d }
         addNodeTyInfo td st.nodes
         unless st.reported || !st.splices.isEmpty do
@@ -1685,10 +1699,13 @@ meta def elabLgtmDefCommand (isPublic : Bool)
 elab_rules : command
   | `($[$doc:docComment]? @[lgtm] $[$vis:lgtmVis]? def $n:ident $[as $ir:str]?
         $[($xs:ident : $ts:lgtmTy)]* : $rt:lgtmTy := $body:lgtmExpr) =>
-      elabLgtmDefCommand false doc vis n ir xs ts rt body
+      elabLgtmDefCommand false false doc vis n ir xs ts rt body
   | `($[$doc:docComment]? @[lgtm, public_api] $[$vis:lgtmVis]? def $n:ident $[as $ir:str]?
         $[($xs:ident : $ts:lgtmTy)]* : $rt:lgtmTy := $body:lgtmExpr) =>
-      elabLgtmDefCommand true doc vis n ir xs ts rt body
+      elabLgtmDefCommand true false doc vis n ir xs ts rt body
+  | `($[$doc:docComment]? @[lgtm, private_api] $[$vis:lgtmVis]? def $n:ident $[as $ir:str]?
+        $[($xs:ident : $ts:lgtmTy)]* : $rt:lgtmTy := $body:lgtmExpr) =>
+      elabLgtmDefCommand false true doc vis n ir xs ts rt body
 
 /-- `@[lgtm, forward] def f (x : int) : int` says that `f` is declared further down, so that
 something written before it may call it.

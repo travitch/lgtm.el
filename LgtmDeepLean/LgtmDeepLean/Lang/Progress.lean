@@ -122,6 +122,10 @@ is no second operand for a value to make unreachable. -/
   /-- A string length is stuck in its operand or on an operand that is not a `string`. -/
   | stringLengthOperand : Stuck td env e → Stuck td env (.stringLength e)
   | stringLengthNotString : Eval td env e v → ¬v.IsString → Stuck td env (.stringLength e)
+  /-- A file name is stuck where a string length is. -/
+  | filePathFileNameOperand : Stuck td env e → Stuck td env (.filePathFileName e)
+  | filePathFileNameNotString :
+    Eval td env e v → ¬v.IsString → Stuck td env (.filePathFileName e)
   /-- A comparison is stuck in either operand — both are always evaluated, so neither rule mentions
 the other operand — or on a pair of values `Value.beq?` has no answer for.  That is a closure on
 either side, or two values that disagree about the type they carry, and `Ty.comparable` is the type
@@ -831,6 +835,11 @@ public theorem Eval.not_stuck {td : TypeDecls} {env : Env} {e : Expression} {v :
     cases hs with
     | stringLengthOperand h => exact ihe h
     | stringLengthNotString hev hn => obtain rfl := Eval.unique he hev; exact hn ⟨_, rfl⟩
+  | EFilePathFileName e he ihe =>
+    rintro hs
+    cases hs with
+    | filePathFileNameOperand h => exact ihe h
+    | filePathFileNameNotString hev hn => obtain rfl := Eval.unique he hev; exact hn ⟨_, rfl⟩
   | ENone ty => rintro hs; cases hs
   | ESome e he ihe =>
     rintro hs
@@ -1411,6 +1420,15 @@ public theorem Stuck.not_stringLength {td : TypeDecls} {env : Env} {e : Expressi
   cases h with
   | stringLengthOperand h => exact he h
   | stringLengthNotString hev hn => exact hn (hs _ hev)
+
+/-- A file name is not stuck where its operand is not stuck and produces `string`s. -/
+public theorem Stuck.not_filePathFileName {td : TypeDecls} {env : Env} {e : Expression}
+    (he : ¬Stuck td env e) (hs : ∀ v, Eval td env e v → v.IsString) :
+    ¬Stuck td env (.filePathFileName e) := by
+  rintro h
+  cases h with
+  | filePathFileNameOperand h => exact he h
+  | filePathFileNameNotString hev hn => exact hn (hs _ hev)
 
 /-- A match on an option whose empty case is an `unreachable` is not stuck where its scrutinee is not
 stuck, produces options, and leaves the other case not stuck under whatever it bound.

@@ -8,6 +8,7 @@ public import LgtmDeepLean.Model.CommentManager.Operations
 public import LgtmDeepLean.Model.Files.Operations
 public import LgtmDeepLean.Model.Interface.Operations
 public import LgtmDeepLean.Model.Location.Operations
+public import LgtmDeepLean.Model.Repositories.Operations
 
 /-! # The model as one program
 
@@ -49,9 +50,24 @@ written in.  Order means nothing to the type checker — every body is checked a
 globals, its own and those declared after it alike — but extraction preserves it, so it is the
 declaration order of the model and worth keeping stable. -/
 def modelProgram : Program where
-  structDecls := Model.Basic.structDecls ++ Model.CommentThreads.Helpers.structDecls ++ Model.Interface.Helpers.structDecls
+  structDecls := List.flatten [
+    Model.Basic.structDecls,
+    Model.CommentThreads.Helpers.structDecls,
+    Model.Repositories.Helpers.structDecls,
+    Model.Repositories.structDecls,
+    Model.Interface.Helpers.structDecls]
   inductiveDecls := Model.Basic.inductiveDecls
-  funcDecls := List.flatten [ Model.Basic.funcDecls, Model.CommentThreads.funcDecls, Model.CommentThreads.Helpers.funcDecls, Model.CommentManager.funcDecls, Model.Location.funcDecls, Model.Files.funcDecls, Model.Interface.funcDecls, Model.Interface.Helpers.funcDecls]
+  funcDecls := List.flatten [
+    Model.Basic.funcDecls,
+    Model.CommentThreads.funcDecls,
+    Model.CommentThreads.Helpers.funcDecls,
+    Model.CommentManager.funcDecls,
+    Model.Location.funcDecls,
+    Model.Files.funcDecls,
+    Model.Interface.funcDecls,
+    Model.Repositories.Helpers.funcDecls,
+    Model.Repositories.funcDecls,
+    Model.Interface.Helpers.funcDecls]
 
 /-- The tables a theorem about a call into the model is read against: the model's structs under the
 model's names, and the model's declarations under theirs.
@@ -130,6 +146,16 @@ structure Model.Declares (td : TypeDecls) (gs : Globals) : Prop extends Model.De
   previousCommentInThread : gs.lookup "CommentThreads.previousCommentInThread" =
     some CommentThreads.previousCommentInThread
   withFileSelection : gs.lookup "State.withFileSelection" = some State.withFileSelection
+  perRepositoryInfo : td.ss.lookup "PerRepositoryInfo" = some PerRepositoryInfo
+  repository : td.ss.lookup "Repository" = some Repository
+  repositoryErrors : td.ss.lookup "RepositoryErrors" = some RepositoryErrors
+  addCommitRef : gs.lookup "addCommitRef" = some addCommitRef
+  findCommitRepoIndex : gs.lookup "assignCommitsToRepositoryHistories.findCommitRepoIndex" =
+    some assignCommitsToRepositoryHistories.findCommitRepoIndex
+  lastIndex : gs.lookup "assignCommitsToRepositoryHistories.lastIndex" =
+    some assignCommitsToRepositoryHistories.lastIndex
+  assignCommitsToRepositoryHistories : gs.lookup "assignCommitsToRepositoryHistories" =
+    some assignCommitsToRepositoryHistories
 
 /-- Prove the relationship between Lean-level declarations and
 the names they are referenced by in the model. -/
@@ -138,6 +164,6 @@ theorem Model.declares_modelProgram :
   ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
     rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
     rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-    rfl, rfl, rfl, rfl, rfl, rfl⟩
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end

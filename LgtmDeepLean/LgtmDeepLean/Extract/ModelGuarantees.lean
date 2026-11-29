@@ -8,6 +8,7 @@ import LgtmDeepLean.Model.CommentThreads.Properties.Nodup
 import LgtmDeepLean.Model.CommentThreads.Properties.Sorted
 import LgtmDeepLean.Model.Interface.Properties
 import LgtmDeepLean.Model.Location.Properties
+import LgtmDeepLean.Model.Repositories.Properties
 
 /-! # The model's guarantees
 

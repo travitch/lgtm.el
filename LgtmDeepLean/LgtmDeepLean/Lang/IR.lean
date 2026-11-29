@@ -225,6 +225,12 @@ forms differ on. -/
   > String.length : string → int
   -/
   | stringLength : Expression → Expression
+  /-- The final component of a POSIX path held in a string: what follows its last `/` (all of it if
+  there is none), or nothing where that is empty, `.` or `..`.  See `String.posixFileName`.
+
+  > FilePath.fileName : string → option string
+  -/
+  | filePathFileName : Expression → Expression
   /-- Create a new instance of the struct with the given name, binding each
     field to the given values. All fields must be initialized. -/
   | structNew : String → List (FieldName × Expression) → Expression
@@ -446,6 +452,8 @@ public structure FuncDecl where
   resultType : Ty
   /-- Part of the public API of the extracted code (`@[lgtm, public_api]`). -/
   isPublic : Bool := false
+  /-- Not public, but an extraction root all the same (`@[lgtm, private_api]`). -/
+  isExported : Bool := false
 
 /-- A whole program.
 

@@ -199,6 +199,11 @@ settles the answer. -/
   |
   EStringLength (e : Expression) :
     Eval td env e (.string s) → Eval td env (.stringLength e) (.int (s.length : Int))
+  /-- A path's file name is `String.posixFileName` of the string, as an option of strings. -/
+  |
+  EFilePathFileName (e : Expression) :
+    Eval td env e (.string s) →
+      Eval td env (.filePathFileName e) (.option (s.posixFileName.map .string))
   /-- An empty option evaluates to the empty value, and its annotation goes nowhere: a value carries no
 type, so what the annotation is for is `Expression.infer` alone — exactly as `ENil` drops `lnil`'s. -/
   | ENone (ty : Ty) : Eval td env (.optionNone ty) (.option none)
@@ -836,6 +841,13 @@ the equation it stands in. -/
   cases h with
   | EStringLength _ he => exact ⟨_, he, rfl⟩
 
+/-- A file name inverted: the string its operand produced, and its file name. -/
+@[grind →] public theorem Eval.filePathFileName_inv {td : TypeDecls} {env : Env} {e : Expression}
+    {v : Value} (h : Eval td env (.filePathFileName e) v) :
+    ∃ s, Eval td env e (.string s) ∧ v = .option (s.posixFileName.map .string) := by
+  cases h with
+  | EFilePathFileName _ he => exact ⟨_, he, rfl⟩
+
 /-- A filter inverted: the list, the predicate's answer at every element, and the value as the
 filtering of the one by the other.
 
@@ -967,7 +979,7 @@ constructor rather than passing one through. -/
     some .int
   | .stringLit _ => some .string
   | .optionNone _ | .optionSome _ | .listIndex .. | .listFindIndex .. | .hashmapGet ..
-      | .arrayIndex .. =>
+      | .arrayIndex .. | .filePathFileName _ =>
     some .option
   | .exceptOk .. | .exceptError .. => some .except
   | .lnil _ | .lcons .. | .listFilter .. | .listMap .. | .listFlatMap .. | .listReverse _ |
@@ -1371,6 +1383,11 @@ public theorem Eval.hasType {td : TypeDecls} {env : Env} {ctx : Context} {e : Ex
     -- The value and the type are two lists of the same length, so the value at the index and the
     -- type at it are a pair the tuple's own `Value.HasType` already speaks for.
     exact htys _ (List.mem_zip_of_getElem? hget hi)
+  | @EFilePathFileName _ s e _ _ =>
+    obtain ⟨-, rfl⟩ := Expression.infer_filePathFileName_eq_some.mp ht
+    cases s.posixFileName with
+    | none => exact .optionNone
+    | some n => exact .optionSome (.string n)
   | _ => grind [Value.HasType]
 
 /-- `Apply d gs args v`: calling `d` with `args` among the globals `gs` returns `v`.

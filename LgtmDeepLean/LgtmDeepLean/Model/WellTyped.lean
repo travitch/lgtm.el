@@ -34,6 +34,8 @@ message where nothing goes wrong. -/
 
 public section
 
+-- The checker's reduction over the whole model runs deeper than the default limit.
+set_option maxRecDepth 1024 in
 /-- The model checks: every declaration type checks under the tables they are all checked against,
 no structure declares a field twice, and no inductive declares a constructor twice.
 

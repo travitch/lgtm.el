@@ -325,6 +325,11 @@ public theorem stringLength {td : TypeDecls} {env : Env} {e : Expression} {s : S
     (he : Yields td env e (.string s)) : Yields td env (.stringLength e) (.int (s.length : Int)) :=
   Eval.EStringLength _ he
 
+public theorem filePathFileName {td : TypeDecls} {env : Env} {e : Expression} {s : String}
+    (he : Yields td env e (.string s)) :
+    Yields td env (.filePathFileName e) (.option (s.posixFileName.map .string)) :=
+  Eval.EFilePathFileName _ he
+
 /-- An index, with the element the position holds as the hypothesis rather than the option
 `Value.index?` answered with.
 
@@ -447,6 +452,22 @@ public theorem listSortBy {td : TypeDecls} {env : Env} {e f : Expression} {vs : 
 A call to a name the environment binds to a closure, and a call to a name the globals declare.  Both
 take the arguments as a `YieldsAll`, so the lengths and the one evaluation per argument come
 together; the second is `FuncDecl.eval_app_of_apply` with that premise in place of the zip. -/
+
+public theorem tupleGet {td : TypeDecls} {env : Env} {e : Expression} {vs : List Value} {i : Nat}
+    {v : Value} (h : Yields td env e (.tuple vs)) (hi : vs[i]? = some v) :
+    Yields td env (.tupleGet e i) v := Eval.ETupleGet _ _ h hi
+
+public theorem hashmapToList {td : TypeDecls} {env : Env} {m : Expression} {kvs : KeyValues}
+    (h : Yields td env m (.hashmap kvs)) :
+    Yields td env (.hashmapToList m) (.list (kvs.map fun p => .tuple [p.1, p.2])) :=
+  Eval.EHashmapToList _ h
+
+public theorem boolAnd {td : TypeDecls} {env : Env} {l r : Expression} {b₁ b₂ : Bool}
+    (hl : Yields td env l (.bool b₁)) (hr : b₁ = true → Yields td env r (.bool b₂)) :
+    Yields td env (.boolAnd l r) (.bool (b₁ && b₂)) := by
+  cases b₁ with
+  | false => exact Eval.EBoolAndFalse _ _ hl
+  | true => exact Eval.EBoolAndTrue _ _ hl (hr rfl)
 
 public theorem app_closure {td : TypeDecls} {env cenv : Env} {x : String} {ps : Context}
     {fbody : Expression} {args : List Expression} {vs : List Value} {v : Value}
@@ -647,6 +668,7 @@ macro_rules
       | apply Eval.Yields.max
       | apply Eval.Yields.listLength
       | apply Eval.Yields.stringLength
+      | apply Eval.Yields.filePathFileName
       | apply Eval.Yields.listIndex
       | apply Eval.Yields.arrayIndex
       | apply Eval.Yields.arrayToList

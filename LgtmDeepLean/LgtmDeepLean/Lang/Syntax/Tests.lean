@@ -601,6 +601,14 @@ example : [lgtm| String.length("hi")] = Expression.stringLength (.stringLit "hi"
 example : [lgtm| String.length(s) + 1] = Expression.plus (.stringLength (.varRef "s")) (.intLit 1) :=
   rfl
 
+-- `FilePath.fileName` likewise.
+example : [lgtm| FilePath.fileName(s)] = Expression.filePathFileName (.varRef "s") :=
+  rfl
+
+example :
+    [lgtm| FilePath.fileName("a/b")] = Expression.filePathFileName (.stringLit "a/b") :=
+  rfl
+
 -- `length` is no keyword, so the name is an ordinary variable, which `var` reaches as it reaches
 -- any other.
 example : [lgtm| var"length"] = Expression.varRef "length" :=
@@ -840,6 +848,11 @@ example :
 #guard_msgs (error) in
 @[lgtm] def chkStringLengthArity(s : string) : int :=
   String.length(s, s)
+
+/-- error: 'FilePath.fileName' takes 1 argument(s), but 2 are given here -/
+#guard_msgs (error) in
+@[lgtm] def chkFileNameArity(s : string) : option string :=
+  FilePath.fileName(s, s)
 
 /-- Whether `xs` is empty or is `ys`: the shortest declaration the two boolean operators are in,
 and the one place their being looser than `==` is what keeps a comparison on either side
@@ -3397,3 +3410,36 @@ run_cmd do
 -- A public declaration is called like any other.
 #guard_msgs (error) in
 @[lgtm] def callsPub(n : int) : int := pubF(n)
+
+/-! ## `@[lgtm, private_api]`
+
+`@[lgtm] def` with `isExported` set and `isPublic` not; without it the flag is `false`. -/
+
+@[lgtm, private_api] def expF(n : int) : int := n + 1
+
+/-- Documented. -/
+@[lgtm, private_api] private def expPrivF as "exp-private-f"(n : int) : int := expF(n)
+
+#guard expF.isExported && !expF.isPublic
+#guard expF.name == "expF"
+#guard expPrivF.isExported && expPrivF.name == "exp-private-f" && expPrivF.docstring == "Documented."
+#guard !pubF.isExported
+#guard !chkFine.isExported
+
+example :
+    expF =
+      { docstring := ""
+        name := "expF"
+        parameters := [("n", .int)]
+        body := .plus (.varRef "n") (.intLit 1)
+        resultType := .int
+        isExported := true } :=
+  rfl
+
+-- The scope entry carries the flag too.
+run_cmd do
+  let s ← getLgtmScope
+  for n in ["expF", "exp-private-f"] do
+    match (s.find? n).map LgtmEntry.decl with
+    | some (.fn d) => unless d.isExported && !d.isPublic do throwError "{n} is not exported"
+    | _ => throwError "{n} is missing from the scope"

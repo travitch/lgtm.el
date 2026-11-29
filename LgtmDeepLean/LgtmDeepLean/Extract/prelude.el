@@ -83,6 +83,20 @@ P is not called on the elements after that one."
         (setq lst (cdr lst))))
     (if found idx nil)))
 
+;;; Paths
+
+(defun lgtm--file-path-file-name (s)
+  "Return the final component of the POSIX path S, or nil.
+That is the part of S after its last \"/\" (all of S if it has none), and
+nil when that part is \"\", \".\" or \"..\".  Only \"/\" separates, on every
+platform, and no file name handler is consulted, unlike
+`file-name-nondirectory'."
+  (let ((i (length s)))
+    (while (and (> i 0) (/= (aref s (1- i)) ?/))
+      (setq i (1- i)))
+    (let ((name (substring s i)))
+      (if (member name '("" "." "..")) nil name))))
+
 ;;; Sorting
 ;;
 ;; An exact port of Lean's `List.mergeSort': the list is split after its

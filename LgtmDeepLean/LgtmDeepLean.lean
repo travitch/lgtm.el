@@ -48,5 +48,9 @@ public import LgtmDeepLean.Model.Interface.Properties
 public import LgtmDeepLean.Model.Location.Operations
 public import LgtmDeepLean.Model.Location.Properties
 public import LgtmDeepLean.Model.Program
+public import LgtmDeepLean.Model.Repositories.Helpers
+public import LgtmDeepLean.Model.Repositories.Lemmas
+public import LgtmDeepLean.Model.Repositories.Operations
+public import LgtmDeepLean.Model.Repositories.Properties
 import LgtmDeepLean.Model.Tests
 public import LgtmDeepLean.Model.WellTyped

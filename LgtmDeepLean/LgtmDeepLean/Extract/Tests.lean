@@ -100,6 +100,7 @@ private def exErr (ctx : Context) (e : Expression) : String :=
 #guard ex [("a", .array (.list .int))] (.arrayIndex (.varRef "a") (.intLit 0)) ==
   "(lgtm--array-index a 0)"
 #guard ex [("a", .array .int)] (.arrayToList (.varRef "a")) == "(append a nil)"
+#guard ex [("s", .string)] (.filePathFileName (.varRef "s")) == "(lgtm--file-path-file-name s)"
 #guard ex [("l", .list .int)] (.arrayFromList (.varRef "l")) == "(vconcat l)"
 
 -- `Eval` evaluates the list before the function; `mapcar` the other way round.
@@ -176,6 +177,11 @@ private def defuns (opts : ExtractOptions) (p : Program) : Option (List String) 
 #guard defuns {} topoProg == some []
 #guard defuns { unreachableAsError := true } { topoProg with funcDecls := topoProg.funcDecls.map fun d =>
     { d with isPublic := d.name == "a" } } == some ["lgtm--b", "lgtm--c", "lgtm-a"]
+-- An exported function is a root that keeps its internal name.
+#guard extractionRoots { topoProg with funcDecls := topoProg.funcDecls.map fun d =>
+    { d with isPublic := d.name == "a", isExported := d.name == "d" } } == ["a", "d"]
+#guard defuns {} { topoProg with funcDecls := topoProg.funcDecls.map fun d =>
+    { d with isExported := d.name == "c" } } == some ["lgtm--b", "lgtm--c"]
 #guard match extractProgram { allRoots := true } []
     { funcDecls := [fd "fooBar" (.intLit 1), fd "foo_bar" (.intLit 2)] } with
   | .ok _ => false
@@ -306,6 +312,11 @@ private def checkErr (g : Guarantees) (p : Program) (opts : ExtractOptions := {}
 #guard checkErr [] { funcDecls := [unwrapper "helper"] } { allRoots := true } ==
   "the guarantee checks failed:\n  'helper' contains `unreachable` but is not \
     covered: it has no progress or result theorem and it is an extraction root"
+-- So must an exported one, which needs nothing more.
+#guard checkErr [] { funcDecls := [{ unwrapper "helper" with isExported := true }] } ==
+  "the guarantee checks failed:\n  'helper' contains `unreachable` but is not \
+    covered: it has no progress or result theorem and it is an extraction root"
+#guard checkErr [] { funcDecls := [{ caller "helper" "helper" with isExported := true }] } == "ok"
 -- Called by something not covered.
 #guard checkErr [guarded "api"] { funcDecls := [unwrapper "helper", caller "api" "helper" true,
     caller "other" "helper", caller "api2" "other" true] } ==

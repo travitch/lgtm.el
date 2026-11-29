@@ -246,6 +246,12 @@ def monomorphic : TB Unit := do
     (.tupleNew ([("", 0), ("a\"b\\c", 0), ("é λ", 0), ("line\nbreak", 0), ("tab\t", 0),
       ("it's `q'", 0)].map fun (s, _) => .stringLit s))
   add f "stringLength" 0 [("s", .string)] (.stringLength (v "s"))
+  -- Paths built from components that hit every case, including `\` and `~`, which only `/` splits.
+  add f "filePathFileName" 0 [("s", .string)] (.filePathFileName (v "s")) (some do
+    let n ← Gen.nat 0 4
+    let parts ← Gen.listOf n (Gen.pick ["", ".", "..", "a", "b.txt", ".x", "...", "é λ", "a\\b",
+      "~", "c:"])
+    return [.string ("/".intercalate parts)])
   add f "tupleEmpty" 0 [] (.tupleNew [])
   -- Comparisons and sort keys at the types where boxing matters.
   let ords : List Ty := [.option .int, .option (.list .int), .option (.option .int),

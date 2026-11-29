@@ -570,6 +570,12 @@ public theorem Expression.run_sound :
     split at h
     · simp only [pure_eq_ok] at h; subst h; exact .EStringLength e (ih he)
     · simp at h
+  | filePathFileName e =>
+    simp only [Expression.run, bind_eq_ok] at h
+    obtain ⟨w, he, h⟩ := h
+    split at h
+    · simp only [pure_eq_ok] at h; subst h; exact .EFilePathFileName e (ih he)
+    · simp at h
   | structNew name fes =>
     simp only [Expression.run, bind_eq_ok, pure_eq_ok] at h
     obtain ⟨fvs, hfvs, rfl⟩ := h

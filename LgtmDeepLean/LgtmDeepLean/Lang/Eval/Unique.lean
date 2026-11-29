@@ -282,6 +282,11 @@ public theorem Eval.unique {td : TypeDecls} {env : Env} {e : Expression} {v w : 
     | EStringLength _ he' =>
       obtain rfl := Value.string.inj (ihe he')
       rfl
+  | EFilePathFileName e he ihe =>
+    cases h₂ with
+    | EFilePathFileName _ he' =>
+      obtain rfl := Value.string.inj (ihe he')
+      rfl
   | ENone ty => cases h₂; rfl
   | ESome e he ihe =>
     cases h₂ with

@@ -277,6 +277,9 @@ open Interp in
     | .stringLength e => do
       let .string s ← ev env e | throw .stuck
       pure (.int (s.length : Int))
+    | .filePathFileName e => do
+      let .string s ← ev env e | throw .stuck
+      pure (.option (s.posixFileName.map .string))
     | .structNew name fes => do
       let fvs ← mapSnd (fun p => ev env p.2) fes
       pure (.struct name fvs)
