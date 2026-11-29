@@ -489,6 +489,20 @@ empty list makes no calls and hands back the initial accumulator. -/
       (∀ p ∈ List.foldSteps a vs accs,
         Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [p.1.1, p.1.2]) body p.2) →
       accs.getLastD a = v → Eval td env (.listFoldl e i f) v
+  /-- An array index evaluates the array and the position and reads the element there, if any:
+`EListIndex` over an array. -/
+  |
+  EArrayIndex (a i : Expression) :
+    Eval td env a (.array vs) →
+      Eval td env i (.int n) → Eval td env (.arrayIndex a i) (.option (Value.arrayIndex? vs n))
+  /-- Converting an array to a list keeps its elements in order. -/
+  |
+  EArrayToList (a : Expression) :
+    Eval td env a (.array vs) → Eval td env (.arrayToList a) (.list vs.toList)
+  /-- Converting a list to an array keeps its elements in order. -/
+  |
+  EArrayFromList (l : Expression) :
+    Eval td env l (.list vs) → Eval td env (.arrayFromList l) (.array vs.toArray)
   /-- The empty hashmap, binding nothing.  Its two annotations go nowhere, for the reason `ENil` drops
 `lnil`'s and `ENone` drops `optionNone`'s: a value carries no type, so what they are for is
 `Expression.infer` alone. -/
@@ -795,6 +809,26 @@ the equation it stands in. -/
   cases h with
   | EListLength _ he => exact ⟨_, he, rfl⟩
 
+/-- An array index inverted: the array, the position, and what `Value.arrayIndex?` read there. -/
+@[grind →] public theorem Eval.arrayIndex_inv {td : TypeDecls} {env : Env} {a i : Expression}
+    {v : Value} (h : Eval td env (.arrayIndex a i) v) :
+    ∃ vs n, Eval td env a (.array vs) ∧ Eval td env i (.int n) ∧
+      v = .option (Value.arrayIndex? vs n) := by
+  cases h with
+  | EArrayIndex _ _ ha hi => exact ⟨_, _, ha, hi, rfl⟩
+
+@[grind →] public theorem Eval.arrayToList_inv {td : TypeDecls} {env : Env} {a : Expression}
+    {v : Value} (h : Eval td env (.arrayToList a) v) :
+    ∃ vs, Eval td env a (.array vs) ∧ v = .list vs.toList := by
+  cases h with
+  | EArrayToList _ ha => exact ⟨_, ha, rfl⟩
+
+@[grind →] public theorem Eval.arrayFromList_inv {td : TypeDecls} {env : Env} {l : Expression}
+    {v : Value} (h : Eval td env (.arrayFromList l) v) :
+    ∃ vs, Eval td env l (.list vs) ∧ v = .array vs.toArray := by
+  cases h with
+  | EArrayFromList _ hl => exact ⟨_, hl, rfl⟩
+
 /-- A string length inverted: the string its operand produced, and its length. -/
 @[grind →] public theorem Eval.stringLength_inv {td : TypeDecls} {env : Env} {e : Expression}
     {v : Value} (h : Eval td env (.stringLength e) v) :
@@ -932,11 +966,13 @@ constructor rather than passing one through. -/
   | .intLit _ | .plus .. | .minus .. | .min .. | .max .. | .listLength _ | .stringLength _ =>
     some .int
   | .stringLit _ => some .string
-  | .optionNone _ | .optionSome _ | .listIndex .. | .listFindIndex .. | .hashmapGet .. =>
+  | .optionNone _ | .optionSome _ | .listIndex .. | .listFindIndex .. | .hashmapGet ..
+      | .arrayIndex .. =>
     some .option
   | .exceptOk .. | .exceptError .. => some .except
   | .lnil _ | .lcons .. | .listFilter .. | .listMap .. | .listFlatMap .. | .listReverse _ |
-      .listSortOn .. | .listSortBy .. | .hashmapToList _ => some .list
+      .listSortOn .. | .listSortBy .. | .hashmapToList _ | .arrayToList _ => some .list
+  | .arrayFromList _ => some .array
   | .hashmapEmpty .. | .hashmapPut .. | .hashmapMap .. => some .hashmap
   | .tupleNew _ => some .tuple
   | .structNew .. | .structUpdate .. => some .struct
@@ -1250,6 +1286,24 @@ public theorem Eval.hasType {td : TypeDecls} {env : Env} {ctx : Context} {e : Ex
     subst hr hlast
     exact List.foldSteps_induct (P := (Value.HasType td · t)) hlen (ihi henv hi) fun p hp _ =>
       ihev p hp (Env.hasType_extend (hat p hp) hcenv) (by simpa using hbodyty)
+  | EArrayIndex a i _ _ iha
+    _ =>
+    obtain ⟨t', ha, -, rfl⟩ := Expression.infer_arrayIndex_eq_some.mp ht
+    cases iha henv ha with
+    | array hall =>
+      cases hidx : Value.arrayIndex? _ _ with
+      | none => exact .optionNone
+      | some w => exact .optionSome (hall w (Value.mem_of_arrayIndex? hidx))
+  | EArrayToList a _
+    iha =>
+    obtain ⟨t', ha, rfl⟩ := Expression.infer_arrayToList_eq_some.mp ht
+    cases iha henv ha with
+    | array hall => exact .list hall
+  | EArrayFromList l _
+    ihl =>
+    obtain ⟨t', hl, rfl⟩ := Expression.infer_arrayFromList_eq_some.mp ht
+    cases ihl henv hl with
+    | list hall => exact .array (by simpa using hall)
   | EHashmapPut m k v _ _ _ herase ihm ihk
     ihv =>
     obtain ⟨kt, vt, hm, hk, hv, -, rfl⟩ := Expression.infer_hashmapPut_eq_some.mp ht

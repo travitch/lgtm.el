@@ -1191,6 +1191,25 @@ example (v : Value) : ¬Eval {} ∅ [lgtm| [1 : int]["a"]] v := by
   cases h with
   | EListIndex _ _ _ hi => cases hi
 
+-- Arrays: built from a list, indexed like one, and read back into one.
+example : Eval {} ∅ [lgtm| Array.fromList([1, 2 : int])[1]] (.option (some (.int 2))) :=
+  .EArrayIndex _ _ (.EArrayFromList _ (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))))
+    (.EIntLit 1)
+
+example : Eval {} ∅ [lgtm| Array.fromList([1, 2 : int])[2]] (.option none) :=
+  .EArrayIndex _ _ (.EArrayFromList _ (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))))
+    (.EIntLit 2)
+
+example :
+    Eval {} ∅ [lgtm| Array.toList(Array.fromList([1, 2 : int]))] (.list [.int 1, .int 2]) :=
+  .EArrayToList _ (.EArrayFromList _ (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))))
+
+-- A list is not an array, so converting one as if it were is stuck.
+example (v : Value) : ¬Eval {} ∅ [lgtm| Array.toList([1 : int])] v := by
+  intro h
+  cases h with
+  | EArrayToList _ ha => cases ha
+
 /-- The element of `xs` at `i`, and zero where there is none: the two halves of an index, which is
 what an option result is for.  `getOr` over a hashmap further down is the same declaration written
 in the same brackets, and the type of what is indexed is the whole of what tells them apart. -/

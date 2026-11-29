@@ -95,6 +95,12 @@ private def exErr (ctx : Context) (e : Expression) : String :=
   "(lgtm--list-index l 0)"
 #guard ex [("l", .list .int)] (.listIndex (.varRef "l") (.intLit 0)) ==
   "(car (lgtm--list-index l 0))"
+#guard ex [("a", .array .int)] (.arrayIndex (.varRef "a") (.intLit 0)) ==
+  "(car (lgtm--array-index a 0))"
+#guard ex [("a", .array (.list .int))] (.arrayIndex (.varRef "a") (.intLit 0)) ==
+  "(lgtm--array-index a 0)"
+#guard ex [("a", .array .int)] (.arrayToList (.varRef "a")) == "(append a nil)"
+#guard ex [("l", .list .int)] (.arrayFromList (.varRef "l")) == "(vconcat l)"
 
 -- `Eval` evaluates the list before the function; `mapcar` the other way round.
 #guard ex [("mk", .fn [] (.fn [.int] .int))]

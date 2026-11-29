@@ -84,6 +84,18 @@ def intsV (is : List Int) : Value := .list (is.map .int)
 #guard (run (.listReverse (ints [1, 2, 3]))).is (intsV [3, 2, 1])
 #guard (run (.listIndex (ints [1, 2, 3]) (int 1))).is (.option (some (.int 2)))
 #guard (run (.listIndex (ints [1, 2, 3]) (int 5))).is (.option none)
+
+/-! ## Arrays -/
+
+#guard (run (.arrayFromList (ints [1, 2, 3]))).is (.array #[.int 1, .int 2, .int 3])
+#guard (run (.arrayToList (.arrayFromList (ints [1, 2, 3])))).is (intsV [1, 2, 3])
+#guard (run (.arrayIndex (.arrayFromList (ints [1, 2, 3])) (int 2))).is (.option (some (.int 3)))
+#guard (run (.arrayIndex (.arrayFromList (ints [1, 2, 3])) (int 3))).is (.option none)
+#guard (run (.arrayIndex (.arrayFromList (ints [1, 2, 3])) (int (-1)))).is (.option none)
+#guard (run (.equals (.arrayFromList (ints [1, 2])) (.arrayFromList (ints [1, 2])))).is (.bool true)
+#guard (run (.equals (.arrayFromList (ints [1, 2])) (.arrayFromList (ints [2])))).is (.bool false)
+#guard (run (.arrayToList (ints [1]))).isStuck
+#guard (run (.arrayFromList (.arrayFromList (ints [1])))).isStuck
 #guard (run (.listMatch (ints [1, 2]) (int 0) "h" "t" (.listLength (.varRef "t")))).is (.int 1)
 #guard (run (.listMap (ints [1, 2]) (.lam [("n", .int)] (.plus (.varRef "n") (int 10))))).is
   (intsV [11, 12])

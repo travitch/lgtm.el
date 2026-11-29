@@ -216,7 +216,7 @@ def formatDocstring (fallback : String) (params : List (String × String)) (doc 
 partial def _root_.Ty.mentionsBoxedOption : Ty → Bool
   | .option t => t.optionBoxed || t.mentionsBoxedOption
   | .except a b | .hashmap a b => a.mentionsBoxedOption || b.mentionsBoxedOption
-  | .list t => t.mentionsBoxedOption
+  | .list t | .array t => t.mentionsBoxedOption
   | .tuple ts => ts.any Ty.mentionsBoxedOption
   | .fn ps r => ps.any Ty.mentionsBoxedOption || r.mentionsBoxedOption
   | _ => false

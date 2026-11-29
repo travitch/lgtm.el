@@ -27,6 +27,7 @@ partial def Ty.desc (td : TypeDecls) : Ty → Except String SExpr
   | .option t => do
     return .list [.atom "option", .atom (if t.optionBoxed then "t" else "nil"), ← Ty.desc td t]
   | .list t => do return .list [.atom "list", ← Ty.desc td t]
+  | .array t => do return .list [.atom "array", ← Ty.desc td t]
   | .tuple ts => do return .list (.atom "tuple" :: (← ts.mapM (Ty.desc td)))
   | .hashmap k v => do return .list [.atom "hashmap", ← Ty.desc td k, ← Ty.desc td v]
   | .except e a => do return .list [.atom "except", ← Ty.desc td e, ← Ty.desc td a]

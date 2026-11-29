@@ -299,6 +299,34 @@ private def ctx : Context :=
 
 #guard (Expression.listIndex (.varRef "n") (.intLit 0)).infer types ctx == none
 
+-- Arrays: built from and read back into lists, and indexed like a list.
+#guard (Expression.arrayFromList (.varRef "xs")).infer types ctx == some (.array .int)
+
+#guard (Expression.arrayToList (.arrayFromList (.varRef "xs"))).infer types ctx == some (.list .int)
+
+#guard
+  (Expression.arrayIndex (.arrayFromList (.varRef "xs")) (.intLit 0)).infer types ctx ==
+    some (.option .int)
+
+#guard (Expression.arrayFromList (.arrayFromList (.varRef "xs"))).infer types ctx == none
+
+#guard (Expression.arrayToList (.varRef "xs")).infer types ctx == none
+
+#guard (Expression.arrayIndex (.varRef "xs") (.intLit 0)).infer types ctx == none
+
+#guard
+  (Expression.arrayIndex (.arrayFromList (.varRef "xs")) (.stringLit "0")).infer types ctx == none
+
+-- Comparable when the elements are, and never ordered.
+#guard
+  (Expression.equals (.arrayFromList (.varRef "xs")) (.arrayFromList (.lnil .int))).infer types
+      ctx ==
+    some .bool
+
+#guard
+  (Expression.lt (.arrayFromList (.varRef "xs")) (.arrayFromList (.lnil .int))).infer types ctx ==
+    none
+
 #guard (Expression.listIndex (.varRef "f") (.intLit 0)).infer types ctx == none
 
 #guard (Expression.listIndex (.varRef "tu") (.intLit 0)).infer types ctx == none

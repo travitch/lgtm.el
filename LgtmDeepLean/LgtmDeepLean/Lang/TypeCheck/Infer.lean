@@ -730,6 +730,23 @@ comes out of a nest of forms names the innermost expression that nothing could b
       | .error m => .error m
     | .ok t => .error s!"`foldl` needs a list, but its first operand has type {t}"
     | .error m => .error m
+  | .arrayIndex a i =>
+    match a.inferE td ctx with
+    | .ok (.array t) => do
+      (i.inferE td ctx).expect .int "the index given to an array index"
+      .ok (.option t)
+    | .ok t => .error s!"an array index needs an array, but what is indexed here has type {t}"
+    | .error m => .error m
+  | .arrayToList a =>
+    match a.inferE td ctx with
+    | .ok (.array t) => .ok (.list t)
+    | .ok t => .error s!"`Array.toList` needs an array, but its operand has type {t}"
+    | .error m => .error m
+  | .arrayFromList l =>
+    match l.inferE td ctx with
+    | .ok (.list t) => .ok (.array t)
+    | .ok t => .error s!"`Array.fromList` needs a list, but its operand has type {t}"
+    | .error m => .error m
   | .hashmapEmpty kt vt =>
     if Ty.comparable td kt then .ok (.hashmap kt vt) else .error (Ty.keyProblem kt)
   | .hashmapPut m k v =>
@@ -1535,6 +1552,36 @@ public theorem Expression.infer_hashmapToList_eq_some {td : TypeDecls} {ctx : Co
           Ty.comparable td kt = true ∧ t = .list (.tuple [kt, vt]) := by
   simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
   split <;> simp_all <;> grind
+
+/-- An `arrayIndex` is typeable when its first operand is an array and its second an `int`, and then
+it is an option of the element type: `listIndex`'s rule over an array. -/
+@[simp, grind =]
+public theorem Expression.infer_arrayIndex_eq_some {td : TypeDecls} {ctx : Context}
+    {a i : Expression} {t : Ty} :
+    (Expression.arrayIndex a i).infer td ctx = some t ↔
+      ∃ t', a.infer td ctx = some (.array t') ∧ i.infer td ctx = some .int ∧ t = .option t' := by
+  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
+  split <;> simp_all <;> grind
+
+/-- An `arrayToList` is typeable when its operand is an array, and then it is a list of the same
+element type. -/
+@[simp, grind =]
+public theorem Expression.infer_arrayToList_eq_some {td : TypeDecls} {ctx : Context}
+    {a : Expression} {t : Ty} :
+    (Expression.arrayToList a).infer td ctx = some t ↔
+      ∃ t', a.infer td ctx = some (.array t') ∧ t = .list t' := by
+  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
+  split <;> grind
+
+/-- An `arrayFromList` is typeable when its operand is a list, and then it is an array of the same
+element type. -/
+@[simp, grind =]
+public theorem Expression.infer_arrayFromList_eq_some {td : TypeDecls} {ctx : Context}
+    {l : Expression} {t : Ty} :
+    (Expression.arrayFromList l).infer td ctx = some t ↔
+      ∃ t', l.infer td ctx = some (.list t') ∧ t = .array t' := by
+  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
+  split <;> grind
 
 /-! The two tuple forms.  Neither asks for anything the expression does not carry: a tuple type
 holds the types it relates, so there is no declaration to resolve the way the struct and inductive

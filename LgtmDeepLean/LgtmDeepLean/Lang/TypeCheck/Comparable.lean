@@ -57,6 +57,7 @@ canonical form for hashmap values would lift. -/
   | .option t => Ty.comparableWith sOk iOk t
   | .except e t => Ty.comparableWith sOk iOk e && Ty.comparableWith sOk iOk t
   | .list t => Ty.comparableWith sOk iOk t
+  | .array t => Ty.comparableWith sOk iOk t
   | .tuple ts => Ty.comparableWithList sOk iOk ts
   | .struct name => sOk name
   | .ind name => iOk name
@@ -135,6 +136,10 @@ the association list a hashmap value is that has no canonical form, not the type
 @[simp, grind =] public theorem Ty.comparable_list {td : TypeDecls} {t : Ty} :
     Ty.comparable td (.list t) = Ty.comparable td t := rfl
 
+/-- And an array exactly when its elements are, as a list is. -/
+@[simp, grind =] public theorem Ty.comparable_array {td : TypeDecls} {t : Ty} :
+    Ty.comparable td (.array t) = Ty.comparable td t := rfl
+
 /-- And an option exactly when the type it holds is, for the same reason: the only value of one that
 a comparison has anything to look at is the value it holds. -/
 @[simp, grind =] public theorem Ty.comparable_option {td : TypeDecls} {t : Ty} :
@@ -191,7 +196,7 @@ turned down for a reason of its own: see `Ty.orderable_except`. -/
   | .option t => Ty.orderable t
   | .list t => Ty.orderable t
   | .tuple ts => Ty.orderableList ts
-  | .bool | .fn _ _ | .hashmap _ _ | .except _ _ | .struct _ | .ind _ => false
+  | .bool | .fn _ _ | .hashmap _ _ | .except _ _ | .array _ | .struct _ | .ind _ => false
 
 /-- The same question of every type in a list: the types a `tuple` holds, each of which a
 lexicographic comparison may have to reach before it has an answer.
@@ -235,6 +240,10 @@ unrelated types — so neither "an error comes first" nor the reverse is an orde
 suggests, and Lean's own `Except` is given no `Ord` either. -/
 @[simp, grind =] public theorem Ty.orderable_except {e t : Ty} :
     Ty.orderable (.except e t) = false := rfl
+
+/-- An array is not ordered: convert it to a list to compare it lexicographically. -/
+@[simp, grind =] public theorem Ty.orderable_array {t : Ty} :
+    Ty.orderable (.array t) = false := rfl
 
 /-- A declared type is turned down whatever it declares, which is where this parts company with
 `Ty.comparable`: there is no walk over the declarations, because no ordering is being claimed for

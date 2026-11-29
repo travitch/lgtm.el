@@ -1976,6 +1976,52 @@ example : [lgtm| xs[0]] = Expression.hashmapGet (.varRef "xs") (.intLit 0) :=
 example : [lgtm| xs[i]] = Expression.hashmapGet (.varRef "xs") (.varRef "i") :=
   rfl
 
+-- Arrays: the type, the two conversions, and the brackets over an operand inferred to be an array.
+example : [lgtm_ty| array int] = Ty.array .int :=
+  rfl
+
+example : [lgtm_ty| array list string] = Ty.array (.list .string) :=
+  rfl
+
+example : [lgtm_ty| list array int] = Ty.list (.array .int) :=
+  rfl
+
+example : [lgtm| Array.fromList(xs)] = Expression.arrayFromList (.varRef "xs") :=
+  rfl
+
+example : [lgtm| Array.toList(a)] = Expression.arrayToList (.varRef "a") :=
+  rfl
+
+example :
+    [lgtm| Array.toList(Array.fromList([1, 2 : int]))] =
+      Expression.arrayToList (.arrayFromList (.lcons (.intLit 1) (.lcons (.intLit 2) (.lnil .int)))) :=
+  rfl
+
+example :
+    [lgtm| Array.fromList([1, 2 : int])[0]] =
+      Expression.arrayIndex (.arrayFromList (.lcons (.intLit 1) (.lcons (.intLit 2) (.lnil .int))))
+        (.intLit 0) :=
+  rfl
+
+/-- The element of `a` at `i`, if any. -/
+@[lgtm] def arrayAt as "array-at" (a : array string) (i : int) : option string := a[i]
+
+#guard (arrayAt.check {} []).isOk
+
+example : arrayAt.body = Expression.arrayIndex (.varRef "a") (.varRef "i") :=
+  rfl
+
+/-- `xs` read back through an array. -/
+@[lgtm] def roundTrip as "round-trip" (xs : list int) : list int :=
+  Array.toList(Array.fromList(xs))
+
+#guard (roundTrip.check {} []).isOk
+
+-- An array is not a list: a list operation over one does not check.
+#guard !(({ roundTrip with body := [lgtm| List.reverse(Array.fromList(xs))] } : FuncDecl).check
+  {} []).isOk
+#guard !(({ roundTrip with body := [lgtm| Array.toList(xs)] } : FuncDecl).check {} []).isOk
+
 -- What an index produces is an ordinary operand, an option, so the forms that read one read it with
 -- no parentheses — the same nesting a lookup has, over a literal here because a fragment is where
 -- the ill-typed ones can be written at all.

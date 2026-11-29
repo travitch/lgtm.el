@@ -62,7 +62,7 @@ the IR name `Foo.bar` when an `lgtm` command has declared that IR name, and othe
 (`LgtmDeepLean.Lang.Syntax.Scope`), where it used to be the Lean names a `meta import` brought in —
 so a module calling another's declarations no longer needs to import it twice.
 
-The keywords inside a DSL term — `bool`, `int`, `string`, `list`, `option`, `except`, `hashmap`,
+The keywords inside a DSL term — `bool`, `int`, `string`, `list`, `array`, `option`, `except`, `hashmap`,
 `tuple`,
 `true`, `false`, `some`, `none`, `ok`, `error`, `not`,
 `unreachable`, `var`,
@@ -113,6 +113,10 @@ syntax :max &"int" : lgtmTy
 syntax :max &"string" : lgtmTy
 
 syntax :max &"list" lgtmTy:max : lgtmTy
+
+/-- `array int` is a sequence of `int`s indexed in constant time, extracted to an elisp vector.
+`Array.fromList(xs)` builds one and `Array.toList(a)` reads it back. -/
+syntax :max &"array" lgtmTy:max : lgtmTy
 
 /-- `option int` is a value of type `int` or nothing.
 
@@ -379,6 +383,7 @@ meta partial def elabLgtmTy (stx : TSyntax `lgtmTy) : LgtmElabM Ty := do
   | `(lgtmTy| int) => return .int
   | `(lgtmTy| string) => return .string
   | `(lgtmTy| list $t) => return .list (← elabLgtmTy t)
+  | `(lgtmTy| array $t) => return .array (← elabLgtmTy t)
   | `(lgtmTy| option $t) => return .option (← elabLgtmTy t)
   | `(lgtmTy| except $e $t) => return .except (← elabLgtmTy e) (← elabLgtmTy t)
   | `(lgtmTy| hashmap $k $v) => return .hashmap (← elabLgtmTy k) (← elabLgtmTy v)
@@ -803,6 +808,13 @@ parser's: `Map.toList(m[k])` converts an option and does not check.  What comes 
 list, so the list's nine read it — `List.sortOn(Map.toList(m), f)` is how the bindings of a map are
 put in an order of one's own. -/
 
+/-! ### The array operations
+
+- `Array.fromList(xs)` is the array of the elements of the list `xs`, in order.
+- `Array.toList(a)` is the list of the elements of the array `a`, in order.
+- `a[i]` is the element of `a` at position `i`, as an `option`, the bracket form maps and lists use;
+  it is an array index when `a` is inferred to be an array. -/
+
 /-! ### The `int` operations
 
 The two are `Comparable.min(a, b)` and `Comparable.max(a, b)`, written as calls of names of their
@@ -1169,6 +1181,8 @@ private meta def namedOpOf? (name : String) :
   | "Map.insert" => some (.inr (.inr .hashmapPut))
   | "Map.map" => some (.inr (.inl .hashmapMap))
   | "Map.toList" => some (.inl .hashmapToList)
+  | "Array.toList" => some (.inl .arrayToList)
+  | "Array.fromList" => some (.inl .arrayFromList)
   | "Comparable.min" => some (.inr (.inl .min))
   | "Comparable.max" => some (.inr (.inl .max))
   | "String.length" => some (.inl .stringLength)
@@ -1352,6 +1366,7 @@ meta partial def elabLgtmExprCore (ctx : Context) (stx : TSyntax `lgtmExpr) :
       let k ← elabLgtmExpr ctx k
       match ← inferredTy ctx m with
       | .list _ => return .listIndex m k
+      | .array _ => return .arrayIndex m k
       | _ => return .hashmapGet m k
   | `(lgtmExpr| tuple($es,*)) => return .tupleNew (← elabList es.getElems)
   | `(lgtmExpr| $e.$i:num) => return .tupleGet (← elabLgtmExpr ctx e) i.getNat

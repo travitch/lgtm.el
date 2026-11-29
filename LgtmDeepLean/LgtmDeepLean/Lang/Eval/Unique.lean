@@ -453,6 +453,22 @@ public theorem Eval.unique {td : TypeDecls} {env : Env} {e : Expression} {v w : 
     | EHashmapToList _ hm' =>
       obtain rfl := Value.hashmap.inj (ihm hm')
       rfl
+  | EArrayIndex a i ha hi iha ihi =>
+    cases h₂ with
+    | EArrayIndex _ _ ha' hi' =>
+      obtain rfl := Value.array.inj (iha ha')
+      obtain rfl := Value.int.inj (ihi hi')
+      rfl
+  | EArrayToList a ha iha =>
+    cases h₂ with
+    | EArrayToList _ ha' =>
+      obtain rfl := Value.array.inj (iha ha')
+      rfl
+  | EArrayFromList l hl ihl =>
+    cases h₂ with
+    | EArrayFromList _ hl' =>
+      obtain rfl := Value.list.inj (ihl hl')
+      rfl
   | ETupleNew es hlen hev ihev =>
     cases h₂ with
     | ETupleNew _ hlen' hev' =>

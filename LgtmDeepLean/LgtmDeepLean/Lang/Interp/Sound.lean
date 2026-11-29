@@ -17,6 +17,8 @@ public theorem Value.hasTypeB_sound {td : TypeDecls} :
   | .int _, .int, _ => .int _
   | .string _, .string, _ => .string _
   | .list vs, .list t, h => .list (Value.hasTypeAllB_sound vs t (by simpa [Value.hasTypeB] using h))
+  | .array ⟨vs⟩, .array t, h =>
+    .array (Value.hasTypeAllB_sound vs t (by simpa [Value.hasTypeB] using h))
   | .hashmap kvs, .hashmap kt vt, h => by
     obtain ⟨h1, h2⟩ := Value.hasTypeKVB_sound kvs kt vt (by simpa [Value.hasTypeB] using h)
     exact .hashmap h1 h2
@@ -61,45 +63,51 @@ public theorem Value.hasTypeB_sound {td : TypeDecls} :
     · simp at h
   | .bool _, .int, h | .bool _, .string, h | .bool _, .option _, h | .bool _, .except _ _, h
   | .bool _, .list _, h | .bool _, .hashmap _ _, h | .bool _, .tuple _, h | .bool _, .fn _ _, h
-  | .bool _, .struct _, h | .bool _, .ind _, h => by simp [Value.hasTypeB] at h
+  | .bool _, .struct _, h | .bool _, .ind _, h | .bool _, .array _, h => by
+    simp [Value.hasTypeB] at h
   | .int _, .bool, h | .int _, .string, h | .int _, .option _, h | .int _, .except _ _, h
   | .int _, .list _, h | .int _, .hashmap _ _, h | .int _, .tuple _, h | .int _, .fn _ _, h
-  | .int _, .struct _, h | .int _, .ind _, h => by simp [Value.hasTypeB] at h
+  | .int _, .struct _, h | .int _, .ind _, h | .int _, .array _, h => by
+    simp [Value.hasTypeB] at h
   | .string _, .bool, h | .string _, .int, h | .string _, .option _, h
   | .string _, .except _ _, h | .string _, .list _, h | .string _, .hashmap _ _, h
   | .string _, .tuple _, h | .string _, .fn _ _, h | .string _, .struct _, h
-  | .string _, .ind _, h => by simp [Value.hasTypeB] at h
+  | .string _, .ind _, h | .string _, .array _, h => by simp [Value.hasTypeB] at h
   | .option o, .bool, h | .option o, .int, h | .option o, .string, h
   | .option o, .except _ _, h | .option o, .list _, h | .option o, .hashmap _ _, h
   | .option o, .tuple _, h | .option o, .fn _ _, h | .option o, .struct _, h
-  | .option o, .ind _, h => by cases o <;> simp [Value.hasTypeB] at h
+  | .option o, .ind _, h | .option o, .array _, h => by cases o <;> simp [Value.hasTypeB] at h
   | .except r, .bool, h | .except r, .int, h | .except r, .string, h
   | .except r, .option _, h | .except r, .list _, h | .except r, .hashmap _ _, h
   | .except r, .tuple _, h | .except r, .fn _ _, h | .except r, .struct _, h
-  | .except r, .ind _, h => by cases r <;> simp [Value.hasTypeB] at h
+  | .except r, .ind _, h | .except r, .array _, h => by cases r <;> simp [Value.hasTypeB] at h
   | .list _, .bool, h | .list _, .int, h | .list _, .string, h | .list _, .option _, h
   | .list _, .except _ _, h | .list _, .hashmap _ _, h | .list _, .tuple _, h
-  | .list _, .fn _ _, h | .list _, .struct _, h | .list _, .ind _, h => by
+  | .list _, .fn _ _, h | .list _, .struct _, h | .list _, .ind _, h | .list _, .array _, h => by
+    simp [Value.hasTypeB] at h
+  | .array _, .bool, h | .array _, .int, h | .array _, .string, h | .array _, .option _, h
+  | .array _, .except _ _, h | .array _, .hashmap _ _, h | .array _, .tuple _, h
+  | .array _, .fn _ _, h | .array _, .struct _, h | .array _, .ind _, h | .array _, .list _, h => by
     simp [Value.hasTypeB] at h
   | .hashmap _, .bool, h | .hashmap _, .int, h | .hashmap _, .string, h
   | .hashmap _, .option _, h | .hashmap _, .except _ _, h | .hashmap _, .list _, h
   | .hashmap _, .tuple _, h | .hashmap _, .fn _ _, h | .hashmap _, .struct _, h
-  | .hashmap _, .ind _, h => by simp [Value.hasTypeB] at h
+  | .hashmap _, .ind _, h | .hashmap _, .array _, h => by simp [Value.hasTypeB] at h
   | .tuple _, .bool, h | .tuple _, .int, h | .tuple _, .string, h | .tuple _, .option _, h
   | .tuple _, .except _ _, h | .tuple _, .list _, h | .tuple _, .hashmap _ _, h
-  | .tuple _, .fn _ _, h | .tuple _, .struct _, h | .tuple _, .ind _, h => by
+  | .tuple _, .fn _ _, h | .tuple _, .struct _, h | .tuple _, .ind _, h | .tuple _, .array _, h => by
     simp [Value.hasTypeB] at h
   | .closure .., .bool, h | .closure .., .int, h | .closure .., .string, h
   | .closure .., .option _, h | .closure .., .except _ _, h | .closure .., .list _, h
   | .closure .., .hashmap _ _, h | .closure .., .tuple _, h | .closure .., .struct _, h
-  | .closure .., .ind _, h => by simp [Value.hasTypeB] at h
+  | .closure .., .ind _, h | .closure .., .array _, h => by simp [Value.hasTypeB] at h
   | .struct .., .bool, h | .struct .., .int, h | .struct .., .string, h
   | .struct .., .option _, h | .struct .., .except _ _, h | .struct .., .list _, h
   | .struct .., .hashmap _ _, h | .struct .., .tuple _, h | .struct .., .fn _ _, h
-  | .struct .., .ind _, h => by simp [Value.hasTypeB] at h
+  | .struct .., .ind _, h | .struct .., .array _, h => by simp [Value.hasTypeB] at h
   | .ind .., .bool, h | .ind .., .int, h | .ind .., .string, h | .ind .., .option _, h
   | .ind .., .except _ _, h | .ind .., .list _, h | .ind .., .hashmap _ _, h
-  | .ind .., .tuple _, h | .ind .., .fn _ _, h | .ind .., .struct _, h => by
+  | .ind .., .tuple _, h | .ind .., .fn _ _, h | .ind .., .struct _, h | .ind .., .array _, h => by
     simp [Value.hasTypeB] at h
 
 public theorem Value.hasTypeAllB_sound {td : TypeDecls} :
@@ -173,6 +181,20 @@ public theorem Value.typeOf?_sound {td : TypeDecls} :
       · next hall =>
         obtain rfl := (Option.some.inj h).symm
         refine .list fun w hw => ?_
+        rcases List.mem_cons.mp hw with hw | hw
+        · rw [hw]; exact Value.typeOf?_sound v u hu
+        · exact Value.hasTypeAllB_sound vs u hall w hw
+      · simp at h
+    · simp at h
+  | .array ⟨[]⟩, t, h => by simp [Value.typeOf?] at h
+  | .array ⟨v :: vs⟩, t, h => by
+    simp only [Value.typeOf?] at h
+    split at h
+    · next u hu =>
+      split at h
+      · next hall =>
+        obtain rfl := (Option.some.inj h).symm
+        refine .array fun w hw => ?_
         rcases List.mem_cons.mp hw with hw | hw
         · rw [hw]; exact Value.typeOf?_sound v u hu
         · exact Value.hasTypeAllB_sound vs u hall w hw
@@ -810,6 +832,27 @@ public theorem Expression.run_sound :
         exact .EListFoldl e i f (ih h₁) (ih ha) (ih h₂) hlen
           (fun p hp => (call_ok hev (hall p hp)).1) (fun p hp => (call_ok hev (hall p hp)).2) hr
       · simp at h
+    · simp at h
+  | arrayIndex a i =>
+    simp only [Expression.run, bind_eq_ok] at h
+    obtain ⟨w₁, h₁, h⟩ := h
+    split at h
+    · obtain ⟨w₂, h₂, h⟩ := bind_eq_ok.mp h
+      split at h
+      · simp only [pure_eq_ok] at h; subst h; exact .EArrayIndex a i (ih h₁) (ih h₂)
+      · simp at h
+    · simp at h
+  | arrayToList a =>
+    simp only [Expression.run, bind_eq_ok] at h
+    obtain ⟨w, ha, h⟩ := h
+    split at h
+    · simp only [pure_eq_ok] at h; subst h; exact .EArrayToList a (ih ha)
+    · simp at h
+  | arrayFromList l =>
+    simp only [Expression.run, bind_eq_ok] at h
+    obtain ⟨w, hl, h⟩ := h
+    split at h
+    · simp only [pure_eq_ok] at h; subst h; exact .EArrayFromList l (ih hl)
     · simp at h
   | hashmapEmpty kt vt =>
     simp only [Expression.run, pure_eq_ok] at h; subst h; exact .EHashmapEmpty kt vt

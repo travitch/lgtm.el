@@ -64,6 +64,13 @@ A negative I, or one past the end of LST, gives nil."
       nil
     (list (nth i lst))))
 
+(defun lgtm--array-index (arr i)
+  "Return (list X) where X is the element of the vector ARR at index I, or nil.
+A negative I, or one past the end of ARR, gives nil."
+  (if (or (< i 0) (>= i (length arr)))
+      nil
+    (list (aref arr i))))
+
 (defun lgtm--list-find-idx (lst p)
   "Return the index of the first element of LST satisfying P, or nil.
 P is not called on the elements after that one."

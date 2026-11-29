@@ -16,6 +16,9 @@ Where an option says whether there is a value, this says what there is *instead*
 carries a value of its own, which is the whole of what separates the two type formers. -/
   | except : Ty → Ty → Ty
   | list : Ty → Ty
+  /-- A homogeneous sequence with constant-time indexing: a Lean `Array`, extracted to an elisp
+vector. -/
+  | array : Ty → Ty
   | hashmap : Ty → Ty → Ty
   /-- A fixed-length sequence of values, each at the type its position gives it: `tuple [int, string]`
 is an `int` beside a `string`.
@@ -73,6 +76,7 @@ mutual
   | .option a, .option b => Ty.beq a b
   | .except e1 a1, .except e2 a2 => Ty.beq e1 e2 && Ty.beq a1 a2
   | .list a, .list b => Ty.beq a b
+  | .array a, .array b => Ty.beq a b
   | .hashmap k1 v1, .hashmap k2 v2 => Ty.beq k1 k2 && Ty.beq v1 v2
   | .tuple as, .tuple bs => Ty.beqList as bs
   | .fn as r, .fn bs r' => Ty.beqList as bs && Ty.beq r r'
@@ -98,6 +102,7 @@ public theorem Ty.beq_iff_eq : ∀ (a b : Ty), Ty.beq a b = true ↔ a = b
   | .option a, b => by cases b <;> simp [Ty.beq, Ty.beq_iff_eq a]
   | .except e a, b => by cases b <;> simp [Ty.beq, Ty.beq_iff_eq e, Ty.beq_iff_eq a]
   | .list a, b => by cases b <;> simp [Ty.beq, Ty.beq_iff_eq a]
+  | .array a, b => by cases b <;> simp [Ty.beq, Ty.beq_iff_eq a]
   | .hashmap k v, b => by cases b <;> simp [Ty.beq, Ty.beq_iff_eq k, Ty.beq_iff_eq v]
   | .tuple as, b => by cases b <;> simp [Ty.beq, Ty.beqList_iff_eq as]
   | .fn as r, b => by cases b <;> simp [Ty.beq, Ty.beqList_iff_eq as, Ty.beq_iff_eq r]
@@ -124,6 +129,7 @@ public def Ty.renderWith (parens : Bool) : Ty → String
   | .option t => s!"option {Ty.renderWith true t}"
   | .except e t => s!"except {Ty.renderWith true e} {Ty.renderWith true t}"
   | .list t => s!"list {Ty.renderWith true t}"
+  | .array t => s!"array {Ty.renderWith true t}"
   | .hashmap k v => s!"hashmap {Ty.renderWith true k} {Ty.renderWith true v}"
   | .tuple ts => s!"tuple({Ty.renderGroup ts})"
   | .fn ps r =>
@@ -351,6 +357,22 @@ a list of structs be sorted by something no ordering reaches. -/
 
 The step takes the accumulator first and the element second. -/
   | listFoldl : Expression → Expression → Expression → Expression
+  /-- Index into the given array with an integer index.
+
+  > arr[idx]
+
+  Returns none if the index is out of range and returns some(elt) otherwise. -/
+  | arrayIndex : Expression → Expression → Expression
+  /-- The elements of an array, in order, as a list.
+
+  > Array.toList : array α → list α
+  -/
+  | arrayToList : Expression → Expression
+  /-- The array holding the elements of a list, in order.
+
+  > Array.fromList : list α → array α
+  -/
+  | arrayFromList : Expression → Expression
   | hashmapEmpty : Ty → Ty → Expression
   /-- Augment the given hashmap `m` with a binding of `k` to `v`
 

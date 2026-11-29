@@ -90,6 +90,7 @@ partial def _root_.Value.show : Value → String
   | .except (.ok v) => s!"ok({v.show})"
   | .except (.error v) => s!"error({v.show})"
   | .list vs => "[" ++ ", ".intercalate (vs.map Value.show) ++ "]"
+  | .array vs => "#[" ++ ", ".intercalate (vs.toList.map Value.show) ++ "]"
   | .hashmap kvs => "{" ++ ", ".intercalate (kvs.map fun (k, v) => s!"{k.show} ↦ {v.show}") ++ "}"
   | .tuple vs => "(" ++ ", ".intercalate (vs.map Value.show) ++ ")"
   | .closure _ _ ps body =>
@@ -116,6 +117,7 @@ partial def _root_.Value.toLit (td : TypeDecls) : Ty → Value → Except String
   | .except e a, .except (.ok v) => do return .exceptOk e (← Value.toLit td a v)
   | .except e a, .except (.error v) => do return .exceptError a (← Value.toLit td e v)
   | .list t, .list vs => vs.foldrM (fun v acc => do return .lcons (← Value.toLit td t v) acc) (.lnil t)
+  | .array t, .array vs => do return .arrayFromList (← Value.toLit td (.list t) (.list vs.toList))
   | .hashmap kt vt, .hashmap kvs =>
     -- Put oldest first: a put conses its binding on the front.
     kvs.reverse.foldlM (fun m (k, v) => do
@@ -202,7 +204,7 @@ partial def Ty.hasFn (td : TypeDecls) (t : Ty) (seen : List String := []) : Bool
   match t with
   | .fn .. => true
   | .bool | .int | .string => false
-  | .option t | .list t => Ty.hasFn td t seen
+  | .option t | .list t | .array t => Ty.hasFn td t seen
   | .except a b | .hashmap a b => Ty.hasFn td a seen || Ty.hasFn td b seen
   | .tuple ts => ts.any (Ty.hasFn td · seen)
   | .struct n =>
@@ -233,6 +235,9 @@ partial def genValue (td : TypeDecls) (cfg : ValCfg) (d : Nat) (t : Ty) : Gen Va
   | .list t =>
     let n ← Gen.nat 0 (if d == 0 then 0 else cfg.maxLen)
     return .list (← Gen.listOf n (genValue td cfg (d - 1) t))
+  | .array t =>
+    let n ← Gen.nat 0 (if d == 0 then 0 else cfg.maxLen)
+    return .array (← Gen.listOf n (genValue td cfg (d - 1) t)).toArray
   | .tuple ts => return .tuple (← ts.mapM (genValue td cfg d))
   | .hashmap kt vt =>
     let n ← Gen.nat 0 (if d == 0 then 0 else cfg.maxLen + 1)
@@ -329,6 +334,7 @@ partial def genCmpTy (u : TyUniverse) (d : Nat) : Gen Ty := do
     (1, boxingTy),
     (2, do return .option (← genCmpTy u (d - 1))),
     (2, do return .list (← genCmpTy u (d - 1))),
+    (1, do return .array (← genCmpTy u (d - 1))),
     (1, do return .tuple (← Gen.listOf (← Gen.nat 0 3) (genCmpTy u (d - 1)))),
     (1, do return .except (← genCmpTy u (d - 1)) (← genCmpTy u (d - 1)))] ++ decl)
 
@@ -344,6 +350,7 @@ partial def genTy (u : TyUniverse) (d : Nat) : Gen Ty := do
     (1, boxingTy),
     (2, do return .option (← genTy u (d - 1))),
     (2, do return .list (← genTy u (d - 1))),
+    (1, do return .array (← genTy u (d - 1))),
     (1, do return .tuple (← Gen.listOf (← Gen.nat 0 3) (genTy u (d - 1)))),
     (1, do return .hashmap (← genCmpTy u (d - 1)) (← genTy u (d - 1))),
     (1, do return .except (← genTy u (d - 1)) (← genTy u (d - 1))),

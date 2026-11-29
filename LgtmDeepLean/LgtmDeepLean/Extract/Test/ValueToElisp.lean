@@ -55,6 +55,7 @@ partial def _root_.Value.toElisp (td : TypeDecls) (strictFn : Bool) : Ty → Val
     return elCall "vector" [elQuote "lgtm-except-error", ← Value.toElisp td strictFn e v]
   | .list _, .list [] => .ok (.atom "nil")
   | .list t, .list vs => do return elCall "list" (← vs.mapM (Value.toElisp td strictFn t))
+  | .array t, .array vs => do return elCall "vector" (← vs.toList.mapM (Value.toElisp td strictFn t))
   | .tuple ts, .tuple vs =>
     if ts.length != vs.length then .error "a tuple of the wrong length"
     else do return elCall "vector" (← (ts.zip vs).mapM fun (t, v) => Value.toElisp td strictFn t v)

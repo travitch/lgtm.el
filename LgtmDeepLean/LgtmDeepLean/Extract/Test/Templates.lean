@@ -159,6 +159,11 @@ def polymorphic (i : Nat) : TB Unit := do
     return [← gv (.list T), .int (← Gen.int (-2) 4)])
   add f "listLength" i [("l", .list T)] (.listLength (v "l"))
   add f "listReverse" i [("l", .list T)] (.listReverse (v "l"))
+  -- Arrays
+  add f "arrayFromList" i [("l", .list T)] (.arrayFromList (v "l"))
+  add f "arrayToList" i [("a", .array T)] (.arrayToList (v "a"))
+  add f "arrayIndex" i [("a", .array T), ("i", .int)] (.arrayIndex (v "a") (v "i")) (some do
+    return [← gv (.array T), .int (← Gen.int (-2) 4)])
   let LC ← genCmpTy u 1
   add f "listFilter" i [("l", .list LC), ("f", .fn [LC] .bool)] (.listFilter (v "l") (v "f"))
     (some (listAndFn LC 1 .bool))

@@ -38,6 +38,11 @@ type relates, so an error has every except type whose error half its value has, 
 is what says at which. -/
 | except : Except Value Value → Value
 | list : List Value → Value
+/-- A value of array type: a Lean `Array`, which the extractor renders as an elisp vector.
+
+Typing, equality and evaluation all read it through its `toList`, so it agrees with `list` everywhere
+but in how it is stored. -/
+| array : Array Value → Value
 /-- A hashmap, as the bindings it carries: one pair per key it binds, each key beside the value it
 is bound to.
 
@@ -297,6 +302,7 @@ and none needs anything underneath it compared to say so. -/
   | .except (.error a), .except (.error b) => Value.beq? a b
   | .except _, .except _ => some false
   | .list as, .list bs => Value.beqList? as bs
+  | .array ⟨as⟩, .array ⟨bs⟩ => Value.beqList? as bs
   | .tuple as, .tuple bs => Value.beqList? as bs
   | .struct n fas, .struct m fbs => if n == m then Value.beqFields? fas fbs else none
   | .ind n c as, .ind m d bs =>
@@ -389,6 +395,7 @@ mutual
   | .except (.ok a), .except (.ok b) => Value.Equiv a b
   | .except (.error a), .except (.error b) => Value.Equiv a b
   | .list as, .list bs => Value.EquivList as bs
+  | .array ⟨as⟩, .array ⟨bs⟩ => Value.EquivList as bs
   | .tuple as, .tuple bs => Value.EquivList as bs
   | .struct n fas, .struct m fbs => n = m ∧ Value.EquivFields fas fbs
   | .ind n c as, .ind m d bs => n = m ∧ c = d ∧ Value.EquivList as bs
@@ -429,6 +436,7 @@ public theorem Value.Equiv.refl : ∀ (a : Value), Value.Equiv a a
   | .except (.ok a) => by simpa [Value.Equiv] using Value.Equiv.refl a
   | .except (.error a) => by simpa [Value.Equiv] using Value.Equiv.refl a
   | .list as => by simpa [Value.Equiv] using Value.EquivList.refl as
+  | .array ⟨as⟩ => by simpa [Value.Equiv] using Value.EquivList.refl as
   | .tuple as => by simpa [Value.Equiv] using Value.EquivList.refl as
   | .hashmap kvs => by simp [Value.Equiv]
   | .closure cb cg ps body => by simp [Value.Equiv]
@@ -506,6 +514,13 @@ public theorem Value.beq?_eq_some_iff : ∀ (a b : Value) (r : Bool),
   | .list as, b, r => by
     cases b with
     | list bs =>
+      intro h
+      simpa [Value.Equiv] using Value.beqList?_eq_some_iff as bs r (by simpa [Value.beq?] using h)
+    | _ => simp [Value.beq?]
+  | .array ⟨as⟩, b, r => by
+    cases b with
+    | array bs =>
+      obtain ⟨bs⟩ := bs
       intro h
       simpa [Value.Equiv] using Value.beqList?_eq_some_iff as bs r (by simpa [Value.beq?] using h)
     | _ => simp [Value.beq?]
@@ -761,6 +776,7 @@ public theorem Value.eq_of_cmp? : ∀ (a b : Value), Value.cmp? a b = some .eq �
     | _ => simp [Value.cmp?]
   | .bool x, b => by cases b <;> simp [Value.cmp?]
   | .except r, b => by cases b <;> simp [Value.cmp?]
+  | .array as, b => by cases b <;> simp [Value.cmp?]
   | .hashmap kvs, b => by cases b <;> simp [Value.cmp?]
   | .closure cb cg ps body, b => by cases b <;> simp [Value.cmp?]
   | .struct n fvs, b => by cases b <;> simp [Value.cmp?]
@@ -1067,6 +1083,21 @@ public theorem Value.mem_of_index? {vs : List Value} {i : Int} {v : Value}
   · simp at h
   · exact List.mem_of_getElem? h
 
+/-- The element of the array `vs` at `i`, or `none` where `i` is not a position it has: what
+`Expression.arrayIndex` hands back.  `Value.index?` over an `Array`. -/
+@[expose] public def Value.arrayIndex? (vs : Array Value) (i : Int) : Option Value :=
+  if i < 0 then none else vs[i.toNat]?
+
+/-- Reading an array is reading its list. -/
+public theorem Value.arrayIndex?_eq_index? {vs : Array Value} {i : Int} :
+    Value.arrayIndex? vs i = Value.index? vs.toList i := by
+  simp [Value.arrayIndex?, Value.index?]
+
+/-- A lookup that found an element found one the array holds. -/
+public theorem Value.mem_of_arrayIndex? {vs : Array Value} {i : Int} {v : Value}
+    (h : Value.arrayIndex? vs i = some v) : v ∈ vs.toList :=
+  Value.mem_of_index? (Value.arrayIndex?_eq_index? ▸ h)
+
 /-! ## Reading and rebinding a hashmap
 
 The two walks along a hashmap's bindings, and what each of them finds.  Both are `Value.beq?` run
@@ -1336,6 +1367,9 @@ public inductive Value.HasType (td : TypeDecls) : Value → Ty → Prop where
 | string (s : String) : HasType td (.string s) .string
 | list {vs : List Value} {t : Ty} :
     (∀ v ∈ vs, HasType td v t) → HasType td (.list vs) (.list t)
+/-- An array is homogeneous, as a list is: every element it holds is of the element type. -/
+| array {vs : Array Value} {t : Ty} :
+    (∀ v ∈ vs.toList, HasType td v t) → HasType td (.array vs) (.array t)
 /-- A hashmap is homogeneous twice over: every key it binds is of the key type and every value it
 binds is of the value type.
 
@@ -2110,6 +2144,9 @@ its index. -/
 its calls produced. -/
 @[expose] public def Value.IsList (v : Value) : Prop := ∃ vs, v = .list vs
 
+/-- `v` is an array: what the array forms ask of their first operand. -/
+@[expose] public def Value.IsArray (v : Value) : Prop := ∃ vs, v = .array vs
+
 /-- `v` is a hashmap: what the hashmap forms ask of their first operand. -/
 @[expose] public def Value.IsHashmap (v : Value) : Prop := ∃ kvs, v = .hashmap kvs
 
@@ -2139,7 +2176,7 @@ every struct value whatever it was declared as.  The names are nominal and `Eval
 do not ask about them: `Stuck.structGetNotStruct` objects to a value that is not a struct at all. -/
 
 public inductive Value.Shape where
-  | bool | int | string | option | except | list | hashmap | tuple | closure | struct | ind
+  | bool | int | string | option | except | list | array | hashmap | tuple | closure | struct | ind
   deriving DecidableEq
 
 @[expose] public def Value.shape : Value → Value.Shape
@@ -2149,6 +2186,7 @@ public inductive Value.Shape where
   | .option _ => .option
   | .except _ => .except
   | .list _ => .list
+  | .array _ => .array
   | .hashmap _ => .hashmap
   | .tuple _ => .tuple
   | .closure .. => .closure
@@ -2177,6 +2215,9 @@ public theorem Value.isExcept_of_shape {v : Value} (h : v.shape = .except) : v.I
 
 public theorem Value.isList_of_shape {v : Value} (h : v.shape = .list) : v.IsList := by
   cases v <;> simp_all [Value.shape, Value.IsList]
+
+public theorem Value.isArray_of_shape {v : Value} (h : v.shape = .array) : v.IsArray := by
+  cases v <;> simp_all [Value.shape, Value.IsArray]
 
 public theorem Value.isHashmap_of_shape {v : Value} (h : v.shape = .hashmap) : v.IsHashmap := by
   cases v <;> simp_all [Value.shape, Value.IsHashmap]
@@ -2218,6 +2259,11 @@ public theorem Value.isList_of_hasType {td : TypeDecls} {v : Value} {t : Ty}
     (h : v.HasType td (.list t)) : v.IsList := by
   cases h with
   | list _ => exact ⟨_, rfl⟩
+
+public theorem Value.isArray_of_hasType {td : TypeDecls} {v : Value} {t : Ty}
+    (h : v.HasType td (.array t)) : v.IsArray := by
+  cases h with
+  | array _ => exact ⟨_, rfl⟩
 
 /-- Both shapes an option type's values have, which is why this says nothing about what is inside:
 an empty option and one holding a value are equally what `Stuck.optionMatchNotOption` is refuted
@@ -2265,6 +2311,22 @@ public theorem Value.eq_list_of_hasType {td : TypeDecls} {v : Value} {t : Ty}
     (hv : v.HasType td (.list t)) : ∃ vs, v = .list vs ∧ ∀ w ∈ vs, w.HasType td t := by
   cases hv with
   | list hall => exact ⟨_, rfl, hall⟩
+
+public theorem Value.eq_array_of_hasType {td : TypeDecls} {v : Value} {t : Ty}
+    (hv : v.HasType td (.array t)) : ∃ vs, v = .array vs ∧ ∀ w ∈ vs.toList, w.HasType td t := by
+  cases hv with
+  | array hall => exact ⟨_, rfl, hall⟩
+
+/-- What it takes for an array value to have a type: an array type whose element type every element
+has. -/
+@[simp] public theorem Value.hasType_array_iff {td : TypeDecls} {vs : Array Value} {t : Ty} :
+    Value.HasType td (.array vs) t ↔ ∃ t', (∀ v ∈ vs.toList, Value.HasType td v t') ∧ t = .array t' := by
+  constructor
+  · intro h
+    cases h with
+    | array hall => exact ⟨_, hall, rfl⟩
+  · rintro ⟨t', hall, rfl⟩
+    exact .array hall
 
 /-! ## Types whose values always compare
 

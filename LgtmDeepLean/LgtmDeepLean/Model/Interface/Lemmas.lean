@@ -682,7 +682,7 @@ theorem Value.EquivFields.cons_of_extract? :
 set_option hygiene false in
 /-- One case of `Value.Equiv.symm`: split the other side and close what is left. -/
 local macro "equiv_symm_step" : tactic => `(tactic|
-  (rcases b with y|y|y|(_|y)|(y|y)|y|y|y|y|⟨m, y⟩|⟨m, d, y⟩ <;>
+  (rcases b with y|y|y|(_|y)|(y|y)|y|⟨y⟩|y|y|y|⟨m, y⟩|⟨m, d, y⟩ <;>
     simp [Value.Equiv] at h ⊢ <;>
     first
       | exact h.symm
@@ -695,9 +695,9 @@ local macro "equiv_symm_step" : tactic => `(tactic|
 set_option hygiene false in
 /-- One case of `Value.Equiv.trans`: split the other two sides and close what is left. -/
 local macro "equiv_trans_step" : tactic => `(tactic|
-  (rcases b with y|y|y|(_|y)|(y|y)|y|y|y|y|⟨m, y⟩|⟨m, d, y⟩ <;>
+  (rcases b with y|y|y|(_|y)|(y|y)|y|⟨y⟩|y|y|y|⟨m, y⟩|⟨m, d, y⟩ <;>
     simp [Value.Equiv] at h1 ⊢ <;>
-    rcases c with z|z|z|(_|z)|(z|z)|z|z|z|z|⟨k, z⟩|⟨k, e, z⟩ <;>
+    rcases c with z|z|z|(_|z)|(z|z)|z|⟨z⟩|z|z|z|⟨k, z⟩|⟨k, e, z⟩ <;>
     simp [Value.Equiv] at h2 ⊢ <;>
     first
       | exact h1.trans h2
@@ -719,6 +719,7 @@ theorem Value.Equiv.symm : ∀ (a b : Value), Value.Equiv a b → Value.Equiv b 
   | .except (.ok x), b, h => by equiv_symm_step
   | .except (.error x), b, h => by equiv_symm_step
   | .list x, b, h => by equiv_symm_step
+  | .array ⟨x⟩, b, h => by equiv_symm_step
   | .tuple x, b, h => by equiv_symm_step
   | .hashmap x, b, h => by equiv_symm_step
   | .closure x _ _ _, b, h => by equiv_symm_step
@@ -761,6 +762,7 @@ theorem Value.Equiv.trans : ∀ (a b c : Value), Value.Equiv a b → Value.Equiv
   | .except (.ok x), b, c, h1, h2 => by equiv_trans_step
   | .except (.error x), b, c, h1, h2 => by equiv_trans_step
   | .list x, b, c, h1, h2 => by equiv_trans_step
+  | .array ⟨x⟩, b, c, h1, h2 => by equiv_trans_step
   | .tuple x, b, c, h1, h2 => by equiv_trans_step
   | .hashmap x, b, c, h1, h2 => by equiv_trans_step
   | .closure x _ _ _, b, c, h1, h2 => by equiv_trans_step

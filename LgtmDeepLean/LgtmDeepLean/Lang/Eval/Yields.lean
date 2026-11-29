@@ -336,6 +336,20 @@ public theorem listIndex {td : TypeDecls} {env : Env} {l i : Expression} {vs : L
     (hw : Value.index? vs n = some w) : Yields td env (.listIndex l i) (.option (some w)) :=
   hw ▸ Eval.EListIndex _ _ hl hi
 
+/-- `Eval.Yields.listIndex` over an array. -/
+public theorem arrayIndex {td : TypeDecls} {env : Env} {a i : Expression} {vs : Array Value}
+    {n : Int} {w : Value} (ha : Yields td env a (.array vs)) (hi : Yields td env i (.int n))
+    (hw : Value.arrayIndex? vs n = some w) : Yields td env (.arrayIndex a i) (.option (some w)) :=
+  hw ▸ Eval.EArrayIndex _ _ ha hi
+
+public theorem arrayToList {td : TypeDecls} {env : Env} {a : Expression} {vs : Array Value}
+    (ha : Yields td env a (.array vs)) : Yields td env (.arrayToList a) (.list vs.toList) :=
+  Eval.EArrayToList _ ha
+
+public theorem arrayFromList {td : TypeDecls} {env : Env} {l : Expression} {vs : List Value}
+    (hl : Yields td env l (.list vs)) : Yields td env (.arrayFromList l) (.array vs.toArray) :=
+  Eval.EArrayFromList _ hl
+
 public theorem hashmapEmpty {td : TypeDecls} {env : Env} {kt vt : Ty} :
     Yields td env (.hashmapEmpty kt vt) (.hashmap []) := Eval.EHashmapEmpty _ _
 
@@ -634,6 +648,9 @@ macro_rules
       | apply Eval.Yields.listLength
       | apply Eval.Yields.stringLength
       | apply Eval.Yields.listIndex
+      | apply Eval.Yields.arrayIndex
+      | apply Eval.Yields.arrayToList
+      | apply Eval.Yields.arrayFromList
       | apply Eval.Yields.hashmapGet
       | apply Eval.Yields.optionMatch_some
       | apply Eval.Yields.exceptOk

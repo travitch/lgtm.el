@@ -83,9 +83,10 @@ partial def _root_.Expression.mentions (x : String) : Expression → Bool
   | .boolAnd a b | .boolOr a b | .equals a b | .lt a b | .le a b | .plus a b | .minus a b |
     .min a b | .max a b | .lcons a b | .listIndex a b | .listFilter a b | .listMap a b |
     .listFlatMap a b | .listFindIndex a b | .listSortOn a b | .listSortBy a b | .hashmapGet a b |
-    .hashmapMap a b => a.mentions x || b.mentions x
+    .hashmapMap a b | .arrayIndex a b => a.mentions x || b.mentions x
   | .boolNot a | .stringLength a | .optionSome a | .exceptOk _ a | .exceptError _ a |
-    .listLength a | .listReverse a | .hashmapToList a | .structGet a _ | .tupleGet a _ =>
+    .listLength a | .listReverse a | .hashmapToList a | .structGet a _ | .tupleGet a _ |
+    .arrayToList a | .arrayFromList a =>
     a.mentions x
   | .hashmapPut m k v | .listFoldl m k v => m.mentions x || k.mentions x || v.mentions x
   | .let_ y e b => e.mentions x || (y != x && b.mentions x)
@@ -110,9 +111,10 @@ partial def _root_.Expression.binders : Expression → List String
   | .boolAnd a b | .boolOr a b | .equals a b | .lt a b | .le a b | .plus a b | .minus a b |
     .min a b | .max a b | .lcons a b | .listIndex a b | .listFilter a b | .listMap a b |
     .listFlatMap a b | .listFindIndex a b | .listSortOn a b | .listSortBy a b | .hashmapGet a b |
-    .hashmapMap a b => a.binders ++ b.binders
+    .hashmapMap a b | .arrayIndex a b => a.binders ++ b.binders
   | .boolNot a | .stringLength a | .optionSome a | .exceptOk _ a | .exceptError _ a |
-    .listLength a | .listReverse a | .hashmapToList a | .structGet a _ | .tupleGet a _ => a.binders
+    .listLength a | .listReverse a | .hashmapToList a | .structGet a _ | .tupleGet a _ |
+    .arrayToList a | .arrayFromList a => a.binders
   | .hashmapPut m k v | .listFoldl m k v => m.binders ++ k.binders ++ v.binders
   | .let_ y e b => y :: e.binders ++ b.binders
   | .structNew _ fes => fes.flatMap (·.2.binders)
@@ -503,6 +505,14 @@ partial def extractExpr (opts : ExtractOptions) (td : TypeDecls) (ctx : Context)
     sequenced ops [2, 0, 1] fun
       | [fl, fi, ff] => .list [.atom "seq-reduce", ff, fl, fi]
       | _ => .atom "nil"
+  | .arrayIndex a i => do
+    match ← infer a with
+    | .array t =>
+      let r ← call "lgtm--array-index" [a, i]
+      return if t.optionBoxed then r else .list [.atom "car", r]
+    | t => throw s!"an array index needs an array, but what is indexed here has type {t}"
+  | .arrayToList a => return .list [.atom "append", ← go a, .atom "nil"]
+  | .arrayFromList l => call "vconcat" [l]
   | .hashmapEmpty .. => return .list [.atom "make-hash-table", .atom ":test", fnRef "equal"]
   | .hashmapPut m k v => call "lgtm--hash-map-insert" [m, k, v]
   | .hashmapGet m k => do

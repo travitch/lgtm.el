@@ -23,7 +23,7 @@ namespace Extract
 /-- Whether a value of type `t` can hold a closure, looking through declared types. -/
 partial def _root_.Ty.mentionsFn (td : TypeDecls) (seen : List String := []) : Ty → Bool
   | .fn .. => true
-  | .option t | .list t => t.mentionsFn td seen
+  | .option t | .list t | .array t => t.mentionsFn td seen
   | .except a b | .hashmap a b => a.mentionsFn td seen || b.mentionsFn td seen
   | .tuple ts => ts.any (·.mentionsFn td seen)
   | .struct s =>
@@ -42,7 +42,7 @@ partial def _root_.Ty.mentionsFn (td : TypeDecls) (seen : List String := []) : T
 looked up through declared types. -/
 def _root_.Ty.holdsState : Ty → Bool
   | .struct s => s == "State"
-  | .option t | .list t => t.holdsState
+  | .option t | .list t | .array t => t.holdsState
   | .except a b | .hashmap a b => a.holdsState || b.holdsState
   | .tuple ts => ts.attach.any fun ⟨t, _⟩ => t.holdsState
   | _ => false
@@ -74,9 +74,10 @@ partial def sites (td : TypeDecls) (ctx : Context) (locals : List String) (under
     | .boolAnd a b | .boolOr a b | .equals a b | .lt a b | .le a b | .plus a b | .minus a b |
       .min a b | .max a b | .lcons a b | .listIndex a b | .listFilter a b | .listMap a b |
       .listFlatMap a b | .listFindIndex a b | .listSortOn a b | .listSortBy a b | .hashmapGet a b |
-      .hashmapMap a b => all [a, b]
+      .hashmapMap a b | .arrayIndex a b => all [a, b]
     | .boolNot a | .stringLength a | .optionSome a | .exceptOk _ a | .exceptError _ a |
-      .listLength a | .listReverse a | .hashmapToList a | .structGet a _ | .tupleGet a _ => sub a
+      .listLength a | .listReverse a | .hashmapToList a | .structGet a _ | .tupleGet a _ |
+      .arrayToList a | .arrayFromList a => sub a
     | .hashmapPut m k v | .listFoldl m k v => all [m, k, v]
     | .let_ x v b => do
       let t ← v.inferE td ctx

@@ -35,6 +35,7 @@ mutual
   | .int _, .int => true
   | .string _, .string => true
   | .list vs, .list t => Value.hasTypeAllB td vs t
+  | .array ⟨vs⟩, .array t => Value.hasTypeAllB td vs t
   | .hashmap kvs, .hashmap kt vt => Value.hasTypeKVB td kvs kt vt
   | .tuple vs, .tuple ts => Value.hasTypeZipB td vs ts
   | .option none, .option _ => true
@@ -96,6 +97,10 @@ mutual
   | .list (v :: vs) =>
     match Value.typeOf? td v with
     | some t => if Value.hasTypeAllB td vs t then some (.list t) else none
+    | none => none
+  | .array ⟨v :: vs⟩ =>
+    match Value.typeOf? td v with
+    | some t => if Value.hasTypeAllB td vs t then some (.array t) else none
     | none => none
   | .hashmap ((k, v) :: kvs) =>
     match Value.typeOf? td k, Value.typeOf? td v with
@@ -387,6 +392,16 @@ open Interp in
       let a ← ev env i
       let .closure cb cg ps body ← ev env f | throw .stuck
       foldlM (fun acc u => call ev td cb cg ps body [acc, u]) a vs
+    | .arrayIndex a i => do
+      let .array vs ← ev env a | throw .stuck
+      let .int n ← ev env i | throw .stuck
+      pure (.option (Value.arrayIndex? vs n))
+    | .arrayToList a => do
+      let .array vs ← ev env a | throw .stuck
+      pure (.list vs.toList)
+    | .arrayFromList l => do
+      let .list vs ← ev env l | throw .stuck
+      pure (.array vs.toArray)
     | .hashmapEmpty _ _ => pure (.hashmap [])
     | .hashmapPut m k v => do
       let .hashmap kvs ← ev env m | throw .stuck

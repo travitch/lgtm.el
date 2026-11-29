@@ -565,6 +565,16 @@ is no `KeyValues` rule here: a mapping rebinds no key. -/
 the bindings are already the list it hands back. -/
   | hashmapToListOperand : Stuck td env m → Stuck td env (.hashmapToList m)
   | hashmapToListNotHashmap : Eval td env m w → ¬w.IsHashmap → Stuck td env (.hashmapToList m)
+  /-- An array index is stuck where `listIndex` is, with an array in place of the list. -/
+  | arrayIndexOperand : Stuck td env a → Stuck td env (.arrayIndex a i)
+  | arrayIndexNotArray : Eval td env a v → ¬v.IsArray → Stuck td env (.arrayIndex a i)
+  | arrayIndexIndex : Stuck td env i → Stuck td env (.arrayIndex a i)
+  | arrayIndexIndexNotInt : Eval td env i v → ¬v.IsInt → Stuck td env (.arrayIndex a i)
+  /-- The two conversions are stuck in their operand or on an operand of the wrong shape. -/
+  | arrayToListOperand : Stuck td env a → Stuck td env (.arrayToList a)
+  | arrayToListNotArray : Eval td env a v → ¬v.IsArray → Stuck td env (.arrayToList a)
+  | arrayFromListOperand : Stuck td env l → Stuck td env (.arrayFromList l)
+  | arrayFromListNotList : Eval td env l v → ¬v.IsList → Stuck td env (.arrayFromList l)
   /-- Building a tuple is stuck exactly where one of its elements is.  How many elements there are
 is not checked against anything, so there is nothing else it could be. -/
   |
@@ -1140,6 +1150,23 @@ public theorem Eval.not_stuck {td : TypeDecls} {env : Env} {e : Expression} {v :
     cases hs with
     | hashmapToListOperand h => exact ihm h
     | hashmapToListNotHashmap hev hn => obtain rfl := Eval.unique hm hev; exact hn ⟨_, rfl⟩
+  | EArrayIndex a i ha hi iha ihi =>
+    rintro hs
+    cases hs with
+    | arrayIndexOperand h => exact iha h
+    | arrayIndexNotArray hev hn => obtain rfl := Eval.unique ha hev; exact hn ⟨_, rfl⟩
+    | arrayIndexIndex h => exact ihi h
+    | arrayIndexIndexNotInt hev hn => obtain rfl := Eval.unique hi hev; exact hn ⟨_, rfl⟩
+  | EArrayToList a ha iha =>
+    rintro hs
+    cases hs with
+    | arrayToListOperand h => exact iha h
+    | arrayToListNotArray hev hn => obtain rfl := Eval.unique ha hev; exact hn ⟨_, rfl⟩
+  | EArrayFromList l hl ihl =>
+    rintro hs
+    cases hs with
+    | arrayFromListOperand h => exact ihl h
+    | arrayFromListNotList hev hn => obtain rfl := Eval.unique hl hev; exact hn ⟨_, rfl⟩
   | ETupleNew es hlen hev ihev =>
     rintro hs
     cases hs with
@@ -1476,6 +1503,34 @@ public theorem Stuck.not_listIndex {td : TypeDecls} {env : Env} {l i : Expressio
   | listIndexNotList hev hn => exact hn (hlist _ hev)
   | listIndexIndex h => exact hi h
   | listIndexIndexNotInt hev hn => exact hn (hint _ hev)
+
+/-- `Stuck.not_listIndex` over an array. -/
+public theorem Stuck.not_arrayIndex {td : TypeDecls} {env : Env} {a i : Expression}
+    (ha : ¬Stuck td env a) (hi : ¬Stuck td env i)
+    (harr : ∀ v, Eval td env a v → v.IsArray) (hint : ∀ v, Eval td env i v → v.IsInt) :
+    ¬Stuck td env (.arrayIndex a i) := by
+  rintro hs
+  cases hs with
+  | arrayIndexOperand h => exact ha h
+  | arrayIndexNotArray hev hn => exact hn (harr _ hev)
+  | arrayIndexIndex h => exact hi h
+  | arrayIndexIndexNotInt hev hn => exact hn (hint _ hev)
+
+public theorem Stuck.not_arrayToList {td : TypeDecls} {env : Env} {a : Expression}
+    (ha : ¬Stuck td env a) (harr : ∀ v, Eval td env a v → v.IsArray) :
+    ¬Stuck td env (.arrayToList a) := by
+  rintro hs
+  cases hs with
+  | arrayToListOperand h => exact ha h
+  | arrayToListNotArray hev hn => exact hn (harr _ hev)
+
+public theorem Stuck.not_arrayFromList {td : TypeDecls} {env : Env} {l : Expression}
+    (hl : ¬Stuck td env l) (hlist : ∀ v, Eval td env l v → v.IsList) :
+    ¬Stuck td env (.arrayFromList l) := by
+  rintro hs
+  cases hs with
+  | arrayFromListOperand h => exact hl h
+  | arrayFromListNotList hev hn => exact hn (hlist _ hev)
 
 /-- A get on a hashmap is not stuck where neither operand is, the first produces hashmaps, and every
 key the second can produce has an answer in them.  A key the map does not bind is not among its
