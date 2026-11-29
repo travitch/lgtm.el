@@ -33,7 +33,7 @@ each gives a rule here:
   rule: nothing here mentions the branch a conditional did not take, exactly as `Eval` mentions
   neither.
 * *mismatch* — every subexpression evaluated, and what came back is not what the rule matches on.
-  `iteNotBool` is `ite`'s, and `Value.IsBool` and its eight neighbours below are what those rules
+  `iteNotBool` is `ite`'s, and `Value.IsBool` and its neighbours below are what those rules
   negate.
 
 A rule of `Eval` whose premises are all evaluations and whose result is built by a function
@@ -41,7 +41,7 @@ therefore has propagation rules and no mismatch rule: `structNew`, `indNew` and 
 stuck only where a field, an argument or an element is, and `lam`, the literals, `lnil`,
 `optionNone` and `hashmapEmpty` are never stuck at all.
 
-Two rules are deliberately *not* here.  `Expression.unreachable` is the first, for the reason it has
+Some rules are deliberately *not* here.  `Expression.unreachable` has none, for the reason it has
 no rule in `Eval`: reaching one is something a proof rules out, not something the type checker did.
 And nothing says a struct update that names a field the struct does not have is stuck —
 `FieldValues.update` drops it and the update has a value, so that is an ill-typed expression with
@@ -49,11 +49,9 @@ the wrong answer rather than no answer.
 
 ## What this is for
 
-`Progress` below is the theorem the relation exists to state, and writing the relation down is what
-found the one place the language went wrong: `Value.beqFields?` compared two struct values' fields
-positionally, so two values of one struct type built with their fields in different orders had no
-comparison at all.  It matches fields by name now, and `Stuck.eval_pairEquals` is the pair that used
-to be stuck.
+`Progress` below is the theorem the relation exists to state.  `Value.beqFields?` matches struct
+fields by name, so two values of one struct type built with their fields in different orders still
+have a comparison; `Stuck.eval_pairEquals` is such a pair.
 
 What a proof of the theorem still needs is canonical forms for `Value.HasType`, `ArgsHaveType`
 rebuilt from the argument types, and the totality of the two comparisons on the types their forms
@@ -114,8 +112,8 @@ left settles it, so the right operand is reached only from a `false`. -/
   |
   boolOrRightNotBool :
     Eval td env l (.bool false) → Eval td env r v → ¬v.IsBool → Stuck td env (.boolOr l r)
-  /-- A negation is stuck in its operand or on an operand that is not a `bool`, and that is all two
-rules over one operand can be.  No short circuit to read as a failure, unlike the two above: there
+  /-- A negation is stuck in its operand or on an operand that is not a `bool`, and that is all
+rules over one operand can be.  No short circuit to read as a failure, unlike `and` and `or`: there
 is no second operand for a value to make unreachable. -/
   | boolNotOperand : Stuck td env e → Stuck td env (.boolNot e)
   | boolNotNotBool : Eval td env e v → ¬v.IsBool → Stuck td env (.boolNot e)
@@ -135,8 +133,8 @@ checker's side of it. -/
   |
   equalsIncomparable :
     Eval td env l v₁ → Eval td env r v₂ → Value.beq? v₁ v₂ = none → Stuck td env (.equals l r)
-  /-- An ordering is the same three rules with `Value.lt?` in place of `Value.beq?`, and
-`Ty.orderable` is what rules the third out. -/
+  /-- An ordering is the same rules with `Value.lt?` in place of `Value.beq?`, and
+`Ty.orderable` is what rules the last out. -/
   | ltLeft : Stuck td env l → Stuck td env (.lt l r)
   | ltRight : Stuck td env r → Stuck td env (.lt l r)
   |
@@ -201,7 +199,7 @@ nothing here depends on where the declaration or the match put it. -/
       alts.lookup c = some (xs, body) →
       Stuck td ⟨xs.zip vs ++ env.bindings, env.globals⟩ body → Stuck td env (.indMatch scrut alts)
   /-- Arithmetic is stuck in either operand or on either operand that is not an `int`.  Both are
-always evaluated, so all four rules mention one operand only. -/
+always evaluated, so each rule mentions one operand only. -/
   | plusLeft : Stuck td env e₁ → Stuck td env (.plus e₁ e₂)
   | plusLeftNotInt : Eval td env e₁ v → ¬v.IsInt → Stuck td env (.plus e₁ e₂)
   | plusRight : Stuck td env e₂ → Stuck td env (.plus e₁ e₂)
@@ -244,7 +242,7 @@ mismatch rule: whatever came back is what gets wrapped, the way `optionSome`'s i
   | exceptOkInner : Stuck td env e → Stuck td env (.exceptOk ty e)
   | exceptErrorInner : Stuck td env e → Stuck td env (.exceptError ty e)
   /-- A match on an except is stuck in its scrutinee, on a scrutinee that is not an except, or in
-the case the scrutinee chose.  A match on an option's four rules with `Value.IsExcept` in place of
+the case the scrutinee chose.  A match on an option's rules with `Value.IsExcept` in place of
 `Value.IsOption` and a binding in both case rules rather than in one: an except has two cases and
 the form carries both, so there is no rule for a case that is missing, and an error is a value like
 any other rather than a failure. -/
@@ -268,7 +266,7 @@ head: a list's element type is whatever the head turned out to be. -/
   | lconsTail : Stuck td env e₂ → Stuck td env (.lcons e₁ e₂)
   | lconsTailNotList : Eval td env e₂ v → ¬v.IsList → Stuck td env (.lcons e₁ e₂)
   /-- A match on a list is stuck in its scrutinee, on a scrutinee that is not a list, or in the case
-the scrutinee chose.  A match on an option's four rules with `Value.IsList` in place of
+the scrutinee chose.  A match on an option's rules with `Value.IsList` in place of
 `Value.IsOption`: a list has two cases and the form carries both, so there is no rule for a case that
 is missing, and the empty list is a value like any other rather than a failure.  What the non-empty
 case adds is the second name in the environment its body is stuck under. -/
@@ -286,11 +284,11 @@ case adds is the second name in the environment its body is stuck under. -/
       Stuck td ⟨(hd, w) :: (tl, .list ws) :: env.bindings, env.globals⟩ cbody →
       Stuck td env (.listMatch scrut nbody hd tl cbody)
   /-- An index is stuck in either operand, on a first operand that is not a list, or on a second that
-is not an `int`.  Both are always evaluated, so each of the four rules mentions one operand only.
+is not an `int`.  Both are always evaluated, so each rule mentions one operand only.
 
 An index the list has no element at is not among the failures: that is the empty option, which is a
 value like any other — the same thing a key the map does not bind is to `hashmapGet`.  And where a get
-has a fifth rule for a lookup with no answer, this has none: `Value.index?` compares nothing, so there
+has a rule for a lookup with no answer, this has none: `Value.index?` compares nothing, so there
 is no `Ty.comparable` for its typing rule to impose and nothing for it to give up on. -/
   | listIndexOperand : Stuck td env l → Stuck td env (.listIndex l i)
   | listIndexNotList : Eval td env l v → ¬v.IsList → Stuck td env (.listIndex l i)
@@ -300,8 +298,8 @@ is no `Ty.comparable` for its typing rule to impose and nothing for it to give u
 makes — an element that does not fit the closure's parameter, a function of the wrong arity among
 them, or a call whose body is stuck — or on a call that answered with something other than a `bool`.
 
-That last rule is `listFindIndex`'s and `listSortBy`'s too, since all three hold their function to a
-`bool`.  The calls are made about every element, so `w ∈ vs` is all the last three rules need: each
+That last rule is `listFindIndex`'s and `listSortBy`'s too, since each holds its function to a
+`bool`.  The calls are made about every element, so `w ∈ vs` is all the call rules need: each
 element is either kept or dropped, so unlike a search there is none a filter does not reach.
 
 A list the predicate accepts nothing in is not among the failures.  That is the empty list, which is
@@ -353,7 +351,7 @@ that was is the whole of what has to be said. -/
       w ∈ vs →
       ArgsHaveType td ps [w] →
       Stuck td (Env.extend ⟨cbindings, cglobals⟩ ps [w]) body → Stuck td env (.listMap e f)
-  /-- A flat mapping is a mapping's six rules and one more: a call that produced something other
+  /-- A flat mapping is a mapping's rules and one more: a call that produced something other
 than a list, which is the one thing it asks of what its function returned. -/
   | listFlatMapOperand : Stuck td env e → Stuck td env (.listFlatMap e f)
   | listFlatMapNotList : Eval td env e v → ¬v.IsList → Stuck td env (.listFlatMap e f)
@@ -383,11 +381,11 @@ than a list, which is the one thing it asks of what its function returned. -/
 that is all either of them can be: neither looks at an element. -/
   | listLengthOperand : Stuck td env e → Stuck td env (.listLength e)
   | listLengthNotList : Eval td env e v → ¬v.IsList → Stuck td env (.listLength e)
-  /-- A search is a mapping's six rules with an answer that is not a `bool` for a seventh — which is
-`listSortBy`'s seventh, since both hold their function to a `bool` — and with the elements its calls
+  /-- A search is a mapping's rules with one more for an answer that is not a `bool` — which
+`listSortBy` has too, since both hold their function to a `bool` — and with the elements its calls
 are made about the ones it reaches rather than all of them.
 
-That is what `pre` is for in the last three rules.  A search stops at the first element the predicate
+That is what `pre` is for in the call rules.  A search stops at the first element the predicate
 accepts, so an element is handed to it only when every element before that one answered `false`, and
 the rules say so: an element the search never reaches contributes no way to be stuck, exactly as the
 branch a conditional did not take contributes none.  Everywhere else a call per element is made about
@@ -425,11 +423,11 @@ is a value like any other — the same thing a key the map does not bind is to `
       ¬w'.IsBool → Stuck td env (.listFindIndex e f)
   | listReverseOperand : Stuck td env e → Stuck td env (.listReverse e)
   | listReverseNotList : Eval td env e v → ¬v.IsList → Stuck td env (.listReverse e)
-  /-- A sort by a key is a mapping's six rules with a seventh for the ordering: two keys the
+  /-- A sort by a key is a mapping's rules with one more for the ordering: two keys the
 projection produced that `Value.cmp?` has no answer for, which is what `Ty.orderable` on the
 projection's result type rules out.
 
-The seventh rule is over two elements and the keys their calls produced, rather than over the whole
+That rule is over two elements and the keys their calls produced, rather than over the whole
 list of keys the way `Eval`'s premise is: a sort is stuck as soon as one pair of keys cannot be
 compared. -/
   | listSortOnOperand : Stuck td env e → Stuck td env (.listSortOn e f)
@@ -545,7 +543,7 @@ option, which is a value like any other. -/
   hashmapGetIncomparable :
     Eval td env m (.hashmap kvs) →
       Eval td env k vk → KeyValues.lookup? kvs vk = none → Stuck td env (.hashmapGet m k)
-  /-- A mapping over a hashmap is a mapping over a list's six rules with the calls taking a binding
+  /-- A mapping over a hashmap is a mapping over a list's rules with the calls taking a binding
 — the key beside the value it is bound to — as their two arguments.  Nothing is compared, so there
 is no `KeyValues` rule here: a mapping rebinds no key. -/
   | hashmapMapMap : Stuck td env m → Stuck td env (.hashmapMap m f)
@@ -574,7 +572,7 @@ the bindings are already the list it hands back. -/
   | arrayIndexNotArray : Eval td env a v → ¬v.IsArray → Stuck td env (.arrayIndex a i)
   | arrayIndexIndex : Stuck td env i → Stuck td env (.arrayIndex a i)
   | arrayIndexIndexNotInt : Eval td env i v → ¬v.IsInt → Stuck td env (.arrayIndex a i)
-  /-- The two conversions are stuck in their operand or on an operand of the wrong shape. -/
+  /-- The conversions are stuck in their operand or on an operand of the wrong shape. -/
   | arrayToListOperand : Stuck td env a → Stuck td env (.arrayToList a)
   | arrayToListNotArray : Eval td env a v → ¬v.IsArray → Stuck td env (.arrayToList a)
   | arrayFromListOperand : Stuck td env l → Stuck td env (.arrayFromList l)
@@ -608,7 +606,7 @@ public theorem Stuck.not_unreachable {td : TypeDecls} {env : Env} {t : Ty} {why 
 /-- The element a stuck search reached is one a successful search already answered for, or the match
 it stopped at.
 
-`Stuck`'s three `listFindIndex` rules reach their element only once every element before it answered
+`Stuck`'s `listFindIndex` rules reach their element only once every element before it answered
 `false`, and `EListFindIndexSome` says the same of its own prefix and match.  Two such
 decompositions of one list therefore either agree on where the match is, or the successful search's
 match sits inside the stuck one's prefix — and that is the case `Eval.unique` rules out, since that
@@ -629,7 +627,7 @@ form no rule of `Eval` can fire on.
 
 This is the theorem that makes a progress proof about one declaration a *corollary* of the proof
 that the declaration returns something, rather than the same induction written a second time for
-failure.  A theorem of the shape `∃ v, d.Apply ... v` now gives `¬Stuck td (d.callEnv ...) d.body`
+failure.  A theorem of the shape `∃ v, d.Apply ... v` gives `¬Stuck td (d.callEnv ...) d.body`
 for nothing, and it needs no more hypotheses than the construction proof did — see
 `CommentThread.linearize.not_stuck_body`, which is one line over
 `CommentThread.linearize.apply_exists`.
@@ -1201,14 +1199,12 @@ is why the lemmas below ask for hypotheses about what the subexpressions can eva
 for evaluations of them.
 
 Those hypotheses are stated over *every* value a subexpression can produce, not over one.  That is
-what a mismatch rule hands over — the `Eval` premise it carries is a derivation of its own — and
-when these were written nothing said it produced the same value as the caller's, so a lemma handed
-a single evaluation would have had nothing to say to those rules.
+what a mismatch rule hands over — the `Eval` premise it carries is a derivation of its own.
 
-`Eval.unique` now says it does, and the quantifier is no longer a cost to a caller that has an
-evaluation in hand: `Eval.Yields.forall_eval` (Eval/Yields.lean) discharges one of these hypotheses
-at the single value, which is what every `∀ v, Eval td env e v → P v` below amounts to now.  Where
-a subexpression is determined — a `varRef`, a `lam` — it never was a cost: `Eval.varRef_inv` and
+`Eval.unique` says it produces the same value as the caller's, so the quantifier is no cost to a
+caller that has an evaluation in hand: `Eval.Yields.forall_eval` (Eval/Yields.lean) discharges one
+of these hypotheses at the single value, which is what every `∀ v, Eval td env e v → P v` below
+amounts to.  Where a subexpression is determined — a `varRef`, a `lam` — `Eval.varRef_inv` and
 `Eval.lam_inv` answer for every value.
 
 A form whose calls are the thing that can go wrong gets one hypothesis per element or pair rather
@@ -1218,7 +1214,7 @@ evaluates every call, where `Stuck` names the one element whose call went wrong.
 proves both from the same facts about the element.
 
 One lemma per form the model's bodies use, each asking for the premises of its own rules and
-nothing else — together with the three except forms, which nothing uses yet and which are here so
+nothing else — together with the except forms, which nothing uses yet and which are here so
 that the first body to write one is not the thing that has to supply them. -/
 
 public theorem Stuck.not_varRef {td : TypeDecls} {env : Env} {x : String} {v : Value}
@@ -1238,7 +1234,7 @@ public theorem Stuck.not_intLit {td : TypeDecls} {env : Env} {i : Int} :
   cases hs
 
 /-- A `let` is not stuck where what it binds is not stuck and its body is not stuck under any
-binding that expression can produce.  The two rules of `Stuck` it has, one apiece. -/
+binding that expression can produce.  The rules of `Stuck` it has, one apiece. -/
 public theorem Stuck.not_let {td : TypeDecls} {env : Env} {x : String} {e body : Expression}
     (he : ¬Stuck td env e)
     (hbody : ∀ v, Eval td env e v → ¬Stuck td ⟨(x, v) :: env.bindings, env.globals⟩ body) :
@@ -1354,7 +1350,7 @@ public theorem Stuck.not_equals {td : TypeDecls} {env : Env} {l r : Expression}
     have := hcmp _ _ h₁ h₂
     simp [hnone] at this
 
-/-- An ordering is the same three rules with `Value.le?` in place of `Value.beq?`. -/
+/-- An ordering is the same rules with `Value.le?` in place of `Value.beq?`. -/
 public theorem Stuck.not_le {td : TypeDecls} {env : Env} {l r : Expression}
     (hl : ¬Stuck td env l) (hr : ¬Stuck td env r)
     (hcmp : ∀ v₁ v₂, Eval td env l v₁ → Eval td env r v₂ → (Value.le? v₁ v₂).isSome) :
@@ -1367,7 +1363,7 @@ public theorem Stuck.not_le {td : TypeDecls} {env : Env} {l r : Expression}
     have := hcmp _ _ h₁ h₂
     simp [hnone] at this
 
-/-- Arithmetic is not stuck where neither operand is and both produce `int`s.  Four rules, two per
+/-- Arithmetic is not stuck where neither operand is and both produce `int`s.  Two rules per
 operand, because both operands are always evaluated. -/
 public theorem Stuck.not_plus {td : TypeDecls} {env : Env} {e₁ e₂ : Expression}
     (h₁ : ¬Stuck td env e₁) (h₂ : ¬Stuck td env e₂)
@@ -1403,7 +1399,7 @@ public theorem Stuck.not_min {td : TypeDecls} {env : Env} {e₁ e₂ : Expressio
   | minRightNotInt hev hn => exact hn (hi₂ _ hev)
 
 /-- A negation is not stuck where its operand is not stuck and produces `bool`s, and that is all
-either of its two rules can be — `Stuck.not_listLength`'s shape over `bool` rather than `list`. -/
+either of its rules can be — `Stuck.not_listLength`'s shape over `bool` rather than `list`. -/
 public theorem Stuck.not_boolNot {td : TypeDecls} {env : Env} {e : Expression}
     (he : ¬Stuck td env e) (hb : ∀ v, Eval td env e v → v.IsBool) :
     ¬Stuck td env (.boolNot e) := by
@@ -1464,7 +1460,7 @@ public theorem Stuck.not_exceptError {td : TypeDecls} {env : Env} {ty : Ty} {e :
   | exceptErrorInner h => exact he h
 
 /-- A match on an except is not stuck where its scrutinee is not stuck, produces excepts, and leaves
-whichever case ran not stuck under what that case bound.  The four rules of `Stuck` it has, one
+whichever case ran not stuck under what that case bound.  The rules of `Stuck` it has, one
 apiece.
 
 Both cases are asked about, where `Stuck.not_optionMatch_unreachable` asks about one: the shape the
@@ -1499,7 +1495,7 @@ public theorem Stuck.not_lcons {td : TypeDecls} {env : Env} {e₁ e₂ : Express
   | lconsTailNotList hev hn => exact hn (hl _ hev)
 
 /-- A length is not stuck where its operand is not stuck and produces lists, and that is all either
-of its two rules can be. -/
+of its rules can be. -/
 public theorem Stuck.not_listLength {td : TypeDecls} {env : Env} {e : Expression}
     (he : ¬Stuck td env e) (hl : ∀ v, Eval td env e v → v.IsList) :
     ¬Stuck td env (.listLength e) := by
@@ -1572,7 +1568,7 @@ public theorem Stuck.not_hashmapGet {td : TypeDecls} {env : Env} {m k : Expressi
 /-- A mapping is not stuck where neither operand is, the first produces lists, the second closures,
 and every call it makes fits the closure and is not stuck.
 
-`hcall` is the one hypothesis the last two rules share, and it is stated per element: a mapping is
+`hcall` is the one hypothesis the call rules share, and it is stated per element: a mapping is
 stuck as soon as one call is, so which element that was is the whole of what those rules say. -/
 public theorem Stuck.not_listMap {td : TypeDecls} {env : Env} {e f : Expression}
     (he : ¬Stuck td env e) (hf : ¬Stuck td env f)
@@ -1839,7 +1835,7 @@ private theorem Stuck.eq_of_eval_pairNew {name : String} {f g : FieldName} {i j 
       rfl
     · simp at hnames
 
-/-- And it evaluates: both operands produce a struct value, and comparing the two now has an answer
+/-- And it evaluates: both operands produce a struct value, and comparing the two has an answer
 — `true`, since the fields are matched by the names they were written under rather than by where
 they were written. -/
 public theorem Stuck.eval_pairEquals : Eval Stuck.pairDecls ∅ Stuck.pairEquals (.bool true) := by
@@ -1854,11 +1850,11 @@ public theorem Stuck.eval_pairEquals : Eval Stuck.pairDecls ∅ Stuck.pairEquals
     · exact .EIntLit _
     · exact .EIntLit _
 
-/-- So it is not stuck, which is what the counterexample to `Progress` came to.
+/-- So it is not stuck.
 
-Taking the relation apart is what says so, and there are three ways it could have held: either
-operand stuck, which is a field's expression stuck and an `intLit` is not, or the comparison without
-an answer, which is what the fix removed. -/
+Taking the relation apart is what says so: it could hold with either operand stuck, which is a
+field's expression stuck and an `intLit` is not, or with the comparison without an answer, which
+`Value.beqFields?` matching fields by name rules out. -/
 public theorem Stuck.not_stuck_pairEquals : ¬Stuck Stuck.pairDecls ∅ Stuck.pairEquals := by
   rintro h
   cases h with

@@ -178,8 +178,8 @@ as it is the same for both. -/
 
 > not $expression
 
-The one unary form over `bool`, so there is no short circuit to speak of: the operand is what the
-answer is read off, and it is always evaluated. -/
+A unary form, so there is no short circuit to speak of: the operand is what the answer is read off,
+and it is always evaluated. -/
   | boolNot : Expression → Expression
   /-- Test if two values are equal via deep structural comparison.
 
@@ -353,8 +353,7 @@ The second argument is a function that compares two elements and returns a boole
 the first is less than or equal to the second.
 
 `listSortOn`'s other half: a key is read off one element and the ordering is the key type's own, where
-a comparison is handed two and answers for the pair itself.  So this is the one sort that asks nothing
-of any type — `Ty.orderable` is what a key must satisfy and a `bool` is a `bool` — which is what lets
+a comparison is handed two and answers for the pair itself.  So this sort asks nothing of any type — `Ty.orderable` is what a key must satisfy and a `bool` is a `bool` — which is what lets
 a list of structs be sorted by something no ordering reaches. -/
   | listSortBy : Expression → Expression → Expression
   /-- Fold the given list from the left, threading an accumulator through the step function.

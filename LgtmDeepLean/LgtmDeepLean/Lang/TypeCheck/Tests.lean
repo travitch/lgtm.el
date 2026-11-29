@@ -36,8 +36,8 @@ private def tree : InductiveDecl where
   name := "Tree"
   constructors := [("Leaf", [.int]), ("Node", [.ind "Tree", .ind "Tree"])]
 
-/-- A struct with a field of function type, which is the one thing a structural comparison cannot
-reach the bottom of. -/
+/-- A struct with a field of function type, which a structural comparison cannot reach the bottom
+of. -/
 private def withFn : StructDecl where
   name := "WithFn"
   fields := [("label", .string), ("step", .fn [.int] .int)]
@@ -136,7 +136,7 @@ private def ctx : Context :=
 
 #guard (Expression.lcons (.varRef "xs") (.varRef "xs")).infer types ctx == none
 
--- Lists are homogeneous across the new type too, so a mixed list has no type.
+-- Lists are homogeneous across `string` too, so a mixed list has no type.
 #guard (Expression.lcons (.stringLit "a") (.lnil .string)).infer types ctx == some (.list .string)
 
 #guard (Expression.lcons (.stringLit "a") (.lnil .int)).infer types ctx == none
@@ -441,9 +441,9 @@ private def ctx : Context :=
 
 #guard (Expression.listLength (.listLength (.varRef "xs"))).infer types ctx == none
 
--- A mapping takes its element type from what the function returns, which is the one list form whose
--- result is a list of something other than its operand's elements: `reverse` passes the type
--- through and `length` discards it, where this one replaces it.
+-- A mapping takes its element type from what the function returns, so its result is a list of
+-- something other than its operand's elements: `reverse` passes the type through and `length`
+-- discards it, where this one replaces it.
 #guard
   (Expression.listMap (.varRef "xs") (.lam [("x", .int)] (.varRef "x"))).infer types ctx ==
     some (.list .int)
@@ -539,8 +539,8 @@ private def ctx : Context :=
   !((Expression.listMap (.varRef "xs") (.lam [("x", .int)] (.varRef "x"))).check types ctx
         (.list .string)).isOk
 
--- A flat mapping takes its element type from *inside* what the function returns, which is the one
--- place a result type is read a layer in rather than whole: the same function under `map` gives
+-- A flat mapping takes its element type from *inside* what the function returns, reading the result
+-- type a layer in rather than whole: the same function under `map` gives
 -- a list of lists where this gives the list those were run together into.
 #guard
   (Expression.listFlatMap (.varRef "xs") (.lam [("x", .int)] (.lnil .string))).infer types ctx ==
@@ -668,7 +668,7 @@ private def ctx : Context :=
   (Expression.listSortOn (.varRef "n") (.lam [("x", .int)] (.varRef "x"))).infer types ctx == none
 
 -- The key has to be a type with an ordering, which is what sets this apart from every other list
--- form: `Ty.orderable` accepts `int` and `string` and the three formers that carry them, and turns
+-- form: `Ty.orderable` accepts `int` and `string` and the formers that carry them, and turns
 -- down a `bool`, a declared type, a hashmap and a function exactly as it does under `lt`.
 #guard
   (Expression.listSortOn (.varRef "xs") (.lam [("x", .int)] (.optionSome (.varRef "x")))).infer
@@ -804,7 +804,7 @@ private def ctx : Context :=
       types ctx ==
     none
 
--- The result has to be a `bool`, which is where the two sorts part company: a comparison answering
+-- The result has to be a `bool`, which is where the sorts part company: a comparison answering
 -- with an `int` is turned down where a projection returning one is exactly what `sortOn` wants.
 #guard
   (Expression.listSortBy (.varRef "xs")
@@ -841,7 +841,7 @@ private def ctx : Context :=
     some (.list .bool)
 
 -- What it produces is a list like any other, so the list forms nest into each other here too — the
--- two sorts among them.
+-- sorts among them.
 #guard
   (Expression.listSortBy (.listSortOn (.varRef "xs") (.lam [("x", .int)] (.varRef "x")))
           (.lam [("a", .int), ("b", .int)] (.le (.varRef "a") (.varRef "b")))).infer
@@ -866,7 +866,7 @@ private def ctx : Context :=
         (.list .bool)).isOk
 
 -- A filter holds its predicate to a search's: one parameter at the element type and a `bool` back.
--- What comes out is the list's own type, as the two sorts' is, since the elements that come back are
+-- What comes out is the list's own type, as the sorts' is, since the elements that come back are
 -- the ones that went in.
 #guard
   (Expression.listFilter (.varRef "xs")
@@ -956,8 +956,7 @@ private def ctx : Context :=
         (.option .int)).isOk
 
 -- A search holds its predicate to one parameter at the element type and a `bool` back, and what
--- comes out mentions neither: an `option int` whatever the list held, which is the one list type
--- that is neither a list nor an `int`.
+-- comes out mentions neither: an `option int` whatever the list held.
 #guard
   (Expression.listFindIndex (.varRef "xs")
           (.lam [("x", .int)] (.equals (.varRef "x") (.intLit 0)))).infer
@@ -1028,7 +1027,7 @@ private def ctx : Context :=
     some (.option .int)
 
 -- It reads a list like any other and what it produces is an option like any other, so a match takes
--- it apart where every other list form hands the next one a list.
+-- it apart rather than another list form.
 #guard
   (Expression.listFindIndex (.listSortOn (.varRef "xs") (.lam [("x", .int)] (.varRef "x")))
           (.lam [("x", .int)] (.equals (.varRef "x") (.intLit 0)))).infer
@@ -1192,8 +1191,7 @@ private def ctx : Context :=
 /-! ### Booleans and conditionals
 
 A `bool` is a type like any other — it nests under `list`, appears in a function type, and is distinct
-from everything else.  Two forms mention it: `boolLit`, which is where one comes from, and `ite`,
-which is what one is for. -/
+from everything else.  `boolLit` is where one comes from, and `ite` is what one is for. -/
 
 #guard Ty.bool == Ty.bool
 
@@ -1269,8 +1267,8 @@ which is what one is for. -/
 
 #guard (Expression.ite (.varRef "flag") (.varRef "flag") (.intLit 1)).infer types ctx == none
 
--- A literal is what lets a conditional be written without a `bool` in scope, so this is the first
--- form the checker can decide on its own.  Which literal it is makes no difference: a `bool` is a
+-- A literal is what lets a conditional be written without a `bool` in scope, so the checker can
+-- decide one under an empty context.  Which literal it is makes no difference: a `bool` is a
 -- `bool`, and both branches are checked either way.
 #guard (Expression.ite (.boolLit true) (.intLit 1) (.intLit 2)).infer types ctx == some .int
 
@@ -1336,7 +1334,7 @@ which is what one is for. -/
       types ctx ==
     some .int
 
--- The two boolean operators are `plus` and `minus` over `bool`: one type on both sides and the same
+-- The binary boolean operators are `plus` and `minus` over `bool`: one type on both sides and the same
 -- type out.  Which of the two it is makes no difference to typing — that is a question about
 -- evaluating them — so every case below holds of both.
 #guard (Expression.boolAnd (.varRef "flag") (.varRef "flag")).infer types ctx == some .bool
@@ -2500,11 +2498,11 @@ example {alts : List (CtorName × List String × Expression)}
 
 /-! ### Options
 
-The option type is the one type former besides `list` that is structural rather than nominal, so
-`types` has nothing to say about it: an `option` carries its element type, and a value of one is
+The option type is structural rather than nominal, like `list`, so `types` has nothing to say about
+it: an `option` carries its element type, and a value of one is
 either empty or holds a value of that type.  `ctx` gives `o` an `option int`, `op` an option of a
-declared struct, and `ofn` one of function type — which is the one thing a comparison cannot reach
-the bottom of, under an option as under a list. -/
+declared struct, and `ofn` one of function type — which a comparison cannot reach the bottom of,
+under an option as under a list. -/
 
 -- An option type is the element type and nothing else, so two of them agree exactly when their
 -- element types do, and an option is not the list of the same thing.
@@ -2695,7 +2693,7 @@ private def succOr : FuncDecl where
   body := .optionMatch (.varRef "o") (.intLit 0) "x" (.plus (.varRef "x") (.intLit 1))
   resultType := .int
 
--- A declaration over the new forms checks like any other, and against no table at all: an option
+-- A declaration over the option forms checks like any other, and against no table at all: an option
 -- names nothing for a `TypeDecls` to resolve.
 #guard (succOr.check {} []).isOk
 
@@ -2734,7 +2732,7 @@ private def nothing : FuncDecl where
 
 #guard !(({ nothing with body := Expression.optionNone .string } : FuncDecl).check {} []).isOk
 
--- Checking agrees with inference on the new forms too.
+-- Checking agrees with inference on the option forms too.
 #guard ((Expression.optionNone .int).check types ctx (.option .int)).isOk
 
 #guard !((Expression.optionNone .int).check types ctx (.option .string)).isOk
@@ -2752,8 +2750,8 @@ private def nothing : FuncDecl where
 
 An except relates two types and names no declaration, so it is structural the way `option` is and
 `types` has nothing to say about it.  `ctx` gives `r` an `except string int`, `rp` one whose payload
-is a declared struct, and `rfn` and `rfne` ones carrying a function type on either half — which is
-the one thing a comparison cannot reach the bottom of, under either half as under a list. -/
+is a declared struct, and `rfn` and `rfne` ones carrying a function type on either half — which a
+comparison cannot reach the bottom of, under either half as under a list. -/
 
 -- An except type is its two halves and nothing else, so two of them agree exactly when both halves
 -- do, and the order of the halves is part of the type.
@@ -2905,7 +2903,7 @@ private def succOrFail : FuncDecl where
   body := .exceptMatch (.varRef "r") "e" (.intLit 0) "x" (.plus (.varRef "x") (.intLit 1))
   resultType := .int
 
--- A declaration over the new forms checks like any other, and against no table at all: an except
+-- A declaration over the except forms checks like any other, and against no table at all: an except
 -- names nothing for a `TypeDecls` to resolve.
 #guard (succOrFail.check {} []).isOk
 
@@ -2939,7 +2937,7 @@ private def failIt : FuncDecl where
 #guard !(({ failIt with body := Expression.exceptError .string (.varRef "m") } : FuncDecl).check {}
     []).isOk
 
--- Checking agrees with inference on the new forms too.
+-- Checking agrees with inference on the except forms too.
 #guard ((Expression.exceptOk .string (.intLit 1)).check types ctx (.except .string .int)).isOk
 
 #guard !((Expression.exceptOk .string (.intLit 1)).check types ctx (.except .int .int)).isOk
@@ -3171,7 +3169,7 @@ function type, which is the case the condition is for. -/
       types ctx ==
     some (.hashmap .string (.fn [.int] .int))
 
--- An uncomparable *key* is turned down as it is under the other four forms, even though a mapping
+-- An uncomparable *key* is turned down as it is under the other forms, even though a mapping
 -- compares no key: the keys it carries through are the ones nothing could have done anything with.
 #guard
   (Expression.hashmapMap (.varRef "mbad")
@@ -3239,7 +3237,7 @@ function type, which is the case the condition is for. -/
   (Expression.hashmapToList (.hashmapEmpty .int (.list .string))).infer types ctx ==
     some (.list (.tuple [.int, .list .string]))
 
--- An uncomparable value type is as fine here as under the other four forms, and an uncomparable key
+-- An uncomparable value type is as fine here as under the other forms, and an uncomparable key
 -- is turned down as it is there — even though converting compares nothing, the way an empty map
 -- compares nothing and is held to it too.
 #guard
@@ -3336,7 +3334,7 @@ private def getOr : FuncDecl where
   body := .optionMatch (.hashmapGet (.varRef "m") (.varRef "k")) (.intLit 0) "x" (.varRef "x")
   resultType := .int
 
--- A declaration over the new forms checks like any other, and against no table at all: a hashmap
+-- A declaration over the hashmap forms checks like any other, and against no table at all: a hashmap
 -- names nothing for a `TypeDecls` to resolve.
 #guard (getOr.check {} []).isOk
 
@@ -3371,7 +3369,7 @@ private def bind : FuncDecl where
             FuncDecl).check
         {} []).isOk
 
--- Checking agrees with inference on the new forms too.
+-- Checking agrees with inference on the hashmap forms too.
 #guard ((Expression.hashmapEmpty .string .int).check types ctx (.hashmap .string .int)).isOk
 
 #guard !((Expression.hashmapEmpty .string .int).check types ctx (.hashmap .int .string)).isOk
@@ -3388,7 +3386,7 @@ private def bind : FuncDecl where
   ((Expression.hashmapPut (.varRef "m") (.varRef "s") (.varRef "n")).check types ctx
       (.hashmap .string .int)).isOk
 
-/-! ## The two tuple forms
+/-! ## The tuple forms
 
 A tuple type carries the types it relates, so neither form resolves a declaration the way the struct
 and inductive forms do and neither asks for comparability the way the hashmap forms do.  What is new
@@ -3465,7 +3463,7 @@ thing a tuple type is held to anywhere. -/
 
 #guard (Expression.tupleGet (.varRef "nope") 0).infer types ctx == none
 
--- The two forms nest into each other and into everything else: what each produces is an operand of
+-- The tuple forms nest into each other and into everything else: what each produces is an operand of
 -- whatever its type is an operand of.
 #guard (Expression.tupleGet (.tupleNew [.varRef "s", .varRef "n"]) 1).infer types ctx == some .int
 
@@ -3519,7 +3517,7 @@ private def roundTrip : FuncDecl where
       (.hashmapGet (.tupleGet (.varRef "pair") 0) (.tupleGet (.varRef "pair") 1))
   resultType := .option .int
 
--- A declaration over the new forms checks like any other, and against no table at all: a tuple
+-- A declaration over the tuple forms checks like any other, and against no table at all: a tuple
 -- names nothing for a `TypeDecls` to resolve.
 #guard (roundTrip.check {} []).isOk
 
@@ -3548,7 +3546,7 @@ private def roundTrip : FuncDecl where
 
 /-! ## Unreachable branches
 
-The one form under no condition at all: its annotation is its type, whatever that annotation is and
+A form under no condition at all: its annotation is its type, whatever that annotation is and
 whatever is in scope.  What there is to test is therefore not what it accepts but where it can
 stand — on a branch whose siblings settled a type it then has to agree with. -/
 
@@ -3748,7 +3746,7 @@ private def message (r : Except String Unit) : String :=
     "`sortOn` over a list of int needs a projection taking one int parameter, \
       but this one takes (string)"
 
--- And the one condition no other list form has says what the key's type was, since a key that
+-- And the condition on the key says what the key's type was, since a key that
 -- cannot be ordered is nothing the shape of the expression shows.
 #guard
   message

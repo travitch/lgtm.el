@@ -72,7 +72,7 @@ example : FuncDecl.Apply cons {} [] [.int 1, .list [.int 2]] (.list [.int 1, .in
   .EApply _ (.cons "x" (.int 1) (.cons "xs" (hasType_singleton (.int 2)) .nil))
     (.ECons _ _ (.EVarRef "x" rfl) (.EVarRef "xs" rfl))
 
--- An argument of the wrong type is now rejected at the call itself, rather than getting the body
+-- An argument of the wrong type is rejected at the call itself, rather than getting the body
 -- stuck once it is looked up.
 example (v : Value) : ¬FuncDecl.Apply cons {} [] [.int 1, .int 2] v := by
   rintro ⟨-, hargs, -⟩
@@ -1575,7 +1575,7 @@ example : FuncDecl.Apply pickFirst {} [] [.int 1, .int 2] (.int 1) :=
   .EApply _ (.cons "x" (.int 1) (.cons "y" (.int 2) .nil))
     (.EIteTrue _ _ _ (.EBoolLit true) (.EVarRef "x" rfl))
 
--- Which branch runs is now settled by the body rather than by the caller, so this holds for every
+-- Which branch runs is settled by the body rather than by the caller, so this holds for every
 -- pair of arguments and mentions only the one that comes back: `EIteFalse` would need the literal to
 -- have evaluated to `false`, and `EBoolLit` gives only `true`.
 private theorem pickFirst.eq_fst {x y : Int} {res : Value}
@@ -2044,7 +2044,7 @@ example (v : Value) : ¬arithProgram.Apply "missing" [.int 3] v := by
 /-! ## Structs
 
 A structure type is a top-level entity, so these examples carry a table of them the way the ones
-above carry a table of declarations.  Evaluation never consults that table — the three struct rules
+above carry a table of declarations.  Evaluation never consults that table — the struct rules
 work on the value alone — so it shows up only where a type does: in `check`, in `Value.HasType`, and
 in `ArgsHaveType`, which is why `Eval` carries it at all. -/
 
@@ -2231,7 +2231,7 @@ example : pointProgram.typeDecls = points :=
 
 #guard (pointProgram.check).isOk
 
--- The struct declaration is what makes it check: without it the three bodies mention a type that
+-- The struct declaration is what makes it check: without it the bodies mention a type that
 -- names nothing.
 #guard !(({ pointProgram with structDecls := [] } : Program).check).isOk
 
@@ -2254,7 +2254,7 @@ example : pointProgram.lookupStruct Point.name = some Point :=
   pointProgram.lookupStruct_self (by decide) (by simp [pointProgram])
 
 -- No declaration of it names a field twice either, and this one `check` is about: the extra
--- declaration below is one no body mentions, so the three bodies check exactly as before and it is
+-- declaration below is one no body mentions, so the bodies check exactly as before and it is
 -- the repeated field alone that turns the program down.
 example : pointProgram.FieldNamesUnique := by decide
 
@@ -2781,8 +2781,8 @@ example (vp vq v : Value) (h : FuncDecl.Apply samePoint points [] [vp, vq] v) :
 
 -- The same point written the other way round is the same point: the fields are matched by the names
 -- they were written under, so which order either value was built in decides nothing.  Compared
--- positionally this pair had no comparison at all — two well-typed values with no value for the
--- comparison, which `Value.beqFields?` matching by name is what fixed.
+-- positionally this pair would have no comparison at all — two well-typed values with no value for
+-- the comparison — which is why `Value.beqFields?` matches by name.
 example :
     Eval points ∅
       (Expression.equals (.structNew "Point" [("x", .intLit 1), ("y", .intLit 2)])
@@ -3189,8 +3189,7 @@ The option forms are the two values and the match between them.  There is no tab
 there is for the struct and inductive sections: an `option` carries its element type rather than
 naming a declaration, so nothing about one is resolved anywhere.
 
-They have no surface syntax yet, so the expressions are spliced in with `~(...)`: the DSL is what
-`@[lgtm] def` is written in, and a form it does not cover is still an ordinary `Expression`. -/
+The expressions are spliced in with `~(...)`, which takes any ordinary `Expression`. -/
 
 -- An empty option evaluates to the empty value, and its annotation goes nowhere: a value carries no
 -- type, so the two below produce the same value and it is only the type checker that tells them
@@ -3810,7 +3809,7 @@ example (body : Expression) (w : Value) :
 
 /-! ### Converting a map to a list
 
-`Map.toList` is the one hashmap form that compares nothing: the bindings are already the list it
+`Map.toList` compares nothing: the bindings are already the list it
 hands back, so the rule has no `KeyValues` premise and nothing about it can go wrong.  What it
 produces is one two-element tuple per binding, in the order the map carries them — which is the
 order they were put in, since nothing canonicalizes a `Value.hashmap`. -/
@@ -3972,8 +3971,8 @@ example (v : Value) : ¬Eval {} ∅ [lgtm| Map.map(hashmap(string, int), 1)] v :
 /-- Every value of `m` with one added to it, the keys left as they were: the shortest declaration
 the form is in, and the one place a map is read by something other than a key.
 
-It is also where a mapping over a *name* is written, which is no longer anything a type is read
-off: `Map.map` is the hashmap's mapping wherever it stands, and `List.map` the list's. -/
+It is also where a mapping over a *name* is written, which needs no type read off the name:
+`Map.map` is the hashmap's mapping wherever it stands, and `List.map` the list's. -/
 @[lgtm] private def bump (m : hashmap string int) : hashmap string int :=
   Map.map(m, fun (k : string) (v : int) => v + 1)
 
@@ -4016,9 +4015,7 @@ example (kvs : KeyValues) (v : Value) (h : FuncDecl.Apply bump {} [] [.hashmap k
 
 -- A function the key and the value do not fit is the other thing that can go wrong: the arguments
 -- are the binding, so `ArgsHaveType` turns down a function expecting an `int` key exactly as a call
--- with the wrong argument types is turned down.  The expression is written out rather than as a
--- fragment, from when a `map` over a name with no type to read was a list's mapping; a fragment
--- would do now.
+-- with the wrong argument types is turned down.
 example (v : Value) :
     ¬ Eval {} ⟨[("m", .hashmap [(.string "a", .int 1)])], []⟩
       (Expression.hashmapMap (.varRef "m") (.lam [("k", .int), ("v", .int)] (.varRef "v"))) v := by
@@ -4051,7 +4048,7 @@ converted one.  Inverting the rule leaves exactly that equality — the values a
 produced, and the keys are what no call was made about.
 
 Stated over `bump.body`, which is where the mapping over a name is written; a fragment would do as
-well, now that `Map.map` is a hashmap's mapping wherever it stands. -/
+well. -/
 private theorem bump.keys_of_eval {kvs kvs' : KeyValues}
     (h : Eval {} ⟨[("m", .hashmap kvs)], []⟩ bump.body (.hashmap kvs')) :
     kvs.map Prod.fst = kvs'.map Prod.fst := by

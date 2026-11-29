@@ -590,7 +590,7 @@ theorem completeCommentWithContent.preserves_wellFormed {td : TypeDecls} {gs : G
       c2.field? "parent" = some (.option (some pid)) →
       ∃ ref, CommentThreads.serverRef? t pid = some ref :=
     fun t ht pid hp => hWF.parentRegistered c0 t pid hcbeF ht (hparentSame.symm.trans hp)
-  -- with nothing being edited, the last two clauses hold of any state
+  -- with nothing being edited, the clauses about the comment being edited hold of any state
   have hOf : ∀ s', s'.HasType td (.struct "State") →
       s'.field? "commentBeingEdited" = some (.option none) →
       (∀ cm, s'.field? "commentManager" = some cm → CommentManager.WellFormed td cm) →
@@ -880,7 +880,7 @@ theorem addRemoteComments.progress {td : TypeDecls} {gs : Globals} {state : Valu
   cases happly with
   | EApply _ _ hbody => exact Eval.not_stuck hbody
 
-/-- The same under the model's own tables, where the two table hypotheses are discharged. -/
+/-- The same under the model's own tables, where the table hypotheses are discharged. -/
 theorem addRemoteComments.progress_modelProgram {state : Value}
     (hstate : state.HasType modelProgram.typeDecls (.struct "State"))
     (hReturns : State.GetRemoteConversationsReturns modelProgram.typeDecls state) :

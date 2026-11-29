@@ -15,7 +15,7 @@ written a second time for failure. -/
 
 /-- Two value lists that are pointwise determined by the same expression list are equal.
 
-This is the one helper the rules with a `List.zip` premise share — `EApp`, `EIndNew`, `ETupleNew`,
+This is the helper the rules with a `List.zip` premise share — `EApp`, `EIndNew`, `ETupleNew`,
 `EListMap`, `EListFlatMap` and `EListSortOn` all evaluate one subexpression per element and pin the
 lengths separately, because `List.zip` stops at the shorter list.
 
@@ -42,7 +42,7 @@ public theorem List.eq_of_zip_unique {α β : Type} {xs : List α} {vs ws : List
           fun p hp q hq hpq =>
             h p (by simp [List.zip_cons_cons, hp]) q (by simp [List.zip_cons_cons, hq]) hpq)
 
-/-- The same where the lists carry a key beside each value, which is the shape the three keyed rules
+/-- The same where the lists carry a key beside each value, which is the shape the keyed rules
 take: `EStructNew`, `EStructUpdate` and `EHashmapMap` pin the keys with a `List.map Prod.fst`
 equation rather than the lengths, and evaluate one subexpression per value.  So the keys come from
 `hkeys` and the values from `h`, and between them they settle the whole list. -/
@@ -113,7 +113,7 @@ public theorem List.length_eq_of_append_cons_eq {α : Type} {as bs cs ds : List 
 
 /-! ### Lists of a known length
 
-`List.length_eq_one_iff` is Lean core's; the two beside it are not, and they are what a proof reading
+`List.length_eq_one_iff` is Lean core's; the ones beside it are not, and they are what a proof reading
 the arguments of a concrete call wants — `FuncDecl.apply_of_eval_app` hands back a list whose length
 is all that is known of it, and a body passing two or three arguments is the common case.  Core has
 `List.eq_getElem_of_length_eq_two`, which answers the same question as an equation between indexed
@@ -138,15 +138,15 @@ need the value a `Stuck` premise produced identified with the one the derivation
 
 The proof is an induction on one derivation and an inversion on the other, and the expression
 settles which rule the other derivation used — so most cases are the subderivations' induction
-hypotheses and nothing else.  Three groups cost more:
+hypotheses and nothing else.  Some cost more:
 
 * the rules with a `List.zip` premise go through `List.eq_of_zip_unique` and
   `List.eq_of_zip_snd_unique`, which is that premise's induction hypothesis spent once rather than
-  eight times;
+  once per rule;
 * `EListFindIndexSome` against itself needs more than the subderivations: two searches may stop at
   different elements, and ruling that out is `List.length_eq_of_append_cons_eq` over the observation
   that the earlier element would then have to answer both `true` and `false`;
-* `EListFilter` and `EListSortBy` are the two cases that need a fact about the function the rule
+* `EListFilter` and `EListSortBy` are the cases that need a fact about the function the rule
   computes with, since each holds an arbitrary Lean function to the DSL one only where the form asks
   about it.  Two filters therefore produce `List.filter` of two predicates agreeing on the elements
   of the list, which `List.filter_congr` closes; two sorts produce `Value.sortWith` of two

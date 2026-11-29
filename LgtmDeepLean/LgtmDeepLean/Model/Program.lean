@@ -74,14 +74,14 @@ model's names, and the model's declarations under theirs.
 
 `Model.DeclaresTypes` is the first half, extended here rather than restated because the two are
 wanted in different places.  A lemma reading a field type calls nothing and takes the parent
-(`CommentManager.hasType_get?` and the two beside it); a theorem about a call needs both, since a
+(`CommentManager.hasType_get?` and the lemmas beside it); a theorem about a call needs both, since a
 body calls another declaration by *mentioning its name* and a `varRef` resolves through the globals
 table the body is run under (`FuncDecl.apply_of_eval_app`) — nothing ties the name a body writes to
 the `FuncDecl` this module collected, and a table holding something else under
 `"CommentManager.get"` runs a different program.  So the clauses below are the other half of what it
 means for a table to be the model's, and this is the one hypothesis that says it.
 
-Bundled because unbundled it is a line per name in every signature, which is what it was.  The cost
+Bundled because unbundled it is a line per name in every signature.  The cost
 is that a theorem taking this asks for every name in it, including those its own proof never calls;
 it comes to nothing where the tables are the model's, which is where they are really wanted, and
 `Model.declares_modelProgram` discharges every clause at once.  A theorem that wants to be read

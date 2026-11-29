@@ -49,17 +49,17 @@ def CommentThreads.commentInThread.body (nextIndex : Expression) : Expression :=
       | some(r) => r;
     new SelectedComment { version = selection.version, thread = selection.thread, comment = nextCommentRef }]
 
-/-- The second conjunct for either declaration: a call has a value, which is where the two
+/-- The second conjunct for either declaration: a call has a value, which is where the
 `unreachable`s are paid for.
 
-`Eval` has no rule for the form, so building a derivation *is* showing neither branch that reaches
-one is taken.  The search finds an index because the selected ref occurs among the refs of the
+`Eval` has no rule for the form, so building a derivation *is* showing no branch that reaches one
+is taken.  The search finds an index because the selected ref occurs among the refs of the
 linearized thread — `CommentThread.linearize_hasAllThreadComments` at `ref`, with
 `hManagerWF.refMatchesKey` to turn the comment the manager holds back into the ref the mapping read
 off it — and `exists_first_of_mem` is what turns that into the split
 `Eval.Yields.listFindIndex_found` needs.
 
-`CommentRef.beq?_eq_some` is what the `==` costs, three times over: it has an answer at all, it is
+`CommentRef.beq?_eq_some` is what the `==` costs, at each of: it has an answer at all, it is
 `false` at every ref before the selected one, and it is `true` at the selected one.
 
 `hparams` and `hbody` are how a declaration is named; both are `rfl` at a call, and `hbody` is what
@@ -986,8 +986,8 @@ theorem CommentBatch.isWellFormed.Inv.nil {td : TypeDecls} :
   reply := by simp
   before := by simp
 
-/-- One comment scanned without a violation: its ref unseen, `asParentOk` (`hparent`), the two puts
-of `s1`, and either no parent or the `asReplyOk` check and the put into `earliestReply`. -/
+/-- One comment scanned without a violation: its ref unseen, `asParentOk` (`hparent`), the puts of
+`s1`, and either no parent or the `asReplyOk` check and the put into `earliestReply`. -/
 theorem CommentBatch.isWellFormed.Inv.push {td : TypeDecls} {p : List Value}
     {R L E R' L' E₁ : KeyValues} {c ref sid : Value} {par : Option Value} {i m : Int}
     (hd : Model.DeclaresTypes td) (hinv : CommentBatch.isWellFormed.Inv td p R L E)
@@ -1271,7 +1271,7 @@ theorem CommentBatch.isWellFormed.step_scan {td : TypeDecls} {env : Env} {p : Li
         simp [lgtm_env] at hr
         subst hr
         simpa [Value.lt?, Value.cmp?] using hlt
-  -- `s1`: the two puts.
+  -- `s1`: the puts.
   cases hs1 with
   | EStructUpdate _ _ hsv hnames hus =>
   rename_i name fvs us
@@ -1505,7 +1505,7 @@ theorem CommentBatch.wellFormed_of_isWellFormed {td : TypeDecls} {gs : Globals}
     | list hall => exact hall
   obtain ⟨b1, h1, hbody⟩ := Eval.let_inv hbody
   obtain ⟨b2, h2, hbody⟩ := Eval.let_inv hbody
-  -- The initial `BatchScan`: three empty maps.
+  -- The initial `BatchScan`: empty maps.
   have hinit : CommentBatch.isWellFormed.Scan td [] (.option (some b1)) := by
     cases h1 with
     | @EStructNew fvs _ _ _ hnames hfs =>

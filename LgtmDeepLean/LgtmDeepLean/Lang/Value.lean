@@ -188,7 +188,7 @@ update. -/
 /-- Two association lists whose names are a permutation of each other resolve the same names.
 
 `List.lookup_isSome_congr` for a permutation rather than for equal name lists, which is what
-`Value.HasType`'s names clause now gives: what a lookup can answer depends on which names are there
+`Value.HasType`'s names clause gives: what a lookup can answer depends on which names are there
 and not on their order. -/
 public theorem List.lookup_isSome_of_perm_keys {α β γ : Type} [BEq α] [LawfulBEq α]
     {as : List (α × β)} {bs : List (α × γ)}
@@ -330,8 +330,8 @@ equal values, whatever order either value carries them in.
 By name rather than by position, which is what makes this total wherever `Ty.comparable` says a
 comparison can be made.  A `structNew` may write the declaration's fields in any order (see
 `Expression.fieldsComplete`) and the value keeps the order it was written in, so two values of one
-struct type need not carry their fields the same way round; compared positionally, such a pair had
-no answer at all — two well-typed values a comparison gave up on, which is a failure of progress
+struct type need not carry their fields the same way round; compared positionally, such a pair would
+have no answer at all — two well-typed values a comparison gives up on, which is a failure of progress
 rather than a question this cannot be asked.
 
 `FieldValues.extract?` is the walk: each field on the left is found by name on the right and *taken
@@ -340,11 +340,11 @@ rather than both matching the first.  A name the right value does not bind, and 
 value left over once the left has run out, are `false` — the answer two lists of different lengths
 get in `Value.beqList?`, and for the same reason: those are genuinely different values.
 
-What that costs is the `=` a `true` used to mean.  Two values of one struct type whose fields are in
-different orders now compare equal, and they are different `Value`s, so what this decides is
+What that costs is `=` as the meaning of a `true`.  Two values of one struct type whose fields are
+in different orders compare equal, and they are different `Value`s, so what this decides is
 `Value.Equiv` — equality up to the order a struct carries its fields in — and `Value.equiv_of_beq?`
-is what a proof reads a `true` with.  `Value.ne_of_beq?` is unaffected: a `false` is still a pair of
-values Lean's `=` holds apart.
+is what a proof reads a `true` with.  A `false` is a pair of values Lean's `=` holds apart
+(`Value.ne_of_beq?`).
 
 `none` is left for what `Value.beq?` has no answer for anywhere — a closure, or a hashmap, among the
 values two fields of one name hold.
@@ -378,8 +378,8 @@ same names, and `=` otherwise.  A closure and a hashmap fall to the last case an
 `Value.beq?` has no answer for either, so nothing is claimed about them — what the case is for is
 the pairs that disagree about which *constructor* they carry, where `=` is already false.
 
-It mirrors `Value.beq?` case for case, which is what makes `Value.beq?_eq_some_iff` the same
-induction the positional version was.
+It mirrors `Value.beq?` case for case, which is what makes `Value.beq?_eq_some_iff` an induction
+that follows the comparison step for step.
 
 Reflexivity is what is proved of it here, because that is what `Value.ne_of_beq?` needs.  Symmetry
 and transitivity are not: nothing in the development asks for either yet, and both are a second
@@ -604,14 +604,13 @@ end
 /-- Two values a comparison called equal are equivalent: the same value, up to the order a struct
 carries its fields in.
 
-`Value.eq_of_beq?` as it was — Lean's own `=` — is what this gave before `Value.beqFields?` matched
-fields by name, and it is what it still comes to wherever no struct is involved: `Value.Equiv` is `=`
-at every other position. -/
+It comes to Lean's own `=` wherever no struct is involved: `Value.Equiv` is `=` at every other
+position. -/
 public theorem Value.equiv_of_beq? {a b : Value} (h : Value.beq? a b = some true) :
     Value.Equiv a b :=
   (Value.beq?_eq_some_iff a b true h).mp rfl
 
-/-- And two it called unequal are unequal — Lean's own `≠`, which the `false` half does still give:
+/-- And two it called unequal are unequal — Lean's own `≠`, which the `false` half gives:
 a value is equivalent to itself, so a comparison that said `false` of two equal values would
 contradict `Value.Equiv.refl`. -/
 public theorem Value.ne_of_beq? {a b : Value} (h : Value.beq? a b = some false) : a ≠ b := by
@@ -886,7 +885,7 @@ and with a mapping over a list: one element out per element in. -/
 What `Expression.listSortBy` puts a list in order with: its elements, ordered by a comparison given
 as a function on two of them.
 
-The same `List.mergeSort` and the same stability, so the three facts below are the three above; what
+The same `List.mergeSort` and the same stability, so the facts below are the ones above; what
 is gone is the pairing, since there are no keys to carry alongside the elements.  The comparison is
 the one thing it takes rather than computes: `Value.le?` is what a key-sort compares with, and here
 `Eval` supplies a `Value → Value → Bool` that its premises hold to what the DSL function answered on
@@ -922,7 +921,7 @@ sort to be blind to what a comparison answers off the list, and nothing in Lean 
 `Init/Data/List/Sort/Lemmas.lean` has `mergeSort_perm`, `mergeSort_cons`, `mergeSort_append` and
 `mergeSort_of_pairwise`, and no congruence.
 
-So the two lemmas below, each following the recursion of the function it is about.  `List.merge`
+So the lemmas below, each following the recursion of the function it is about.  `List.merge`
 compares a head against a head and recurses on one side or the other, which is an induction on the
 two lengths together; `List.mergeSort` splits, sorts the halves and merges, which is an induction on
 the one length through `List.mergeSort_append` — the handle that gives the split without unfolding a
@@ -1111,10 +1110,10 @@ public theorem Value.mem_of_arrayIndex? {vs : Array Value} {i : Int} {v : Value}
 
 /-! ## Reading and rebinding a hashmap
 
-The two walks along a hashmap's bindings, and what each of them finds.  Both are `Value.beq?` run
-along the keys, so both are partial for the reason it is: a key the given one cannot be compared
+The walks along a hashmap's bindings, and what each of them finds.  Each is `Value.beq?` run
+along the keys, so each is partial for the reason it is: a key the given one cannot be compared
 with is one no answer about that key could be given over, and that is the `none` of the outer
-option.  `Ty.comparable` on the key type is what the three typing rules rule it out with, exactly as
+option.  `Ty.comparable` on the key type is what the typing rules rule it out with, exactly as
 `equals` rules out an incomparable operand — a well-typed hashmap form is one neither of these ever
 gives up on.
 
@@ -1286,12 +1285,12 @@ public theorem Env.lookup_of_globals {env : Env} {x : String}
 
 `Env.lookup` reads the bindings and then the globals, and a proof about a body spends almost nothing
 else: every `varRef` in it is one of these.  Unfolding `Env.lookup` into `List.lookup` and that into
-its `if`s reduces the walk and is what these proofs used to do, at the cost of leaving the whole
-environment to `decide` at every step.  The three lemmas below are the same walk as *rewrites* — one
+its `if`s reduces the walk too, at the cost of leaving the whole environment to `decide` at every
+step.  The lemmas below are the same walk as *rewrites* — one
 per shape the bindings can have — so a lookup in an environment with a variable in it, which has no
 `if` to reduce, takes the same steps as one in an environment written out.
 
-`lgtm_env`, below `FuncDecl.callEnv`, is the set these are gathered in, together with the two that
+`lgtm_env`, below `FuncDecl.callEnv`, is the set these are gathered in, together with the lemmas that
 put `Env.extend` and `FuncDecl.callEnv` into this shape. -/
 
 /-- No bindings left: the globals are what answers, which is where `Globals.value` builds the
@@ -1320,7 +1319,7 @@ public theorem Env.mk_bindings_globals {env : Env} : Env.mk env.bindings env.glo
 environment that body runs in.  The globals it can reach, the names it reads and what they are bound
 to, and the names it must resolve *through* the globals rather than through a binding.
 
-Three facts rather than a claim about the environment itself, because an environment a progress proof
+Separate facts rather than a claim about the environment itself, because an environment a progress proof
 builds is never in hand as a value: a lemma stated under every environment with these properties
 applies at whatever the `let`s above it turn out to have built, which is what lets the facts about a
 body be had before the body is reached.  That is why these are stated at `env.bindings` rather than
@@ -1354,7 +1353,7 @@ A closure has a function type when its body checks against the result type under
 *some* context its captured environment agrees with.  That agreement is `Env.HasType`, but it cannot
 be named here — `Env.HasType` is a definition, and it is defined in terms of `Value.HasType` — and it
 cannot even be written out as it stands, because the kernel refuses a recursive occurrence under an
-`∃`.  So the three halves of it are separated: the captured bindings and the context cover the same
+`∃`.  So its parts are separated: the captured bindings and the context cover the same
 names, and every value bound has the type promised for it.  `Value.hasType_closure_iff` puts them
 back together and is the form to use.
 
@@ -1433,7 +1432,7 @@ heard of would make `structGet` on it ill typed while the value carried somethin
 declared field the value lacks would make `structGet` well typed with nothing to hand back.
 
 A permutation of the declaration's names rather than agreement about which names a `lookup`
-answers for, which is the weaker statement it used to be and the reason `Progress` was false.
+answers for, which would be too weak for `Progress`.
 `List.lookup` stops at the first binding, so agreement about what it answers says nothing about a
 *second* binding of a declared field: it may hold anything, a hashmap or a closure among them, and
 then `Value.beq?` has no answer for two such values — a well-typed pair a comparison gives up on,
@@ -1441,10 +1440,10 @@ which is `Stuck.equalsIncomparable` at an expression that checks.  Counting the 
 out, since a repeated name makes the value's list one longer than the declaration's.
 
 It costs nothing to establish.  `Expression.fieldsComplete` already asks for this very permutation
-of a `structNew` — a field given twice is one of the three things it turns down — and
+of a `structNew` — a field given twice is one of the things it turns down — and
 `FieldValues.update` rebinds in place (`FieldValues.map_fst_update`), so neither way of building a
-struct value can produce a repeat.  `List.lookup_isSome_of_perm_keys` recovers the old clause where
-a proof wants it. -/
+struct value can produce a repeat.  `List.lookup_isSome_of_perm_keys` recovers agreement about what
+a `lookup` answers for where a proof wants it. -/
 | struct {name : String} {sd : StructDecl} {fvs : FieldValues} :
     td.ss.lookup name = some sd →
     (fvs.map Prod.fst).Perm (sd.fields.map Prod.fst) →
@@ -1472,7 +1471,7 @@ relation is as well founded here as it is for `list`. -/
 This is the environment-level counterpart of `Value.HasType`: it is what makes a `varRef` safe to
 evaluate, and it is the only thing `Eval.hasType` needs to know about an environment.
 
-The domains have to match in *both* directions now that globals exist.  A binding the context has
+The domains have to match in *both* directions.  A binding the context has
 not heard of would be read by `Env.lookup` in preference to a global of the same name, while
 `Expression.infer` would have gone to the global for its type — so without the second clause a
 stray binding could hand a `varRef` a value of the wrong type.
@@ -1754,7 +1753,7 @@ declaration, and through it the types the constructor's data is held to. -/
 /-! ### What a value of a base type is
 
 The inversions above are indexed on the value's constructor and answer what its type must be.  These
-three go the other way — the type is given and the value's shape is the unknown — which is the
+go the other way — the type is given and the value's shape is the unknown — which is the
 direction a reader of a well-typed value needs: a declaration says a field is an `int`, and what
 follows is that whatever is bound there is an `.int`.  Nothing is existential beyond the payload,
 since a base type is carried by exactly one constructor. -/
@@ -1791,7 +1790,7 @@ since a base type is carried by exactly one constructor. -/
 
 /-- And a value of a hashmap type is a `.hashmap`.
 
-The same direction as the three above — the type is given and the value's shape is the unknown — for
+The same direction as those above — the type is given and the value's shape is the unknown — for
 the one compound type whose bindings a reader of the value need not be told anything about: what a
 proof building an `Eval.EHashmapGet` needs of the map is the `KeyValues` the rule matches on, and
 the types its keys and values stand at are `Value.hasType_hashmap_iff`'s business rather than this
@@ -2177,7 +2176,7 @@ per binding asks of its second operand. -/
 
 /-! ### The shapes as one datum
 
-The eleven predicates above read as one function, so that a fact about *which* shape a value has can be
+The predicates above read as one function, so that a fact about *which* shape a value has can be
 carried as an equation rather than as a choice of predicate.  `Eval.shape` (Eval.lean) is what that
 buys: one theorem answers for every form whose rules all build a value of one shape, where the
 predicates would need one lemma per form.
@@ -2252,7 +2251,7 @@ where the value in hand is known only by its type — a call's result, read off 
 `resultType` through `FuncDecl.Apply.hasType`, is the case that keeps arising — and it is the
 `Value.hasType_*_iff` lemmas read at the shape rather than at the payload.
 
-Only the four shapes carried by one constructor need stating.  `Value.IsStruct` and
+Only the shapes carried by one constructor need stating.  `Value.IsStruct` and
 `Value.IsHashmap` are already what `Value.eq_struct_of_hasType` and `Value.eq_hashmap_of_hasType`
 produce, and nothing here asks a type for a closure or a tuple. -/
 
@@ -2309,8 +2308,8 @@ A value typed as a struct or as a list is, in fact, one: canonical forms over `V
 as existentials rather than as the `Value.hasType_*_iff` lemmas' equations, so a forward proof that
 only has an abstract `v : Value` and a `v.HasType ...` in hand can replace `v` by the literal shape
 `Eval`'s rules need to pattern-match on — `Eval.EStructGet` and friends ask for `Eval td env e
-(.struct name fvs)`, not for `v.HasType td (.struct name)`, and no inversion principle here has had
-to bridge the two before: every one of them is handed a value already known to be shaped like this,
+(.struct name fvs)`, not for `v.HasType td (.struct name)`, and no inversion principle here bridges
+the two: every one of them is handed a value already known to be shaped like this,
 by the `Eval` it inverts. -/
 
 public theorem Value.eq_struct_of_hasType {td : TypeDecls} {v : Value} {name : String}

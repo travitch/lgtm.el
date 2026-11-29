@@ -6,28 +6,27 @@ public import LgtmDeepLean.Lang.Eval.Unique
 
 `Eval.unique` says an expression has at most one value, so "`e` evaluates to `v`" and "`e`
 evaluates to *exactly* `v`" are the same proposition.  `Eval.Yields` is that proposition read the
-second way, and the lemmas below are its composition rules: one per form the model's bodies use —
-together with the except forms, which nothing uses yet and which are here so that the first body to
-write one is not the thing that has to supply them — each asking for the *facts* that form consumes,
+second way, and the lemmas below are its composition rules: one per form the model's bodies use,
+each asking for the *facts* that form consumes,
 an environment lookup, a field read, the `= some _` answer a partial operation gave, rather than for
 derivations of its subexpressions.
 
 This is the forward counterpart of the `Eval.*_inv` family (Eval.lean) and of `Stuck.not_*`
 (Progress.lean).  An inversion lemma takes a derivation apart and hands back existentials; a
 `Stuck.not_*` lemma refutes a form's failure rules; these *build*, which is what a proof that a
-declaration returns something does.  Three things made that expensive when written against the
-constructors directly, and each is answered here:
+declaration returns something does.  Written against the constructors directly that is expensive,
+for reasons each answered here:
 
-* a rule's conclusion does not determine the values its premises produced, so `Eval.ELet` had to be
+* a rule's conclusion does not determine the values its premises produced, so `Eval.ELet` has to be
   given `v₁` by hand.  A `Yields` hypothesis carries its value, so composing forwards determines it:
   nothing below is left for a caller to guess.
-* a rule with a `List.zip` premise asked for one evaluation per element of a list the caller had
-  just written out, which came to the same `intro p hp; simp; rcases` ten lines at every call.
+* a rule with a `List.zip` premise asks for one evaluation per element of a list the caller has
+  just written out, which comes to the same `intro p hp; simp; rcases` at every call.
   `Eval.YieldsAll` and `Eval.YieldsFields` are those premises as `cons` lists, so an argument list
   is `.cons h₁ (.cons h₂ (.cons h₃ .nil))`.
-* the `Stuck.not_*` family asks for hypotheses of the shape `∀ v, Eval td env e v → P v`, because
-  when it was written `Eval` was not known to be deterministic.  `Eval.Yields.forall_eval` is what
-  collapses those: the value is the one in hand. -/
+* the `Stuck.not_*` family asks for hypotheses of the shape `∀ v, Eval td env e v → P v`, which do
+  not assume `Eval` is deterministic.  `Eval.Yields.forall_eval` is what collapses those: the value
+  is the one in hand. -/
 
 /-- `Eval.Yields td env e v`: `e` evaluates under `env` to exactly `v`.
 
@@ -68,7 +67,7 @@ public theorem forall_eval {td : TypeDecls} {env : Env} {e : Expression} {v : Va
 The premises that run over a `List.zip` — `EApp`'s one evaluation per argument, `EStructNew`'s one
 per field — read as `cons` lists instead.  A body writes its argument lists out, so the list is
 concrete at every call site and a `cons` list is what a proof of such a premise amounts to; building
-one is `.cons h₁ (.cons h₂ .nil)` where the zip form was a `∀ p ∈ ...` to be introduced, simplified
+one is `.cons h₁ (.cons h₂ .nil)` where the zip form is a `∀ p ∈ ...` to be introduced, simplified
 and split case by case.
 
 The lengths come free: a `cons` list cannot pair an argument with nothing, where `List.zip` stops at
@@ -164,8 +163,8 @@ public theorem stringLit {td : TypeDecls} {env : Env} {s : String} :
 /-- A `let` evaluates what it binds and then its body with that value bound in front.
 
 The bound value comes from `he` rather than being an implicit for the caller to supply, which is
-what makes a chain of `let`s a chain of these: `Eval.ELet (v₁ := ...)` had to be told what its own
-first premise was going to produce. -/
+what makes a chain of `let`s a chain of these: `Eval.ELet (v₁ := ...)` has to be told what its own
+first premise will produce. -/
 public theorem let_ {td : TypeDecls} {env : Env} {x : String} {e body : Expression} {w v : Value}
     (he : Yields td env e w)
     (hbody : Yields td ⟨(x, w) :: env.bindings, env.globals⟩ body v) :
@@ -180,7 +179,7 @@ public theorem structNew {td : TypeDecls} {env : Env} {name : String}
 
 The field read is `Value.field?` of the operand's value rather than a lookup in a struct's fields,
 which is what the model's own hypotheses are (`selection.field? "thread" = some thread`) and what
-keeps the struct's name and field list out of the statement: writing it the other way round left
+keeps the struct's name and field list out of the statement: writing it the other way round leaves
 them as metavariables for the caller to supply by hand at every field read.  That a value
 `Value.field?` answers for is a struct value is `Value.isStruct_of_field?`. -/
 public theorem structGet {td : TypeDecls} {env : Env} {e : Expression} {v : Value} {f : FieldName}
@@ -633,7 +632,7 @@ empty list — are finished here, the lookup going to `yields_lookup`; every oth
 its subexpressions and its side conditions (a field read, a comparison's answer, an index in range)
 as goals.
 
-Four kinds of form are left out deliberately.  A call is one: which declaration it reaches and what
+Some kinds of form are left out deliberately.  A call is one: which declaration it reaches and what
 that declaration answers is the theorem the proof is spending, not something a step can decide.  The
 forms that call a function per element are another: their value is a list the caller has to produce.
 And `optionMatch` has two rules, of which this takes the one the model's `unreachable`-on-none shape

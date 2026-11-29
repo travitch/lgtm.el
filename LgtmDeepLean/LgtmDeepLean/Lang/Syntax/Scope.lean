@@ -34,21 +34,19 @@ convention rather than a restriction.
 
 The *names* are a different matter, and the prefix argument says nothing about them: resolving them
 checks things `Program.check` does not look at, since it checks the bodies of declarations and so
-never asks whether a struct's field type names a type anything declares.  Two of the mistakes the
-model had in it when this was written were of exactly that kind.  So the inline pass is not merely
+never asks whether a struct's field type names a type anything declares.  So the inline pass is not merely
 an earlier copy of the whole-program check; it is also the only thing that looks at some of this.
 
 ## Why an environment extension
 
 A persistent extension is loaded from an ordinary `import`, so a module gets the declarations of
 everything it imports with no bookkeeping of its own.  That is also what lets the surface syntax
-stop asking about Lean names: `Foo.bar` is one IR name rather than a field read when *the IR* has a
-declaration called `Foo.bar`, which this answers directly, where the Lean-name test it replaces
-needed every model module to `meta import` the modules it called. -/
+not ask about Lean names: `Foo.bar` is one IR name rather than a field read when *the IR* has a
+declaration called `Foo.bar`, which this answers directly. -/
 
 open Lean
 
-/-- One declaration an `lgtm` command has made, under whichever of the IR's three kinds it is. -/
+/-- One declaration an `lgtm` command has made, under whichever of the IR's kinds it is. -/
 public inductive IrDecl where
   | st (d : StructDecl)
   | ind (d : InductiveDecl)
@@ -66,8 +64,8 @@ public structure LgtmEntry where
 
 /-- The declarations in scope, as the tables that read them.
 
-`entries` is the whole of the state and the other three are derived from it, kept alongside so that
-a lookup is a lookup rather than a walk with a `match` in it.  All four are in declaration order. -/
+`entries` is the whole of the state and the others are derived from it, kept alongside so that
+a lookup is a lookup rather than a walk with a `match` in it.  All are in declaration order. -/
 public structure LgtmScope where
   entries : List LgtmEntry := []
   structs : Structs := []
@@ -115,7 +113,7 @@ public def addLgtmEntry [Monad m] [MonadEnv m] (e : LgtmEntry) : m Unit :=
 
 A mention of a name nothing declares is usually a name that *is* declared, spelled wrong or renamed
 out from under its callers.  The scope has every name, so saying which one it looks like costs a
-walk over a few dozen strings. -/
+walk over the names in scope. -/
 
 /-- The edit distance between `a` and `b`, capped at `limit`: how many single-character
 insertions, deletions and substitutions turn one into the other.

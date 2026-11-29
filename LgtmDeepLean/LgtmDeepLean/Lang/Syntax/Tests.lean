@@ -96,7 +96,7 @@ example : [lgtm| x + y - 1] = Expression.minus (.plus (.varRef "x") (.varRef "y"
 example : [lgtm| x + (y - 1)] = Expression.plus (.varRef "x") (.minus (.varRef "y") (.intLit 1)) :=
   rfl
 
--- The two `int` operations are calls of names of their own, `Comparable.min(a, b)` and
+-- The `int` operations are calls of names of their own, `Comparable.min(a, b)` and
 -- `Comparable.max(a, b)`, so a comma is what ends an operand and either nests without parentheses.
 example : [lgtm| Comparable.min(x, y)] = Expression.min (.varRef "x") (.varRef "y") :=
   rfl
@@ -120,7 +120,7 @@ example :
   rfl
 
 -- Binding as tightly as a call is what puts the arithmetic outside rather than in an operand, and
--- an operand reaching past a `+` needs no parentheses of its own any more.
+-- an operand reaching past a `+` needs no parentheses of its own.
 example :
     [lgtm| Comparable.min(x, y) + 1] =
       Expression.plus (.min (.varRef "x") (.varRef "y")) (.intLit 1) :=
@@ -136,7 +136,7 @@ example :
       Expression.le (.min (.varRef "x") (.varRef "y")) (.max (.varRef "x") (.varRef "y")) :=
   rfl
 
--- Neither name is a keyword any more, so `var` reaches a variable of either and is not needed to.
+-- Neither name is a keyword, so `var` reaches a variable of either and is not needed to.
 example : [lgtm| var"min"] = Expression.varRef "min" :=
   rfl
 
@@ -149,7 +149,7 @@ example : [lgtm| min] = Expression.varRef "min" :=
 example : [lgtm| max + 1] = Expression.plus (.varRef "max") (.intLit 1) :=
   rfl
 
--- What the two cost instead is a call of a name of their own.  The name on its own is a dotted
+-- What they cost is a call of a name of their own.  The name on its own is a dotted
 -- identifier like any other — a field read, since nothing declares `Comparable.min` — and `var` is
 -- what reaches a declaration that has taken the name.
 example : [lgtm| Comparable.min] = Expression.structGet (.varRef "Comparable") "min" :=
@@ -160,7 +160,7 @@ example : [lgtm| var"Comparable.min"(a, b)] =
   rfl
 
 -- How many operands each takes is the elaborator's business rather than the parser's, as it is for
--- the list's eight and the hashmap's two.
+-- the list's and the hashmap's operations.
 /-- error: 'Comparable.min' takes 2 argument(s), but 1 are given here -/
 #guard_msgs (error) in
 @[lgtm] def chkMinArity(x : int) : int :=
@@ -276,7 +276,7 @@ example :
 -- comparison against something starting with `=`.
 example : [lgtm| x <= y] ≠ Expression.lt (.varRef "x") (.varRef "y") := by simp
 
--- None of the three comparisons associates, so parentheses are what nests one in another — and a
+-- None of the comparisons associates, so parentheses are what nests one in another — and a
 -- comparison is an operand anywhere a `bool` is one.
 example :
     [lgtm| (x < y) == b] = Expression.equals (.lt (.varRef "x") (.varRef "y")) (.varRef "b") :=
@@ -445,7 +445,7 @@ example :
 -- A `match` on a list is the two cases it has, which is a `listMatch` rather than an `indMatch`: the
 -- empty case computes with nothing and the other binds the head and the tail the list was built
 -- from.  The alternatives are written with the tokens a list is written with, which is what tells
--- this reading of a `match` from the other two.
+-- this reading of a `match` from the others.
 example :
     [lgtm| match xs with | [] => 0 | hd :: tl => hd] =
       Expression.listMatch (.varRef "xs") (.intLit 0) "hd" "tl" (.varRef "hd") :=
@@ -488,8 +488,8 @@ example :
       Expression.listMatch (.listReverse (.varRef "xs")) (.intLit 0) "hd" "tl" (.varRef "hd") :=
   rfl
 
--- The alternatives of the other two readings are unchanged: neither mentions `[]` or `::`, so a
--- `match` on an inductive type or on an option parses as it did.
+-- The alternatives of the other readings mention neither `[]` nor `::`, so a `match` on an
+-- inductive type or on an option is not a `listMatch`.
 example :
     [lgtm| match c with | Red => 0 | Rgb(r, g, b) => r] =
       Expression.indMatch (.varRef "c")
@@ -819,20 +819,19 @@ example :
 
 -- An operand that is not a list is turned down rather than read as something else: the name says
 -- which mapping it is, so there is nothing left for a type to decide.  The message is the type
--- checker's and still names both readings, from when the one keyword had both.
+-- checker's and names both readings.
 /-- error: `map` needs a list or a hashmap, but its first operand has type int -/
 #guard_msgs (error) in
 @[lgtm] def chkMapInt(n : int) : list int :=
   List.map(n, fun (x : int) => x)
 
--- And a mapping over a list written as a hashmap's is turned down by the other message, where it
--- used to be the same form under the one keyword.
+-- And a mapping over a list written as a hashmap's is turned down by the other message.
 /-- error: a hashmap's mapping needs a hashmap, but its first operand has type list int -/
 #guard_msgs (error) in
 @[lgtm] def chkHashmapMapList(xs : list int) : list int :=
   Map.map(xs, fun (x : int) => x)
 
--- The eight take the operands they take, and the count is this pass's business: the parser reads a
+-- The operations take the operands they take, and the count is this pass's business: the parser reads a
 -- call and a call takes any number of them.
 /-- error: 'List.map' takes 2 argument(s), but 1 are given here -/
 #guard_msgs (error) in
@@ -898,7 +897,7 @@ unparenthesized. -/
 
 #guard !(({ yes with resultType := [lgtm_ty| int] } : FuncDecl).check {} []).isOk
 
--- So a `bool` no longer has to be passed in: a conditional can be written with its condition spelled
+-- So a `bool` need not be passed in: a conditional can be written with its condition spelled
 -- out, and a list of them needs no parameter either.
 @[lgtm] def flags : list bool := [true, false, true : bool]
 
@@ -994,7 +993,7 @@ example : succ.docstring = "One more than `x`." :=
 
 #guard (succ.check {} []).isOk
 
--- The DSL builds ill-typed programs as readily as well-typed ones; checking is still what rejects
+-- The DSL builds ill-typed programs as readily as well-typed ones; checking is what rejects
 -- them.
 #guard !(({ three with body := [lgtm| 1 + "a"] } : FuncDecl).check {} []).isOk
 
@@ -1493,7 +1492,7 @@ example :
       Expression.plus (.optionMatch (.varRef "o") (.intLit 0) "x" (.varRef "x")) (.intLit 1) :=
   rfl
 
--- A match naming neither is the `indMatch` it was, which is what the special case is special to.
+-- A match naming neither is an `indMatch`, which is what the special case is special to.
 example :
     [lgtm| match c with | Red => 0 | Rgb(r, g, b) => r] =
       Expression.indMatch (.varRef "c")
@@ -1920,8 +1919,8 @@ example :
       Expression.hashmapPut (.varRef "m") (.varRef "k") (.plus (.varRef "x") (.intLit 1)) :=
   rfl
 
--- A `{ ... with ... }` is a struct update and nothing else, now that an insertion is written as a
--- call: `{ p with }` is the struct update it has always been and so is every other.
+-- A `{ ... with ... }` is a struct update and nothing else, since an insertion is written as a
+-- call: `{ p with }` is a struct update and so is every other.
 example : [lgtm| {p with x := 1}] = Expression.structUpdate (.varRef "p") [("x", .intLit 1)] :=
   rfl
 
@@ -1935,8 +1934,9 @@ example :
         (.stringLit "a") :=
   rfl
 
--- The brackets are one form over two readings, and the type inferred for what is indexed is what
--- says which: a list gives a `listIndex` and everything else a `hashmapGet`.  A list literal
+-- The brackets are one form over several readings, and the type inferred for what is indexed is
+-- what says which: a list gives a `listIndex`, an array an `arrayIndex` and everything else a
+-- `hashmapGet`.  A list literal
 -- carries its own element type, so it is a list even in a fragment, where nothing else is.
 example :
     [lgtm| [1, 2 : int][0]] =
@@ -1953,7 +1953,7 @@ example :
         (.intLit 0) :=
   rfl
 
--- What was consulted is the operand's type rather than how it was arrived at, so anything else a
+-- What is consulted is the operand's type rather than how it was arrived at, so anything else a
 -- type is readable off reads the same way.
 example :
     [lgtm| (List.reverse([1, 2 : int]))[0]] =
@@ -1974,22 +1974,22 @@ example :
         (.listIndex (.lcons (.intLit 1) (.lcons (.intLit 2) (.lnil .int))) (.intLit 0)) :=
   rfl
 
--- An operand whose type is a hashmap is the lookup it has always been.
+-- An operand whose type is a hashmap is a lookup.
 example :
     [lgtm| hashmap(string, int)["a"]] =
       Expression.hashmapGet (.hashmapEmpty .string .int) (.stringLit "a") :=
   rfl
 
 -- And so is one with no type at all, which is the documented fallback: a fragment has no context,
--- so a free name has nothing to be read by and the brackets stay the lookup every `m[k]` written
--- before an index existed was.  An index over a free name is written inside a declaration instead.
+-- so a free name has nothing to be read by and the brackets are a lookup.  An index over a free
+-- name is written inside a declaration instead.
 example : [lgtm| xs[0]] = Expression.hashmapGet (.varRef "xs") (.intLit 0) :=
   rfl
 
 example : [lgtm| xs[i]] = Expression.hashmapGet (.varRef "xs") (.varRef "i") :=
   rfl
 
--- Arrays: the type, the two conversions, and the brackets over an operand inferred to be an array.
+-- Arrays: the type, the conversions, and the brackets over an operand inferred to be an array.
 example : [lgtm_ty| array int] = Ty.array .int :=
   rfl
 
@@ -2068,7 +2068,7 @@ example :
         (.minus (.listLength (.lcons (.intLit 1) (.lcons (.intLit 2) (.lnil .int)))) (.intLit 1)) :=
   rfl
 
--- Chaining is where the two readings part company.  The first bracket of a `list list int` is an
+-- Chaining is where an index and a lookup part company.  The first bracket of a `list list int` is an
 -- index and hands back an `option list int`, and an option is no list, so the second is a lookup —
 -- where `m[k1][k2]` is two lookups because neither needs the first to have produced a map.  See
 -- `chkChainedIndex` below for what that costs inside a declaration.
@@ -2195,8 +2195,7 @@ example : [lgtm_ty| list tuple(string, int)] = Ty.list (.tuple [.string, .int]) 
 example : [lgtm_ty| hashmap tuple(string, int)int] = Ty.hashmap (.tuple [.string, .int]) .int :=
   rfl
 
--- An insertion is written as a call of a name of its own, and it is the one hashmap operation taking
--- three operands: the map, the key and the value, each an expression needing no parentheses.
+-- An insertion is written as a call of a name of its own, and it takes three operands: the map, the key and the value, each an expression needing no parentheses.
 example :
     [lgtm| Map.insert(p.m, f(1), x + 1)] =
       Expression.hashmapPut (.structGet (.varRef "p") "m") (.app (.varRef "f") [.intLit 1])
@@ -2287,7 +2286,7 @@ example : [lgtm| Map.map(hashmap(string, int), fun (k : string) (v : int) => k)]
 
 -- What it produces is a map, so every form that reads one reads this: a lookup, an insertion,
 -- another mapping, and a conversion.  The lookup is read by the type of what it is given, which is
--- the one reading left that a type decides.
+-- the one reading a type decides.
 example :
     [lgtm| Map.map(hashmap(string, int), f)[k]] =
       Expression.hashmapGet (.hashmapMap (.hashmapEmpty .string .int) (.varRef "f")) (.varRef "k") :=
@@ -2310,7 +2309,7 @@ example :
   rfl
 
 -- How many operands each takes is this pass's business rather than the parser's, exactly as it is
--- for the list's eight: the parser reads a call and a call takes any number of them.
+-- for the list operations: the parser reads a call and a call takes any number of them.
 /-- error: 'Map.map' takes 2 argument(s), but 1 are given here -/
 #guard_msgs (error) in
 @[lgtm] def chkHashmapMapArity(m : hashmap string int) : hashmap string int :=
@@ -2321,7 +2320,7 @@ example :
 @[lgtm] def chkToListArity(m : hashmap string int) : list tuple(string, int) :=
   Map.toList(m, m)
 
--- What the two cost is a call of a name of their own.  The name on its own is a dotted identifier
+-- What they cost is a call of a name of their own.  The name on its own is a dotted identifier
 -- like any other — a field read, since nothing declares `Map.map` — and `var` is what reaches a
 -- declaration that has taken the name.
 example : [lgtm| Map.map] = Expression.structGet (.varRef "Map") "map" :=
@@ -2384,14 +2383,13 @@ example :
   rfl
 
 -- A conversion produces a list of tuples, which is a list like any other, so the mapping over one
--- is the list's and says so in its name where it used to be deduced.
+-- is the list's and says so in its name.
 example :
     [lgtm| List.map(Map.toList(hashmap(string, int)), f)] =
       Expression.listMap (.hashmapToList (.hashmapEmpty .string .int)) (.varRef "f") :=
   rfl
 
--- A hashmap's mapping over a list, and a list's over a hashmap, are both type errors now, where the
--- one keyword used to read either as what its operand was.
+-- A hashmap's mapping over a list, and a list's over a hashmap, are both type errors.
 #guard !(({ bumpAll with body := [lgtm| Map.map(xs, fun (x : int) => x + 1)] }
   : FuncDecl).check {} []).isOk
 
@@ -2408,7 +2406,7 @@ example : [lgtm| var"list"] = Expression.varRef "list" :=
   rfl
 
 -- `List.flatMap` reads its two operands the way `List.map` reads its two, and is read by nothing:
--- a list is the one thing there is to flat map over, where there are two to map over.
+-- a list is the one thing there is to flat map over.
 example : [lgtm| List.flatMap(xs, f)] = Expression.listFlatMap (.varRef "xs") (.varRef "f") :=
   rfl
 
@@ -2606,7 +2604,7 @@ example : [lgtm| var"findIndex"] = Expression.varRef "findIndex" :=
   rfl
 
 -- `List.sortOn` reads its two operands the way `List.map` reads its two, and is read by nothing:
--- there is one thing to sort, where there are two to map over.
+-- a list is the one thing there is to sort.
 example : [lgtm| List.sortOn(xs, f)] = Expression.listSortOn (.varRef "xs") (.varRef "f") :=
   rfl
 
@@ -2682,7 +2680,7 @@ example : [lgtm| var"sortOn"] = Expression.varRef "sortOn" :=
   rfl
 
 -- `List.sortBy` reads its two operands exactly as `List.sortOn` reads its two: the name is the whole of what
--- tells the two sorts apart here, since what the function takes is readable only where it is written
+-- tells the sorts apart here, since what the function takes is readable only where it is written
 -- out and says nothing about a named `f`.
 example : [lgtm| List.sortBy(xs, f)] = Expression.listSortBy (.varRef "xs") (.varRef "f") :=
   rfl
@@ -2720,7 +2718,7 @@ example :
   rfl
 
 -- What it produces is a list, so every form that reads one reads this, and it reads whatever produces
--- one: the two sorts nest into each other as readily as either nests with a mapping.
+-- one: the sorts nest into each other as readily as either nests with a mapping.
 example :
     [lgtm| List.reverse(List.sortBy(xs, f))] =
       Expression.listReverse (.listSortBy (.varRef "xs") (.varRef "f")) :=
@@ -2811,12 +2809,12 @@ example :
 @[lgtm] def chkFoldlArity(xs : list int) : int :=
   List.foldl(xs, 0)
 
--- And of `sortBy`, the last of the eight.
+-- And of `sortBy`.
 example : [lgtm| var"sortBy"] = Expression.varRef "sortBy" :=
   rfl
 
--- `var` is not needed for any of the seven, though: the names the eight used to be keywords under
--- are ordinary identifiers now, which is what writing the operations as calls gave back.
+-- `var` is not needed for any of them, though: the names are ordinary identifiers, since the
+-- operations are written as calls.
 example : [lgtm| reverse] = Expression.varRef "reverse" :=
   rfl
 
@@ -2826,7 +2824,7 @@ example : [lgtm| length + 1] = Expression.plus (.varRef "length") (.intLit 1) :=
 example : [lgtm| filter(xs)] = Expression.app (.varRef "filter") [.varRef "xs"] :=
   rfl
 
--- What the eight cost instead is a call of a name of their own.  The name on its own is a dotted
+-- What the operations cost is a call of a name of their own.  The name on its own is a dotted
 -- identifier like any other — a field read, since nothing declares `List.map` — and `var` is what
 -- reaches a declaration that has taken the name.
 example : [lgtm| List.map] = Expression.structGet (.varRef "List") "map" :=
@@ -3184,7 +3182,7 @@ scope, and one neither of them has is reported on the token itself. -/
 @[lgtm] def Threads.asAlist.sortThreadLists(n : int) : int := n
 
 -- Four edits apart and over twenty characters long is a rename rather than a coincidence, and is
--- said to be.  This is the mistake the model had in it when the checking was added.
+-- said to be.
 /--
 error: nothing named 'Threads.asAlist.sortThreads' is declared, and 'Threads' is not a variable in scope; did you mean 'Threads.asAlist.sortThreadLists'?
 -/
@@ -3307,7 +3305,7 @@ Each command is spelled as an attribute and then `def`, `structure` or `inductiv
 `structure`'s fields and an `inductive`'s constructors one to a line under a `where`.  What that
 buys is a file of DSL declarations that a tool reading Lean by its grammar can get through, and what
 it costs is nothing: the declarations below are Lean's own, written in a module that imports this
-syntax, and they still mean what they always did. -/
+syntax, and they mean what they would without it. -/
 
 @[simp] theorem lgtmAttrLeavesLeanAttrsAlone : 1 + 1 = 2 :=
   rfl

@@ -7,7 +7,7 @@ meta import LgtmDeepLean.Lang.Guarantee
 
 /-! # Progress and typing for `assignCommitsToRepositoryHistories`
 
-The one `unreachable` in the body is the read of a repository's base revision, one past the oldest
+The body's `unreachable` is the read of a repository's base revision, one past the oldest
 commit of the changeset found in its history.  `BaseRevisionExists` is what rules it out — the
 counterpart of the shallow model's precondition of the same name: every commit of the changeset a
 history contains is followed by an older one.  The rest of the hypotheses are the types of the
@@ -27,7 +27,7 @@ theorem assignCommitsToRepositoryHistories.apply_hasType {td : TypeDecls} {gs : 
 /-- `assignCommitsToRepositoryHistories` never goes wrong and always answers, with a value of its
 declared type.
 
-`hDeclares` resolves the three helpers the body calls and the structs it builds; `hHistory` and
+`hDeclares` resolves the helpers the body calls and the structs it builds; `hHistory` and
 `hCommits` are the arguments' types.  `hBase` is the one invariant spent, on the body's
 `unreachable`: a referenced commit's base revision is the history entry after the oldest of them,
 and it exists because every commit of the changeset a history holds has an older one after it. -/

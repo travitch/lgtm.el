@@ -318,7 +318,7 @@ Every element is spoken for, unlike `EListFindIndexSome`, whose premise stops at
 each element is either kept or dropped, so there is nothing a filter can leave unasked and no short
 circuit to carry.
 
-What comes back is the elements that went in, which is what `EListReverse` and the two sorts also
+What comes back is the elements that went in, which is what `EListReverse` and the sorts also
 hand back; how many of them there are is the one thing nothing here pins down, and that is where
 this parts company with `EListMap`. -/
   |
@@ -431,8 +431,7 @@ element to the closure's parameter rather than entering a function it was not wr
 body evaluated in the environment the closure captured rather than in the one the sort was written
 in.  What they produce is where the two forms part company — a key rather than an element.  The keys
 go into `Value.sortByKey` and nowhere else, and what comes back out is the list that went in,
-reordered: a sort is the one list form that calls a function per element and still returns a list of
-the type it was given.
+reordered: a sort calls a function per element and still returns a list of the type it was given.
 
 `Value.sortByKey` is stable, so the elements of equal keys come back in the order they were in.
 
@@ -568,7 +567,7 @@ than a closure is the only other thing that can go wrong here, and that is what 
   /-- A `toList` evaluates the map and hands its bindings back as a list, one two-element tuple per
 binding: the key beside the value it is bound to.
 
-Nothing is compared and nothing can go wrong, so this is the one hashmap rule with no `KeyValues`
+Nothing is compared and nothing can go wrong, so this has no `KeyValues`
 premise — the bindings are already the list this produces, and the walk is `List.map` over them.
 
 The order is the map's own, which is the order the bindings were put in: `Value.hashmap` canonicalizes
@@ -634,7 +633,7 @@ are for the type checker, which is the other relation stated over an `Expression
 
 One per form, each with the premises of its rule as an existential over whatever that rule left
 implicit.  No form below needs a hypothesis to say which rule applied: the expression determines the
-rule, so a value for the form is a value from that rule and nothing else.  `optionMatch` is the one
+rule, so a value for the form is a value from that rule and nothing else.  `optionMatch` is an
 exception — it has two rules — and the version here is for the shape the model writes, an
 `unreachable` on the empty case, which `Eval.not_unreachable` rules out.
 
@@ -661,7 +660,7 @@ nothing a proof of what a call *returned* has further use for.  A caller that wa
 
 /-! The literals and the arithmetic, where a rule reads the value off the operands with no premise
 beyond evaluating them.  A literal's inversion is an equation rather than an existential — there is
-nothing in it to be found — and the three arithmetic forms hand back the two `Int`s their operands
+nothing in it to be found — and the arithmetic forms hand back the two `Int`s their operands
 produced beside what the operation made of them. -/
 
 @[grind →] public theorem Eval.intLit_inv {td : TypeDecls} {env : Env} {i : Int} {v : Value}
@@ -759,7 +758,7 @@ for an `unreachable`, so a value for the match at all is a value for the scrutin
   | EOptionMatchNone _ _ _ _ _ hnone => exact absurd hnone Eval.not_unreachable
   | EOptionMatchSome _ _ _ _ hscrut hbody => exact ⟨_, hscrut, hbody⟩
 
-/-! The three except forms inverted.  The two that build a value hand back what they wrapped, as an
+/-! The except forms inverted.  The two that build a value hand back what they wrapped, as an
 equation rather than a choice: each has one rule, and the annotation appears in neither — there is no
 evaluation in it for a value to carry. -/
 
@@ -963,7 +962,7 @@ than a lemma of its own. -/
 
 /-- The shape every value of this form has, where the form has one.
 
-`none` at the eleven forms that do not: a name, a call, a conditional, a `let`, the five matches, a
+`none` at the forms that do not: a name, a call, a conditional, a `let`, the matches, a
 field or element read, and an `unreachable`.  Those produce whatever their subexpressions or their
 environment produced, so there is nothing syntactic to read — what a proof has instead is the
 inversion principle, which hands back the subexpression's own value.
@@ -1006,7 +1005,7 @@ public theorem Eval.shape {td : TypeDecls} {env : Env} {e : Expression} {v : Val
     {s : Value.Shape} (h : Eval td env e v) (hs : e.shape = some s) : v.shape = s := by
   cases h <;> simp_all [Expression.shape, Value.shape, Env.closure]
 
-/-! The five the model's progress proofs reach for by name, each one `Eval.shape` at its form.
+/-! The ones the model's progress proofs reach for by name, each one `Eval.shape` at its form.
 `Value.IsOption` and `Value.IsBool` rather than a shape equation because that is what the mismatch
 rules of `Stuck` negate. -/
 
@@ -1252,8 +1251,8 @@ public theorem Eval.hasType {td : TypeDecls} {env : Env} {ctx : Context} {e : Ex
     -- The function is a closure whose body was checked against a context of its own, exactly as in
     -- `EApp`, so what each call produced is of the closure's result type — which is the element
     -- type of the list the mapping built.  The list it was given contributes nothing: its element
-    -- type is the function's parameter type and goes no further, so this is the one mapping rule
-    -- that needs no induction hypothesis for its first operand.
+    -- type is the function's parameter type and goes no further, so this needs no induction
+    -- hypothesis for its first operand.
     obtain ⟨cctx, r', hcenv, hbodyty, heqf⟩ := Value.hasType_closure_iff.mp (ihf henv hf)
     injection heqf with _ hr
     subst hr
@@ -1278,7 +1277,7 @@ public theorem Eval.hasType {td : TypeDecls} {env : Env} {ctx : Context} {e : Ex
     _ =>
     obtain ⟨t', r, hl, -, -, rfl⟩ := Expression.infer_listSortOn_eq_some.mp ht
     -- The projection contributes nothing to the type: its calls produced the keys, and those are
-    -- dropped once the order is settled.  So this is the one mapping-shaped rule proved from the
+    -- dropped once the order is settled.  So this mapping-shaped rule is proved from the
     -- induction hypothesis for its *first* operand, which is where `EListMap` needs none.
     cases ihl henv hl with
     | list hall => exact .list (Value.hasType_sortByKey hall)

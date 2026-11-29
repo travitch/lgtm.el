@@ -28,7 +28,7 @@ the two other ways an expression has no value — divergence, and an `unreachabl
 second conjunct says a call has a value after all, which is where the model's invariants are spent.
 
 `Eval` has no rule for `unreachable` (`Eval.not_unreachable`), so a derivation of a value for the
-body is itself the proof that neither `unreachable` in it was evaluated: "the unreachables are not
+body is itself the proof that no `unreachable` in it was evaluated: "the unreachables are not
 reachable" needs no separate statement, and there is nothing weaker that could be said about them —
 an `unreachable` is reached or the call has a value.
 
@@ -41,7 +41,7 @@ to be proved. -/
 @[expose] public section
 
 /-- `nextCommentInThread` never goes wrong and always answers: no subexpression of its body is
-stuck, and a call to it has a value — so neither `unreachable` in it is reached, and the recursion
+stuck, and a call to it has a value — so no `unreachable` in it is reached, and the recursion
 `CommentThread.linearize` makes terminates.
 
 Both conjuncts come out of `CommentThreads.nextCommentInThread.apply_exists`: the second is it, and
@@ -57,7 +57,7 @@ have an answer.
 
 The rest is what the `unreachable`s cost, one hypothesis per `unreachable` reachable without it:
 
-* `hThreadsWF.childrenRegistered` and `hCovered` are `linearize`'s two — a child ref with no node,
+* `hThreadsWF.childrenRegistered` and `hCovered` are `linearize`'s — a child ref with no node,
   and a node naming a comment the manager does not hold — and `hNode` is what puts the selected
   thread in range of both, since `CommentThreads.NodesCovered` speaks of registered nodes only.
   `hThreadsWF.childEdgeWf` is what makes the recursion over the children well founded, and
@@ -411,7 +411,7 @@ theorem CommentThreads.nextThread.selectsNext {td : TypeDecls} {gs : Globals}
 /-- `previousThread` saturates at the first thread: when the selected thread's root is the root of
 the first thread in `toThreadsOrdered` order, the answer selects that thread, at its root comment.
 
-Unlike the other three this needs no well-formedness: the search stops at the first thread with the
+Unlike the others this needs no well-formedness: the search stops at the first thread with the
 selected root, and here that is the first thread whatever follows it. -/
 theorem CommentThreads.previousThread.saturates {td : TypeDecls} {gs : Globals}
     {threads manager version selection sel ref first v : Value} {rest : List Value}
@@ -532,7 +532,7 @@ theorem KeyValues.Models.ofHasType {td : TypeDecls} {kt vt : Ty} {kvs : KeyValue
     obtain ⟨o, ho⟩ := KeyValues.lookup?_of_keyTy hK hkeys hk
     simp [ho]
 
-/-- A well-typed `CommentThreads` value is a struct carrying its three maps, each modelling its own
+/-- A well-typed `CommentThreads` value is a struct carrying its maps, each modelling its own
 lookups. -/
 theorem CommentThreads.hashmapFields {td : TypeDecls} {threads : Value}
     (hd : Model.DeclaresTypes td) (h : threads.HasType td (.struct "CommentThreads")) :
@@ -604,9 +604,9 @@ theorem Stuck.not_let_optionMatch_unreachable {td : TypeDecls} {env : Env}
 /-- `addComment` never goes wrong on a well-formed pool and a comment with a server id, whether or
 not its parent is registered.
 
-`hThreadsWF` gives the three maps their types, which is what makes every get and put on them
+`hThreadsWF` gives the maps their types, which is what makes every get and put on them
 answer; `hComment` gives the fields the body reads; `hBackendId` rules out the first `unreachable`,
-which is what gives the root branch a value.  The reply branch's two `unreachable`s are not ruled
+which is what gives the root branch a value.  The reply branch's `unreachable`s are not ruled
 out — nothing here says the parent is registered — and reaching one is not being stuck. -/
 theorem CommentThreads.addComment.not_stuck {td : TypeDecls} {gs : Globals}
     {threads comment sid : Value}
@@ -627,7 +627,7 @@ theorem CommentThreads.addComment.not_stuck {td : TypeDecls} {gs : Globals}
   obtain ⟨nodes1, _, herase1, hnodes1, -, -⟩ := hnodes.put hd.keyTyCommentRef hrefTy hnodeTy
   obtain ⟨sids1, -, herases, -⟩ := hsids.put hd.keyTyServerId hsidTy hrefTy
   show ¬Stuck td _ (.let_ _ _ _)
-  -- the four `let`s before the match on `parent` all have values
+  -- the `let`s before the match on `parent` all have values
   refine Stuck.not_let_of_yields
     (.structNew (.cons "value" (.structGet (.varRef (by yields_lookup)) hrefF)
       (.cons "children" .lnil .nil))) ?_
@@ -969,7 +969,7 @@ theorem CommentThreads.addComment.apply_wellFormed {td : TypeDecls} {gs : Global
   obtain ⟨sids1, fs1, herases, hsids1, hfs1sid, hfs1⟩ := hsids.put hd.keyTyServerId hsidTy hrefTy
   obtain ⟨rootsE, hrerase, hrmem, -⟩ :=
     KeyValues.erase?_of_keyTy hd.keyTyThreadLocation hroots.keys hlocTy
-  -- the pool the body builds, read off its three maps
+  -- the pool the body builds, read off its maps
   have hnL : fvs.lookup "commentTreeNodes" = some (.hashmap nodes) := hnF
   have hsL : fvs.lookup "serverCommentIds" = some (.hashmap sids) := hsF
   have hrL : fvs.lookup "locationRoots" = some (.hashmap roots) := hrF

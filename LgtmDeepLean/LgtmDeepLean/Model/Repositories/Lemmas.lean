@@ -589,7 +589,7 @@ theorem assignCommitsToRepositoryHistories.findCommitRepoIndex.apply_good {td : 
   exact ⟨o, .EApply _ (.cons "commit" (.string c) (.cons "perRepositoryInfo"
     (hmap.hasType hsd) .nil)) hv, hgood⟩
 
-/-- A call has a value: the one `unreachable` — the read of a referenced repository's base
+/-- A call has a value: the body's `unreachable` — the read of a referenced repository's base
 revision — is never reached, given `BaseRevisionExists`. -/
 theorem assignCommitsToRepositoryHistories.apply_exists {td : TypeDecls} {gs : Globals}
     {historyIndex commitsInChange : Value}

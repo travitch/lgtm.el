@@ -148,8 +148,7 @@ structure CommentThreads.WellFormed (td : TypeDecls) (threads : Value) : Prop wh
     CommentThreads.node? threads ref = some node →
     node.field? "children" = some (.list childRefs) → child ∈ childRefs →
     ∃ childNode, CommentThreads.node? threads child = some childNode
-  /-- No cycle of child links.  This is what the fuel parameter stood in for: it is the measure the
-  recursion descends on. -/
+  /-- No cycle of child links: the measure the recursion descends on. -/
   childEdgeWf : WellFounded (CommentThreads.ChildEdge threads)
   /-- No node lists a child twice.  Together with `uniqueParent`, what makes the pool a forest
   rather than a DAG. -/
@@ -256,8 +255,8 @@ structure State.WellFormed (td : TypeDecls) (state : Value) : Prop where
   /-- Every file's selection is in the pool for its version. -/
   selectionsValid : State.SelectionsValid state
 
-/-- A rank function decreasing across every descent is enough to witness `childEdgeWf`: every future
-construction proof will have a rank in hand rather than a `WellFounded` already assembled. -/
+/-- A rank function decreasing across every descent is enough to witness `childEdgeWf`: a construction
+proof has a rank in hand rather than a `WellFounded` already assembled. -/
 theorem CommentThreads.wellFounded_childEdge_of_rank {threads : Value} (rank : Value → Nat)
     (h : ∀ child parent, CommentThreads.ChildEdge threads child parent → rank child < rank parent) :
     WellFounded (CommentThreads.ChildEdge threads) :=
@@ -265,8 +264,8 @@ theorem CommentThreads.wellFounded_childEdge_of_rank {threads : Value} (rank : V
 
 /-! ## What typing gives about what is read out
 
-The invariants above say which key a value was found under; these say what the value found is.  Both
-are one application of `Value.hasType_lookupField` to the typing clause and the declaration the
+The invariants above say which key a value was found under; these say what the value found is.  Each
+is one application of `Value.hasType_lookupField` to the typing clause and the declaration the
 table holds the struct to: `comments` and `commentTreeNodes` are hashmap fields, so whatever a
 lookup in one of them answers with is of that map's value type, which is all the type of a value
 read out of a manager or a thread pool can be known to be. -/
@@ -288,10 +287,9 @@ theorem CommentThreads.hasType_node? {td : TypeDecls} {threads : Value}
 
 /-- Every comment in the manager records its timestamp as an `int`.
 
-Was a clause of `CommentManager.WellFormed`, so that a theorem about the order comments come out in
-needed no type table and no typing hypothesis; now that typing is a clause it is a consequence, and
-one a caller of `CommentThreads.asAlist` no longer has to be handed separately.  `createdTimestamp`
-is an `int` field of `Comment`, and `CommentManager.hasType_get?` says the comment is one. -/
+A consequence of the typing clause of `CommentManager.WellFormed`, so a caller of
+`CommentThreads.asAlist` need not be handed it separately.  `createdTimestamp` is an `int` field of
+`Comment`, and `CommentManager.hasType_get?` says the comment is one. -/
 theorem CommentManager.timestampIsInt {td : TypeDecls} {manager : Value}
     (hd : Model.DeclaresTypes td)
     (hwf : CommentManager.WellFormed td manager) {ref c : Value}

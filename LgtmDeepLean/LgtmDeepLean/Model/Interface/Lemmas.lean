@@ -146,7 +146,7 @@ theorem completeCommentWithContent.finalizeTopLevel.not_stuck {td : TypeDecls} {
           (.cons "commentManager" (.varRef (by yields_lookup)) .nil))))
 
 /-- `finalizeFileScoped` never goes wrong, given a `State`, a comment with a server id, and a file
-state whose two thread pools are well formed. -/
+state whose thread pools are well formed. -/
 theorem completeCommentWithContent.finalizeFileScoped.not_stuck {td : TypeDecls} {gs : Globals}
     {state comment sid loc fileRef fs : Value}
     (hDeclares : Model.Declares td gs)
@@ -1013,7 +1013,7 @@ theorem existsQ_ite {td : TypeDecls} {env : Env} {c thn els : Expression} {b : B
 end Eval.Yields
 
 
-/-- A `BatchScan` value over the three maps. -/
+/-- A `BatchScan` value over its maps. -/
 def BatchScan.value (R L E : KeyValues) : Value :=
   .struct "BatchScan" [("seenRefs", .hashmap R), ("latestCreated", .hashmap L),
     ("earliestReply", .hashmap E)]
@@ -1370,7 +1370,7 @@ theorem CommentBootstrapState.checkFileCommentBatchesWellFormed.apply_exists {td
     (by yields_lookup) (.cons (.varRef (by yields_lookup)) (.cons .lam .nil)) hAE), hb⟩
 
 
-/-- A `CommentBootstrapState` value over its three fields. -/
+/-- A `CommentBootstrapState` value over its fields. -/
 def CommentBootstrapState.value (T : List Value) (B C : KeyValues) : Value :=
   .struct "CommentBootstrapState" [("topLevelComments", .list T), ("baseComments", .hashmap B),
     ("currentComments", .hashmap C)]
@@ -2008,7 +2008,7 @@ theorem CommentBootstrapState.commentsByRef.apply_exists {td : TypeDecls} {gs : 
           (fun q hq => (hacc q hq).1) hk hrefTy hacc' hw
         exact hcov k hk (.inr ⟨w', hw'⟩)
 
-/-- A comment of one of the three groups of a bootstrap state. -/
+/-- A comment of one of the groups of a bootstrap state. -/
 def CommentBootstrapState.InBatches (T : List Value) (B C : KeyValues) (c : Value) : Prop :=
   c ∈ T ∨ (∃ q ∈ B, ∃ ds, q.2 = .list ds ∧ c ∈ ds) ∨ (∃ q ∈ C, ∃ ds, q.2 = .list ds ∧ c ∈ ds)
 
@@ -2070,7 +2070,7 @@ theorem CommentBootstrapState.allComments.apply_exists {td : TypeDecls} {gs : Gl
   · exact hwsM (.list cs) (by simp) cs (.varRef (by yields_lookup)) c (hcsM q hq ds hds c hc)
 
 /-- `toCommentManager` answers with a manager binding each comment under its own ref, every comment
-of the three groups bound, and top-level threads assembled from the top-level group. -/
+of the groups bound, and top-level threads assembled from the top-level group. -/
 theorem CommentBootstrapState.toCommentManager.apply_exists {td : TypeDecls} {gs : Globals}
     (hDeclares : Model.Declares td gs) {T : List Value} {B C : KeyValues}
     (hT : CommentBatch.WellFormed td T) (hB : CommentBootstrapState.FileMapTy td B)

@@ -14,7 +14,7 @@ An `Expression` written out of its constructors stops being readable at about th
 adds notation for `Ty`, `Expression`, and `FuncDecl` so the same programs can be written the way the
 docstrings elsewhere already describe them — `fun (x : int) => x + 1`, `g(x)`, `x :: xs`.
 
-Five entry points:
+The entry points:
 
 * `[lgtm_ty| (int) -> string]` elaborates to a `Ty`.
 * `[lgtm| fun (x : int) => x + 1]` elaborates to an `Expression`.
@@ -26,7 +26,7 @@ Five entry points:
 * `@[lgtm, public_api] def | structure | inductive` is `@[lgtm] ...` with `isPublic` set.
 * `@[lgtm, private_api] def` is `@[lgtm] def` with `isExported` set.
 
-The four commands are spelled the way the Lean declaration each of them generates is: an attribute,
+The commands are spelled the way the Lean declaration each of them generates is: an attribute,
 then `def`, `structure` or `inductive`, with a `structure`'s fields and an `inductive`'s
 constructors one to a line under a `where`.  They are not Lean's declarations — the signature and
 the body are the DSL's, and `(x : int)` is a `FuncDecl` parameter rather than a Lean binder — but
@@ -37,10 +37,10 @@ by its parser get through a file of them.
 of the Lean declaration it makes, because the body has to be read under the declaration's own
 context rather than as a fragment.  See "What the commands do besides declare".
 
-What a DSL term elaborates to is an ordinary constructor application and costs nothing at run time,
-the way it did when all of this was a macro.  What is no longer the same is when it is checked.
+What a DSL term elaborates to is an ordinary constructor application and costs nothing at run time.
+What differs between a term and a declaration is whether it is checked.
 
-A *term* is still not checked: `[lgtm| 1 + "a"]` is a perfectly good `Expression` that happens to be
+A *term* is not checked: `[lgtm| 1 + "a"]` is a perfectly good `Expression` that happens to be
 ill typed, and `[lgtm| x + 1]` mentions an `x` that nothing need have bound, because a fragment has
 no context for either to be wrong in.
 
@@ -49,7 +49,7 @@ point, and what the check finds is reported on the part of the declaration that 
 of a name nothing declares, the innermost subexpression that does not type check.  That is what the
 elaborators below are for: they read a form into the value it denotes rather than into syntax for
 that value, so one pass holds the declaration and the syntax every part of it came from.
-`Program.check` is still the authority and still what `LgtmDeepLean.Model.Tests` runs; see the
+`Program.check` is the authority and what `LgtmDeepLean.Model.Tests` runs; see the
 "What the commands do besides declare" section below for what the two see differently.
 
 Scoping is the IR's, not Lean's: an identifier becomes a `varRef` of its own name, so the `x` in
@@ -60,8 +60,7 @@ Nothing about a DSL term is decided by what Lean names are in scope.  A *dotted*
 either one IR name or a field read, and which one it is cannot be read off the syntax: `Foo.bar` is
 the IR name `Foo.bar` when an `lgtm` command has declared that IR name, and otherwise the variable
 `Foo` with its field `bar` read.  What is consulted is the IR names an ordinary `import` brings in
-(`LgtmDeepLean.Lang.Syntax.Scope`), where it used to be the Lean names a `meta import` brought in —
-so a module calling another's declarations no longer needs to import it twice.
+(`LgtmDeepLean.Lang.Syntax.Scope`), so a module calling another's declarations imports it once.
 
 The keywords inside a DSL term — `bool`, `int`, `string`, `list`, `array`, `option`, `except`, `hashmap`,
 `tuple`,
@@ -85,8 +84,8 @@ keyword spelled as an identifier is one the identifier wins, so each of them is 
 dotted identifier and the name is read where names are resolved rather than where tokens are parsed
 (see the notes on them below).  What they cost is narrower than what a keyword costs, and it is not
 the name but the *call* of it: `List.map` alone is an identifier like any other, and a declaration
-that has taken the name is reachable as `var "List.map"(xs)`.  `not` is what is left of the prefix
-keywords the operations used to be written as, and the only one.
+that has taken the name is reachable as `var "List.map"(xs)`.  `not` is the only prefix keyword
+operation.
 
 `let`, `with`, `match`, `inductive`, `if`, `then` and `else` are written as plain symbols rather
 than with `&`, because Lean reserves all of them already: declaring them here takes nothing away that
@@ -218,7 +217,7 @@ private meta def spliceIndex? (s : String) : Option Nat :=
 
 Done on the `Expr` rather than on the value: a marker is a `varRef` or a `struct` of a reserved
 name, so `toExpr` turns it into a term of exactly one shape, and recognising that shape is a
-traversal of ten lines where recognising it in the value would be one case per form of the IR. -/
+short traversal where recognising it in the value would be one case per form of the IR. -/
 meta def plugSplices (splices : Array Expr) (e : Expr) : Expr :=
   if splices.isEmpty then e
   else
@@ -433,10 +432,10 @@ so `1 + 2 :: xs` is `(1 + 2) :: xs`, `f(x) + 1` is `(f(x)) + 1`, `x :: xs == ys`
 rather than consing onto a comparison, `x < y + 1` compares against the sum, and `x == y && b` is a
 conjunction of a comparison rather than a comparison against a conjunction.
 
-The three comparisons share one level and none of them associates, so `a == b == c` and `a < b <= c`
+The comparisons share one level and none of them associates, so `a == b == c` and `a < b <= c`
 are parse errors rather than one of the two readings each could have had.
 
-`Comparable.min(x, y)` and `Comparable.max(x, y)` are the other two `int` operations, written as
+`Comparable.min(x, y)` and `Comparable.max(x, y)` are the other `int` operations, written as
 calls of names of their own because neither has a symbol to be written with.  Being calls they bind
 as tightly as one, so `Comparable.min(x, y) + 1` is the minimum plus one.
 
@@ -448,7 +447,7 @@ The list operations are `List.reverse(xs)`, `List.length(xs)`, `List.map(xs, f)`
 `List.sortBy(xs, f)` and `List.foldl(xs, init, f)`, each written as a call of the operation it is: a name and its operands in one
 comma-separated group, the shape they would have had were they functions of a list library rather
 than forms of the language.  They differ in what comes back out: a reversal, a
-filter and the two sorts are lists of the same type, a mapping is a list of whatever its function
+filter and the sorts are lists of the same type, a mapping is a list of whatever its function
 returns, a flat mapping is the lists its function returns run together, a length is an `int`
 whatever the elements were, and a search is an `option int` — the position of the first element its
 predicate accepts, and nothing where it accepts none.  A filter and a sort take a function as a
@@ -458,7 +457,7 @@ under `List.filter`, a key apiece under `List.sortOn`, and the comparison itself
 `List.sortBy`.  A fold is of the type of its initial accumulator.
 
 A call is what each of them is written as rather than what each of them *is*: no form of the grammar
-is any of the nine — the call above is the form and the name is what says which operation it is — so
+is any of them — the call above is the form and the name is what says which operation it is — so
 how many operands each takes is nothing the parser imposes, and a list's mapping is
 `Expression.listMap` however a hashmap's is written.  Being written as a call means they bind as
 tightly as one and nest as one: `List.length(xs) + 1`, `List.map(List.reverse(xs), f)` and
@@ -466,9 +465,9 @@ tightly as one and nest as one: `List.length(xs) + 1`, `List.map(List.reverse(xs
 either, since a comma or the closing parenthesis is what ends it:
 `List.sortOn(xs, fun (x : int) => 0 - x)`.
 
-The tenth is `xs[i]`, an index, which is written as neither a call nor a keyword but as the brackets
+An index is `xs[i]`, which is written as neither a call nor a keyword but as the brackets
 a hashmap lookup is written in: it hands back an `option` of the element type, `none` where the list
-has no element at that position, and which of the two readings the brackets have is decided by the
+has no element at that position, and which reading the brackets have is decided by the
 type inferred for what is indexed.
 
 The two option values are written `some(1)` and `none : int`, and a `match` whose alternatives are
@@ -481,22 +480,19 @@ alternatives are named `error` and `ok` takes one apart.  Both carry a type, and
 half the value does not say: an except relates two types and either value pins exactly one of
 them.
 
-The five hashmap forms are `hashmap(string, int)`, `m[k]` — the brackets again, read as a lookup for
+The hashmap forms are `hashmap(string, int)`, `m[k]` — the brackets again, read as a lookup for
 everything that is not a list — `Map.insert(m, k, v)`, `Map.map(m, f)` and `Map.toList(m)`.  The
-last three are written as calls of names of their own, the way the list operations are and for the
+`Map.` ones are written as calls of names of their own, the way the list operations are and for the
 same reasons, and `Map.` is what their names say where `List.` is what the list's say: a mapping
-over a hashmap is `Map.map(m, f)` and nothing else, where it used to be the keyword `map` over
-either a list or a hashmap and which of the two was read off the type inferred for its first
-operand.  An insertion was written `{ m with [k] = v }`, the shape a struct update was written in
-then, which is a shape nothing of a hashmap takes now: a `{ ... with ... }` is a struct update and
+over a hashmap is `Map.map(m, f)` and nothing else.  A `{ ... with ... }` is a struct update and
 only that.
 
-The two tuple forms are `tuple(1, "a")` and `t.0`.  The first is written the way the *type*
+The tuple forms are `tuple(1, "a")` and `t.0`.  The first is written the way the *type*
 `tuple(int, string)` is, with its elements in one comma-separated group; the second is `p.x` with an
 index in place of the field name, which is what reading a positional type rather than a named
 declaration comes to.
 
-The three struct forms are `new Point { x = 1, y = 2 }`, `p.x`, and `{ p with x := 1 }` — an update
+The struct forms are `new Point { x = 1, y = 2 }`, `p.x`, and `{ p with x := 1 }` — an update
 binding its fields with `:=`, the way Lean's own update does, where a `new` binds them with `=`
 because Lean has nothing it is spelled like.  A field read
 is written two ways for one reason: `p.x` is a single identifier token as far as Lean's tokenizer is
@@ -537,9 +533,9 @@ syntax :max "[" lgtmExpr,* " : " lgtmTy "]" : lgtmExpr
 A prefix keyword binding as tightly as application, rather than an operator at a level of its own
 like `&&` and `||`: it reads one operand and no more, so `not b && c` is `(not b) && c` and
 `not (b && c)` takes parentheses.  That is the tightest a negation can be and the grouping every
-other language writing the three together gives them.  It is also the last operation written as a
+other language writing the three together gives them.  It is also the only operation written as a
 prefix keyword: the list's, the hashmap's and the `int`'s are calls of names of their own, and a
-negation stayed a keyword because one operand needs nothing said about where it ends.
+negation is a keyword because one operand needs nothing said about where it ends.
 
 Its operand must be a `bool` and so is what comes out, which is the type checker's business rather
 than the parser's.  `not` is a keyword, so it is not available as a variable name inside a DSL term;
@@ -561,12 +557,10 @@ syntax :max lgtmExpr:max noWs "." noWs ident : lgtmExpr
 /-- `{ p with x := 1, y := 2 }` is `p` with those fields rebound and the rest left alone.
 
 Each field is bound with `:=`, which is what Lean's own `{ p with x := 1 }` writes and what the DSL
-writes a `let` with.  `new Point { x = 1 }` keeps the `=` it always had: an update is the form Lean
-has a spelling for, so it is the form that follows it.
+writes a `let` with.  `new Point { x = 1 }` writes `=`: an update is the form Lean has a spelling
+for, so it is the form that follows it.
 
-The one reading a `{ ... with ... }` has: a hashmap's insertion used to be written in the same shape
-with its keys in brackets, and is `Map.insert(m, k, v)` now, so there is no term the two could be
-told apart by anymore and none that needs it. -/
+A `{ ... with ... }` has this one reading; a hashmap's insertion is `Map.insert(m, k, v)`. -/
 syntax :max "{" lgtmExpr " with " (ident " := " lgtmExpr),* "}" : lgtmExpr
 
 /-- `new Color.Rgb(255, 0, 0)` applies the constructor `Rgb` of the inductive type `Color`, and
@@ -648,21 +642,19 @@ syntax :max &"hashmap" "(" lgtmTy ", " lgtmTy ")" : lgtmExpr
 
 /-- `m[k]` is what `k` is bound to in `m`, and `xs[i]` the element of `xs` at the position `i`.
 
-One form over two readings — `hashmapGet` and `listIndex` — told apart by the type inferred for what
-is indexed: a `list` is an index and anything else a lookup.  Both produce an `option`, of the map's
-value type and of the list's element type respectively, so neither a key the map does not bind nor a
+One form over several readings — `hashmapGet`, `listIndex` and `arrayIndex` — told apart by the type
+inferred for what is indexed: a `list` or an `array` is an index and anything else a lookup.  Each
+produces an `option`, of the map's value type or of the sequence's element type, so neither a key the map does not bind nor a
 position the list has no element at is an error, and
 `match m[k] with | none => ... | some(x) => ...` is how both cases of either are read.
 
-Where the operand has no type there is nothing to decide by, and the reading is the lookup: that is
-what leaves every `m[k]` written before an index existed denoting what it did, and nothing is
-reported for it here, since an operand with no type is itself the innermost expression that does not
+Where the operand has no type there is nothing to decide by, and the reading is the lookup; nothing
+is reported for it here, since an operand with no type is itself the innermost expression that does not
 check and is already reported as such.  What it costs is that an index can only be written where the
 operand's type is readable — inside a declaration that is everywhere, while a bare `[lgtm| ...]`
 fragment has no context at all, so only an operand carrying its own type is one, and `[lgtm| xs[0]]`
-for a free `xs` is a lookup.  It is the one form read this way: `map` used to be the other, and the
-list operations below saying which they are in their own names is what left it alone with the
-reading.
+for a free `xs` is a lookup.  It is the one form read this way: the operations below say which they
+are in their own names.
 
 Written with no space before the `[`, which is what tells it from a list literal: `m [1 : int]` is
 two expressions and no parse, while `m[1]` is a lookup.  It binds as tightly as a field read and
@@ -674,40 +666,32 @@ syntax :max lgtmExpr:max noWs "[" lgtmExpr "]" : lgtmExpr
 
 /-! ### The list operations
 
-The nine are written as calls of names of their own — `List.reverse(xs)`, `List.map(xs, f)` and the
-seven others — where each but the later `List.foldl` used to be a prefix keyword: `reverse xs`,
-`map xs f`.  Three things come of
-the change, and together they are the whole of the reason for it.
+They are written as calls of names of their own — `List.reverse(xs)`, `List.map(xs, f)` and the
+others — rather than as prefix keywords, and what comes of that is the whole of the reason for it.
 
 A call says where its operands end, so nothing has to be parenthesized to keep them apart.  A prefix
-keyword reads its operands at `max` and a `fun` is the loosest form there is, which is what made
-every function operand parenthesized: `sortOn xs (fun (x : int) => 0 - x)` is
-`List.sortOn(xs, fun (x : int) => 0 - x)`, and a comma or the closing parenthesis is what ends an
-operand now.
+keyword would read its operands at `max`, and a `fun` is the loosest form there is, so every
+function operand would need parentheses; as a call, a comma or the closing parenthesis is what ends
+an operand: `List.sortOn(xs, fun (x : int) => 0 - x)`.
 
 A name that is the whole of the form can say which operation it is.  `List.map` is a list's mapping
-and nothing else, where `map` was a list's or a hashmap's according to the type inferred for its
-first operand — a reading the `Expression` a term denoted depended on, and the brackets of `m[k]`
-are now alone in having one.  A hashmap's mapping is `Map.map(m, f)`, which says in its own name
-what the deduction used to work out.
+and nothing else, and a hashmap's mapping is `Map.map(m, f)`, so the `Expression` a term denotes
+depends on no type inferred for an operand — the brackets of `m[k]` are alone in that.
 
 And the names cost nothing, where a keyword costs its name: `filter`, `length`, `reverse`, `sortOn`,
-`sortBy`, `findIndex` and `flatMap` are ordinary DSL variable names again, which as keywords they
-were not — `var "filter"` used to be the only way to reach one.  `map` and `toList` came back the
-same way when the hashmap's two operations were written as calls in their turn, and `min` and `max`
-when the `int`'s two did.
+`sortBy`, `findIndex`, `flatMap`, `map`, `toList`, `min` and `max` are ordinary DSL variable names.
 
-There is no form of the grammar for any of the nine, which is what it costs for them to read as
+There is no form of the grammar for any of them, which is what it costs for them to read as
 calls: `List.map(xs, f)` is the call form above over the dotted identifier `List.map`, since a
-keyword that is spelled as an identifier is one the identifier wins — so the nine names are told
+keyword that is spelled as an identifier is one the identifier wins — so these names are told
 from a call of anything else where a name is read rather than where one is parsed, in
 `namedOpOf?` and the call's case of `elabLgtmExprCore`.  What that costs in turn is those names as
 *callees*: `List.map(xs, f)` is the mapping whatever is declared, and a declaration named `List.map`
 is reachable only as `var "List.map"(xs, f)`.
 
 What the operations are *not* is functions.  Nothing binds `List.map`, it has no `Ty`, and
-`List.map(xs, f)` is an `Expression.listMap` rather than an `Expression.app` of anything: the forms
-of the language are what they always were and only their spelling is a library's.
+`List.map(xs, f)` is an `Expression.listMap` rather than an `Expression.app` of anything: they are
+forms of the language and only their spelling is a library's.
 
 `List.reverse(xs)` is the elements of `xs` in the opposite order.  What comes back is a list of the
 same type and the same length — the one list operation that asks nothing of any type beyond its
@@ -722,8 +706,7 @@ element replaced by what `f` returned for it.  The function takes one parameter,
 `(int) -> string` over a `list int`, and the result is a `list string` — the element type is the one
 thing a mapping over a list does *not* carry through.  Both the arity and what the mapping produces
 are the type checker's business rather than the parser's.  A hashmap's mapping is `Map.map(m, f)`,
-the operation this form used to share a keyword with, so a `Map.map` over a list no longer type
-checks and `List.map(m, f)` over a hashmap does not either.
+so a `Map.map` over a list does not type check and `List.map(m, f)` over a hashmap does not either.
 
 `List.flatMap(xs, f)` is `f` applied to each element of `xs` and the lists that came back run
 together: one list per element, concatenated in the order the elements were in.  The function takes
@@ -731,7 +714,7 @@ one parameter as a mapping's does, but it returns a *list*, so it is of type `(i
 over a `list int` — and what comes back is a `list string` rather than a list of lists.  That it
 must return a list at all is the type checker's business rather than the parser's, and it is the
 whole of what separates this from `List.map`: the same function under the other name would give a
-`list (list string)`.  So this is one of the two list operations whose result is not as long as its
+`list (list string)`.  So this is a list operation whose result need not be as long as its
 operand, and the only one that can be *longer*: a call returning `[: int]` drops the element it was
 given and one returning several puts several in its place, where a filter can only drop.  That is
 why there is a form for it rather than a mapping with something after it.
@@ -740,7 +723,7 @@ why there is a form for it rather than a mapping with something after it.
 predicate takes one parameter at the element type and answers with a `bool`, so it is of type
 `(int) -> bool` over a `list int` — `List.findIndex`'s predicate exactly, which is the type
 checker's business rather than the parser's.  What comes back is a `list int` still: the elements are
-the ones that went in, so the type is passed through as the two sorts' is, where a search hands back
+the ones that went in, so the type is passed through as the sorts' is, where a search hands back
 a position instead.  How many of them come back is the one thing nothing says, which is what
 separates this from a mapping: a mapping replaces each element, where this one keeps or drops it.
 
@@ -765,7 +748,7 @@ applied to two elements and says whether the first comes first.  The comparison 
 at the element type and returns a `bool`, so it is of type `(int, int) -> bool` over a `list int` —
 and what comes back is a `list int`, as `List.sortOn`'s does.  Being a `bool` is all that is asked
 of its result, which is the type checker's business rather than the parser's, and it is the whole of
-what separates the two sorts: a key must be of a type with an ordering, where a comparison *is* the
+what separates the sorts: a key must be of a type with an ordering, where a comparison *is* the
 ordering and so needs none.  That is what lets this sort a list of anything at all, including the
 types `List.sortOn` could order by nothing.  Elements the comparison does not separate keep the
 order they were in, which is what `Eval` says of the form rather than anything here.
@@ -785,10 +768,9 @@ The following operations are under the `Map` namespace:
 - `Map.toList(m)`
 
 `Map.insert(m, k, v)` is `m` with `k` bound to `v`, and any previous binding for `k` dropped.  Three
-operands where the other two take fewer, and the only hashmap operation taking more than one: the
-key and the value are expressions like any other, so `Map.insert(m, k, v)[k]` is the value just
-bound and `Map.insert(Map.insert(m, a, 1), b, 2)` is the two insertions
-`{ m with [a] = 1, [b] = 2 }` used to be one form of.  The key must be of the map's key type and the
+operands where the others take fewer: the key and the value are expressions like any other, so
+`Map.insert(m, k, v)[k]` is the value just bound and `Map.insert(Map.insert(m, a, 1), b, 2)` binds
+two keys.  The key must be of the map's key type and the
 value of its value type, and a key must be of a type that can be compared, which is the type
 checker's business rather than the parser's.
 
@@ -798,15 +780,13 @@ as well as the value, so it is of type `(string, int) -> int` over a `hashmap st
 parameters where a list's mapping takes one.  Both the arity and what the mapping produces are the
 type checker's business rather than the parser's.
 
-A hashmap's mapping and nothing else, where the keyword it was written with used to be a list's as
-well and which of the two it was was read off the type inferred for its first operand.  A list's
-mapping is `List.map(xs, f)`, which says in its name what the deduction used to work out, so a
-`Map.map` over a list is a type error rather than another form.
+A hashmap's mapping and nothing else: a list's mapping is `List.map(xs, f)`, so a `Map.map` over a
+list is a type error rather than another form.
 
 `Map.toList(m)` is the bindings of `m` as a list, one `tuple(k, v)` per binding, in the order the
 map carries them.  Its operand has to be a map, which is the type checker's business rather than the
 parser's: `Map.toList(m[k])` converts an option and does not check.  What comes back is an ordinary
-list, so the list's nine read it — `List.sortOn(Map.toList(m), f)` is how the bindings of a map are
+list, so the list operations read it — `List.sortOn(Map.toList(m), f)` is how the bindings of a map are
 put in an order of one's own. -/
 
 /-! ### The array operations
@@ -823,16 +803,14 @@ put in an order of one's own. -/
 
 /-! ### The `int` operations
 
-The two are `Comparable.min(a, b)` and `Comparable.max(a, b)`, written as calls of names of their
-own — where each used to be a prefix keyword: `min a b`, `max a b`.  A keyword is what they were
-because neither has a symbol to be written with, the way `+` and `-` do, and a call is what that
-makes them now: the operations of the language that no operator spells are spelled alike, whether
-the thing operated on is a list, a hashmap or an `int`.  `not` is the one exception, and one operand
-is why — there is nothing to keep apart.
+They are `Comparable.min(a, b)` and `Comparable.max(a, b)`, written as calls of names of their
+own because neither has a symbol to be written with, the way `+` and `-` do: the operations of the
+language that no operator spells are spelled alike, whether the thing operated on is a list, a
+hashmap or an `int`.  `not` is the one exception, and one operand is why — there is nothing to keep
+apart.
 
-What the change gives back is `min` and `max` as DSL variable names, which as keywords they were
-not: `var "min"` used to be the only way to reach one.  There is no form of the grammar for either
-of the two, for the reason there is none for the list's nine: `Comparable.min(a, b)` is the call
+`min` and `max` are ordinary DSL variable names.  There is no form of the grammar for either of
+the two, for the reason there is none for the list operations: `Comparable.min(a, b)` is the call
 form above over the dotted identifier `Comparable.min`, so the two names are told from a call of
 anything else where a name is read rather than where one is parsed, in `namedOpOf?` and the call's
 case of `elabLgtmExprCore`.  What that costs is a *call* of a declaration named `Comparable.min`,
@@ -898,7 +876,7 @@ checker's business rather than the parser's.  An alternative's expression extend
 can, so a `match` nested inside one needs parentheses — the same way a `let` does.
 
 `match o with | none => 0 | some(x) => x` and
-`match r with | error(e) => 0 | ok(x) => x` are the two special cases: alternatives named `none` and
+`match r with | error(e) => 0 | ok(x) => x` are the special cases: alternatives named `none` and
 `some` make an `optionMatch` and ones named `error` and `ok` an `exceptMatch`, since each of those
 types is taken apart by a form of its own.  Either pair has to be both of its alternatives and in
 that order, which the parser does not ask of the alternatives of an `indMatch` but which these ask
@@ -912,7 +890,7 @@ syntax :10 "match " lgtmExpr " with" lgtmAlt* : lgtmExpr
 alternatives are written with the tokens a *list* is written with rather than with constructor names:
 `[]` for the empty list and `hd :: tl` for one with a head.  Neither is a name, so they are a
 category of their own rather than `lgtmAlt`s — an alternative there is a constructor's name and the
-names it binds — and that is also what keeps the two readings of a `match` apart with nothing to
+names it binds — and that is also what keeps the readings of a `match` apart with nothing to
 decide.  Where `optionMatchAlts` chooses between an option and a declared inductive type, a parse of
 these alternatives is a match on a list already; the cost `optionMatch` pays, of an inductive type
 that declares a constructor called `none`, is one this form does not pay at all. -/
@@ -961,7 +939,7 @@ syntax :55 lgtmExpr:56 " :: " lgtmExpr:55 : lgtmExpr
 
 /-- `a == b` compares two values structurally, however deep they are.
 
-It is the loosest of the operators but the two boolean ones, so `x + 1 == y` and `x :: xs == ys`
+It is the loosest of the operators but the boolean ones, so `x + 1 == y` and `x :: xs == ys`
 need no parentheses, and it is non-associative: `a == b == c` is a parse error rather than one of
 the two comparisons it could have meant.  A comparison *of* comparisons is written with the parentheses that
 say which, since what one produces is an ordinary `bool`.
@@ -982,7 +960,7 @@ The operands must have the same type and it must be one with an ordering — `in
 `option`, `list` or `tuple` of those, compared lexicographically — which is the type checker's
 business rather than the parser's.
 
-These two are the whole of the IR's ordering: `a > b` is `b < a` written the other way round, so
+These are the whole of the IR's ordering: `a > b` is `b < a` written the other way round, so
 there is no form for it here. -/
 syntax :50 lgtmExpr:51 " < " lgtmExpr:51 : lgtmExpr
 
@@ -990,7 +968,7 @@ syntax :50 lgtmExpr:51 " <= " lgtmExpr:51 : lgtmExpr
 
 /-- `a && b` is `true` when both operands are, and `a || b` when either is.
 
-They are the two loosest operators there are, `||` looser than `&&` and both looser than `==`, so
+They are the loosest operators there are, `||` looser than `&&` and both looser than `==`, so
 `x == y && b` and `List.length(xs) == 0 || b` need no parentheses and `a || b && c` is
 `a || (b && c)` — the precedences every other language writing them this way gives them.  Both are
 left-associative, unlike `==`: `a && b && c` is `(a && b) && c`, which is the same answer either
@@ -1298,7 +1276,7 @@ meta partial def elabLgtmExprCore (ctx : Context) (stx : TSyntax `lgtmExpr) :
       let es ← elabList es.getElems
       return es.foldr (init := .lnil t) .lcons
   | `(lgtmExpr| $f($args,*)) => do
-      -- `List.map(xs, g)`, `Map.insert(m, k, v)`, `Comparable.min(a, b)` and the ten other list,
+      -- `List.map(xs, g)`, `Map.insert(m, k, v)`, `Comparable.min(a, b)` and the other list,
       -- hashmap and `int` operations are calls as far as the parser is concerned, over names it
       -- reads as identifiers, so which of the two a call is is settled here and by the name alone.
       if let `(lgtmExpr| $n:ident) := f then
@@ -1366,9 +1344,9 @@ meta partial def elabLgtmExprCore (ctx : Context) (stx : TSyntax `lgtmExpr) :
       return .indNew ty.getString c.getString as
   | `(lgtmExpr| hashmap($k, $v)) => return .hashmapEmpty (← elabLgtmTy k) (← elabLgtmTy v)
   | `(lgtmExpr| $m[$k]) => do
-      -- One form over two readings, told apart by the type inferred for what is indexed: a list is
-      -- an index and anything else a lookup.  An operand with no type is a lookup too, which is
-      -- what leaves every `m[k]` written before an index existed reading as it did.
+      -- One form over several readings, told apart by the type inferred for what is indexed: a list
+      -- or an array is an index and anything else a lookup.  An operand with no type is a lookup
+      -- too.
       let m ← elabLgtmExpr ctx m
       let k ← elabLgtmExpr ctx k
       match ← inferredTy ctx m with
@@ -1523,7 +1501,7 @@ rather than leaving it to the module that collects the declarations — which in
 `LgtmDeepLean.Model.Tests`, at the top of the import graph, where nothing is reported until
 everything has been built.
 
-Three things happen after the Lean declaration is made:
+After the Lean declaration is made:
 
 1. the declaration is added to the scope, so that everything after it — here and in every module
    importing this one — can resolve its name;
@@ -1534,7 +1512,7 @@ Three things happen after the Lean declaration is made:
 
 The value the Lean declaration takes and the declaration this check is run on come out of one pass
 over the body: `elabFuncDecl`, which the command runs for itself and which the `[lgtm_body| ...]`
-term it generates for the value runs again with nothing reported.  They have to be one pass now that
+term it generates for the value runs again with nothing reported.  They have to be one pass because
 a form reads by type — the brackets of `m[k]` are read by the very context the body is checked in, so
 a value elaborated as a fragment would hold a lookup where the checked declaration had an index, and
 the constant would be something nothing had reported on.
@@ -1545,7 +1523,7 @@ expression around it, where the name itself is where the mistake is.
 
 What this check is *not* is the authority.  It sees the declarations in scope, which is a prefix of
 the program the proofs are about, so it reports nothing the whole-program check would not; the
-reverse does not hold, and `Program.check` is still what `Model.Tests` runs.  See
+reverse does not hold, and `Program.check` is what `Model.Tests` runs.  See
 `LgtmDeepLean.Lang.Syntax.Scope`. -/
 
 /-- The Lean constant a command's `$n` declared, which is what a mention of the IR name points at.
@@ -1717,8 +1695,7 @@ is a caller of nothing.
 
 `forward` is a second attribute rather than a word of its own between `@[lgtm]` and `def`, so that
 the text stays shaped like the Lean attribute list it is spelled as.  Both words are written with
-`&`, Lean's non-reserved form, since this is the one of the four commands whose leading token is
-`@[` and not `@[lgtm]`.
+`&`, Lean's non-reserved form, since this command's leading token is `@[` and not `@[lgtm]`.
 
 This is the escape hatch for mutual recursion, which is the one thing checking a declaration where
 it is written cannot do on its own: `ping` calling `pong` and `pong` calling `ping` means one of

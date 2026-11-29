@@ -7,8 +7,8 @@ public import LgtmDeepLean.Model.Program
 `LgtmDeepLean.Model.Tests` already runs `Program.check` over `modelProgram` and fails the build if
 it does not check.  That is a diagnostic: it names the declaration and says what about it, which is
 what someone who has just broken a body wants to read.  What it does not leave behind is a *fact* —
-`run_meta` proves nothing — so every theorem about a call into the model had to carry
-`modelProgram.WellTyped` as a hypothesis, and nothing could discharge it.  This module is that fact,
+`run_meta` proves nothing — so without it every theorem about a call into the model would carry
+`modelProgram.WellTyped` as a hypothesis, with nothing to discharge it.  This module is that fact,
 and the two are complementary: the meta check is the diagnostic, this is the proof term.
 
 It is one `rfl`.  `Program.check` is a function of the program and `modelProgram` is a literal, so
@@ -24,13 +24,13 @@ rewriting would be — the whole check costs about two seconds.
 
 What that cost is one attribute per definition the checker runs through: `Ty.beq`/`Ty.beqList`,
 `Ty.common`, `Except.ofOption`/`expect`/`expectAll` with `Ty.firstMismatch`, `Expression.inferE`
-and its three companions, `Expression.infer`, `Expression.check`, `Globals.types`,
+and its companions, `Expression.infer`, `Expression.check`, `Globals.types`,
 `FuncDecl.check`, `Globals.checkEach` and `Globals.check`, up to `Program.check` itself.  A
 non-exposed body does not reduce outside the module that defines it, and the error when one does not
 names it, so the set is exactly what the checker touches on the path a well-typed program takes.
-The seven message helpers those bodies name on their error branches had to become `public` with
-them — an exposed body may not mention a private declaration — but not exposed: nothing reduces a
-message where nothing goes wrong. -/
+The message helpers those bodies name on their error branches are `public` with them — an exposed
+body may not mention a private declaration — but not exposed: nothing reduces a message where
+nothing goes wrong. -/
 
 public section
 
@@ -39,7 +39,7 @@ set_option maxRecDepth 1024 in
 /-- The model checks: every declaration type checks under the tables they are all checked against,
 no structure declares a field twice, and no inductive declares a constructor twice.
 
-Named rather than written at each use, so that the kernel runs the checker once and the three
+Named rather than written at each use, so that the kernel runs the checker once and the
 theorems that read this answer share the one reduction. -/
 theorem modelProgram.check_eq_ok : modelProgram.check = .ok () := rfl
 

@@ -5,7 +5,7 @@ public import LgtmDeepLean.Lang.TypeCheck.TypeDecls
 
 /-! # Comparable types
 
-This module defines what types the two polymorphic comparisons can be applied to: equality
+This module defines what types the polymorphic comparisons can be applied to: equality
 (`Expression.equals`), which is `Ty.comparable`, and ordering (`Expression.lt` and
 `Expression.le`), which is `Ty.orderable`.
 
@@ -123,7 +123,7 @@ the context of how types referenced in `t` are defined. -/
 @[simp, grind =] public theorem Ty.comparable_string {td : TypeDecls} :
     Ty.comparable td .string = true := rfl
 
-/-- Function types and hashmap types are the two things that are currently not comparable. -/
+/-- Function types are not comparable. -/
 @[simp, grind =] public theorem Ty.comparable_fn {td : TypeDecls} {ps : List Ty} {r : Ty} :
     Ty.comparable td (.fn ps r) = false := rfl
 

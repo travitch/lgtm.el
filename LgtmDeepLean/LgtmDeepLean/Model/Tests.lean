@@ -6,7 +6,7 @@ meta import Lean
 
 /-! # The type checker run over the model
 
-Checks three things:
+Checks that:
 
 1. Every declaration type checks.
 2. Declaration names are unique

@@ -117,7 +117,7 @@ def extractProgram (opts : ExtractOptions) (g : Guarantees) (p : Program) :
     checkInjective s!"constructors of inductive '{d.name}'"
       (d.constructors.map fun (c, _) => (c, kebab c))
   -- Elisp keeps functions, variables and symbols used as data apart, so names may repeat across
-  -- the three (e.g. the accessor of `Comment.ref` and the struct `CommentRef`).
+  -- them (e.g. the accessor of `Comment.ref` and the struct `CommentRef`).
   checkInjective "functions" (functionNamespace p)
   checkInjective "variables" (variableNamespace p)
   checkInjective "symbols" (symbolNamespace p)

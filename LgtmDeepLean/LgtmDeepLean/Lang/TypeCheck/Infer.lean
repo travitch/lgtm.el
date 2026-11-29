@@ -6,7 +6,7 @@ public import LgtmDeepLean.Lang.TypeCheck.TypeDecls
 
 /-! # Inference
 
-`Expression.inferE` and the three walks it is mutual with, one per kind of list an expression holds,
+`Expression.inferE` and the walks it is mutual with, one per kind of list an expression holds,
 each answering with the type it inferred or with a description of why there is none.
 `Expression.infer` is that answer with the description dropped, and it is what the rest of the
 development is stated over, with an inversion principle apiece: those lemmas are what a proof about
@@ -20,7 +20,7 @@ invitation to unfold these in a proof — a `simp` reaching into `inferE` produc
 where an inversion lemma produces the one premise the form imposes.
 
 What an expression is inferred under is here too — `Context`, the types of the variables in scope —
-along with the two conditions inference states over lists rather than over any one subexpression:
+along with the conditions inference states over lists rather than over any one subexpression:
 `Ty.common`, which is what makes an `indMatch`'s alternatives agree on a type, and
 `Expression.altsExhaustive`, which is what makes them one apiece for the constructors.  The facts
 about `List.lookup` that the struct and match rules are read through are here with them, since it is
@@ -219,7 +219,7 @@ order costs: the names are a permutation of the declared names, the way a match'
 permutation of the declared ones, and then every field's type is the type the declaration gives it
 *under its own name* rather than the type standing at its position.
 
-Together they are as strong as that comparison was.  A field named twice makes the names no
+Together they are as strong as that comparison would be.  A field named twice makes the names no
 permutation of a declaration's — which name each `lookup` would have found does not arise — and a
 field the declaration does not have fails both halves at once. -/
 @[expose]
@@ -247,10 +247,11 @@ public theorem Expression.lookup_isSome_of_fieldsComplete {fs fts : List (FieldN
 
 /-! ## Asking for a type
 
-The three combinators the rules are written with: one for an answer that may be missing, one for an
-inferred type required to be a particular type, and one for a list of them required to be a list of
-particular types.  The last two carry the name of the position they are about rather than a message
-and build the message themselves, so a rule that holds pays for no string.
+The combinators the rules are written with: `Except.ofOption` for an answer that may be missing,
+`Except.expect` for an inferred type required to be a particular type, and `Except.expectAll` for a
+list of them required to be a list of particular types.  The `expect` combinators carry the name of
+the position they are about rather than a message and build the message themselves, so a rule that
+holds pays for no string.
 
 A subexpression that has no type at all is passed along as it stands, which is what makes the
 message that comes out of a nest of forms the innermost one: every rule either reports its own
@@ -385,7 +386,7 @@ public def Expression.fieldProblem (name : String) (fs fts : List (FieldName × 
   | none => s!"the fields given are not the fields of struct '{name}'"
 
 /-- Why the fields given are not the declaration's: one of them is wrong, or one is missing, or one
-is given twice — the three things `Expression.fieldsComplete` turns down. -/
+is given twice — what `Expression.fieldsComplete` turns down. -/
 public def Expression.fieldsProblem (name : String) (fs fts : List (FieldName × Ty)) : String :=
   if fts.any fun p => fs.lookup p.1 != some p.2 then Expression.fieldProblem name fs fts
   else
@@ -850,7 +851,7 @@ end
 
 /-! ## Inference, undescribed
 
-What the four walks above answer with the description of the failure dropped, which is the form the
+What the walks above answer with the description of the failure dropped, which is the form the
 rest of the development is stated over: nothing outside this module is about a message, and an
 inversion principle that carried one would be a principle about which message rather than about the
 program.
@@ -1021,7 +1022,7 @@ it is an option of that list's element type.
 `hashmapGet`'s rule with a position in place of a key: an option because an index the list has no
 element at is not an error, so `optionMatch` is what reads the two cases.  What it asks of the index
 is a type rather than a type's comparability — a position is an `int` whatever the list holds — which
-is why this is the one indexing form imposing no condition on a type.
+is why this form imposes no condition on a type.
 
 The element type is read off the list and carried through to the result, the way `listMatch` gives it
 to the name its non-empty case binds: an index hands back something the list held, where
@@ -1038,8 +1039,8 @@ public theorem Expression.infer_listIndex_eq_some {td : TypeDecls} {ctx : Contex
 
 The element type is existentially quantified and goes nowhere: a length counts the elements without
 looking at any of them, so *which* list it is handed is all the premise says and the result's type
-does not depend on it.  That is what makes this the one list form whose result is not a list —
-`listReverse` passes its operand's type through, where this one discards it. -/
+does not depend on it.  That is why its result is not a list — `listReverse` passes its operand's
+type through, where this one discards it. -/
 @[simp, grind =]
 public theorem Expression.infer_listLength_eq_some {td : TypeDecls} {ctx : Context} {l : Expression}
     {t : Ty} :
@@ -1087,9 +1088,9 @@ returns.
 
 `listMap`'s rule with the function's result read one layer in.  A mapping's result is a list *of*
 what the function returned; here the function already returns a list and the results are run
-together, so the form's type is the function's own rather than a list built around it.  That is the
-one thing a `.list` pattern on the result type buys, and it is why this is the only list form asking
-anything of the *shape* of what its function returns — `listSortOn` asks `Ty.orderable` of a key and
+together, so the form's type is the function's own rather than a list built around it.  That is
+what a `.list` pattern on the result type buys, and it is why this form asks something of the
+*shape* of what its function returns — `listSortOn` asks `Ty.orderable` of a key and
 `listSortBy` pins an answer to `.bool`, where this asks for a list and then takes it as given.
 
 How many elements come back is what the two mappings part company on, and nothing in the rule
@@ -1112,9 +1113,9 @@ then it has the list's own type.
 `listMap`'s rule with the two things sorting differs in.  What the function returns is the *key*, so
 it goes into the ordering and no further: the elements that come back are the ones that went in,
 which is why the operand's type is passed through the way `listReverse` passes it through, and why
-this is the one form whose function's result type does not appear in its own.
+the function's result type does not appear in the form's own.
 
-And it is the one list form that asks something of a type rather than only of a shape.  A key is
+And it asks something of a type rather than only of a shape.  A key is
 compared with the other keys, so `Ty.orderable` is required of it — the condition `lt` and `le`
 impose on their operands, imposed here on a type nothing in the expression is of: the keys are
 values the projection will produce, and this is the only place to say they can be ordered at all. -/
@@ -1137,8 +1138,8 @@ the whole of the difference between the two rules.  A projection's result is a *
 existential here and `Ty.orderable` is asked of it; a comparison's result is the answer itself, so it
 is pinned to `.bool` and no type is asked anything.
 
-That makes this the first of the three list forms imposing no condition on a type — `listFilter`
-and `listFindIndex` are the others, and for the same reason.  A comparison over a list of functions
+So this form imposes no condition on a type — nor do `listFilter` and `listFindIndex`, for the
+same reason.  A comparison over a list of functions
 or of hashmaps is as well typed as one over a list of `int`s: the elements go into the function and
 nowhere else, where a key goes into `Value.cmp?`. -/
 @[simp, grind =]
@@ -1174,8 +1175,8 @@ back.  An index is a position in the list rather than anything the list held, so
 goes into the parameter and no further — the way `listLength` discards it — and the option is there
 because a list may hold nothing the predicate accepts.
 
-That makes this the one list form whose type is neither a list nor an `int`: `listLength` counts
-elements and always has an answer, where a search for one may have none. -/
+That is why its type is an option where `listLength`'s is an `int`: `listLength` counts elements
+and always has an answer, where a search for one may have none. -/
 @[simp, grind =]
 public theorem Expression.infer_listFindIndex_eq_some {td : TypeDecls} {ctx : Context}
     {l f : Expression} {t : Ty} :
@@ -1192,8 +1193,8 @@ parameter at that list's element type returning a `bool` — and then it has the
 `listFindIndex`'s premises exactly: the same predicate, asked the same `.bool`, with nothing asked of
 any type.  What differs is what comes back.  A search hands back a position, so the element type goes
 nowhere; a filter hands back the elements it kept, so the operand's type is also the result's — the
-way `listReverse` and the two sorts pass it through, and what makes this the one form that shares
-`listFindIndex`'s rule and `listSortBy`'s result.
+way `listReverse` and the sorts pass it through, so this has `listFindIndex`'s rule and
+`listSortBy`'s result.
 
 How many elements come back is what no rule can say, which is where this parts company with
 `listMap`: a mapping is one element per element, where this one's length is however many the
@@ -1479,7 +1480,7 @@ public theorem Expression.infer_indMatch_eq_some {td : TypeDecls} {ctx : Context
     | grind
     | (simp_all <;> grind)
 
-/-! The five hashmap forms.  Each of them asks for the key type to be comparable, which is the one
+/-! The hashmap forms.  Each of them asks for the key type to be comparable, which is the one
 condition that is not about the shape of the expression: a hashmap is read by comparing the key
 given against the keys the map carries, so a key type `Ty.comparable` turns down is one no `get`
 could answer and no `put` could rebind over.  It is required of the empty map, of `map` and of
@@ -1596,7 +1597,7 @@ public theorem Expression.infer_arrayFromList_eq_some {td : TypeDecls} {ctx : Co
   simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
   split <;> grind
 
-/-! The two tuple forms.  Neither asks for anything the expression does not carry: a tuple type
+/-! The tuple forms.  None asks for anything the expression does not carry: a tuple type
 holds the types it relates, so there is no declaration to resolve the way the struct and inductive
 forms have one, and no comparability condition the way the hashmap forms have one. -/
 
@@ -1629,8 +1630,8 @@ public theorem Expression.infer_tupleGet_eq_some {td : TypeDecls} {ctx : Context
   simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
   split <;> grind
 
-/-- An `unreachable` takes its type from its annotation and asks nothing of anything: it is the one
-form with no condition at all, so there is no message for it and nothing for an inversion principle
+/-- An `unreachable` takes its type from its annotation and asks nothing of anything: the form
+imposes no condition at all, so there is no message for it and nothing for an inversion principle
 to recover beyond the annotation itself.
 
 That annotation is what "a branch nothing reaches can have any type" comes to under inference that
@@ -1680,9 +1681,9 @@ public theorem Expression.inferFields_cons_eq_some {td : TypeDecls} {ctx : Conte
 
 /-- Inference renames nothing: the fields it reports are the fields it was given, in that order.
 
-This is the fact that ties the three lists a `structNew` involves together.  Its declaration's fields
+This is the fact that ties the lists a `structNew` involves together.  Its declaration's fields
 are `inferFields`' output, the expressions are its input, and `Eval` relates those to the values, so
-one key sequence runs through all four. -/
+one key sequence runs through all of them. -/
 public theorem Expression.map_fst_of_inferFields {td : TypeDecls} {ctx : Context}
     {fes : List (FieldName × Expression)} {fts : List (FieldName × Ty)}
     (h : Expression.inferFields td ctx fes = some fts) : fts.map Prod.fst = fes.map Prod.fst := by

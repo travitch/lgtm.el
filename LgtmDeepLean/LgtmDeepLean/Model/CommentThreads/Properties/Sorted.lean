@@ -161,8 +161,8 @@ one has exactly one shape and the comparison is a finite computation with no app
 Canonical forms taken all the way down, where `Value.eq_struct_of_hasType` stops at the struct: the
 names clause of `Value.HasType` is a permutation of the declaration's names, so a `CommentRef`
 value carries the declaration's one field and no second binding of it, and the typing clause then
-says what that field holds.  The second binding is exactly what used to be possible, and what made
-`Value.beq?` give up on a pair of well-typed values. -/
+says what that field holds.  Ruling out a second binding is what keeps `Value.beq?` from giving up
+on a pair of well-typed values. -/
 private theorem CommentRef.eq_of_hasType {td : TypeDecls} {v : Value}
     (hd : td.ss.lookup "CommentRef" = some CommentRef)
     (hv : v.HasType td (.struct "CommentRef")) :
@@ -179,7 +179,7 @@ private theorem CommentRef.eq_of_hasType {td : TypeDecls} {v : Value}
 
 /-- So comparing two of them has an answer, and the answer is whether they are the same value.
 
-All three uses are read off this one statement: the answer exists at all, which is what rules out
+Each use is read off this one statement: the answer exists at all, which is what rules out
 `Stuck.equalsIncomparable`; it is `true` at a ref compared with itself, which is what makes a search
 find the selected ref; and it is `false` at a ref that is not it, which is what makes the search
 pass over the refs before it. -/
@@ -415,8 +415,7 @@ theorem CommentThreads.asAlist.threadLocationsSortedByTimestamp {td : TypeDecls}
 `toThreadsOrdered` runs the groups together, so each group's list of threads is a contiguous run of
 the result and keeps the order `sortThreadLists` gave it.  This is the statement the shallow model
 proves by unfolding `asAlist`; here the `asAlist` the flatten ran over is what the existential hands
-back, since nothing says two calls to it under the same arguments produce the same value — that
-would be determinacy of `Eval`, which this development does not have and does not need. -/
+back. -/
 
 theorem CommentThreads.toThreadsOrdered.groupsAreSorted {td : TypeDecls} {gs : Globals}
     {threads manager : Value} {ordered : List Value}
@@ -460,7 +459,7 @@ theorem CommentThreads.toThreadsOrdered.groupsAreSorted {td : TypeDecls} {gs : G
 
 /-! ## The model's own table
 
-`Model.Declares` above is a condition on the two tables, and `modelProgram` meets it by `rfl` in
+`Model.Declares` above is a condition on the tables, and `modelProgram` meets it by `rfl` in
 every clause: the model declares each of those names under its own name.  So this is the
 theorem read as a fact about the model rather than about any table that happens to declare the right
 things, and it is what says that hypothesis is not vacuous. -/
@@ -599,10 +598,10 @@ theorem CommentThread.linearize.apply_inv {td : TypeDecls} {gs : Globals}
 
 /-! ## Existence: a call to `linearize` on a registered, well-founded thread pool returns
 
-Everything above inverts an `Eval` that is assumed to exist; what follows builds one.  The fuel
-parameter `linearizeRecWithFuel` carried used to make a call total no matter what
-`commentTreeNodes` held; `linearize` instead asks `CommentThreads.WellFormed` for the two facts
-fuel stood in for — `childrenRegistered`, so the recursion never meets a dangling ref, and
+Everything above inverts an `Eval` that is assumed to exist; what follows builds one.  The shallow
+model's `linearizeRecWithFuel` is total by a fuel parameter, whatever `commentTreeNodes` holds;
+`linearize` instead asks `CommentThreads.WellFormed` for the facts fuel stands in for —
+`childrenRegistered`, so the recursion never meets a dangling ref, and
 `childEdgeWf`, so it never meets a cycle — and this is where that trade is cashed in. -/
 
 /-- The order `linearize`'s sort puts two child refs in: the manager's timestamp order, with a
@@ -659,8 +658,8 @@ private theorem CommentThread.linearize.apply_expectComment {td : TypeDecls} {gs
 which is the fact the caller (the sort's comparison premise) actually wants.
 
 Nothing is asked of the two comments beyond the timestamps they carry: the reads are
-`Value.field?` of whatever the calls returned, so the canonical form of a `Comment` value — which
-this used to take apart to get at a `FieldValues` to look the field up in — costs nothing here. -/
+`Value.field?` of whatever the calls returned, so the canonical form of a `Comment` value costs
+nothing here. -/
 private theorem CommentThread.linearize.apply_comparisonFunction_body {td : TypeDecls}
     {gs : Globals} {threads manager thread : Value} {a b ca cb : Value} {i j : Int} {env1 : Env}
     (hGet : gs.lookup "CommentManager.get" = some CommentManager.get)
@@ -713,13 +712,13 @@ the `none` branch being an `unreachable` and so having no value at all — and w
 is what the recursive call on that node returned.
 
 Abstracted over the environment the way `apply_expectComment` is, so that the caller need not write
-out the three `let`s this sits under, and over `Env.Describes` rather than over one hypothesis per
-name: the three names it reads, the one it resolves through the globals, and the globals themselves
+out the `let`s this sits under, and over `Env.Describes` rather than over one hypothesis per
+name: the names it reads, the one it resolves through the globals, and the globals themselves
 are the whole of what it asks, which is one bundle and one `constructor` at the call site.
 
 The bindings are asked for at `env.bindings` rather than at `Env.lookup` — which is `Env.Describes`'
 own choice and the reason it has an `unshadowed` clause: the recursive call resolves *its own* name
-through the globals, so saying that the three arguments are local bindings rather than globals of
+through the globals, so saying that the arguments are local bindings rather than globals of
 those names is part of what makes the call the one `hLinearize` names. -/
 private theorem CommentThread.linearize.eval_childBody {td : TypeDecls} {gs : Globals}
     {manager node r : Value} {cs : List Value} {env : Env} {thfvs : FieldValues} {kvs : KeyValues}
@@ -750,9 +749,8 @@ private theorem CommentThread.linearize.eval_childBody {td : TypeDecls} {gs : Gl
       (.cons (.varRef (by yields_lookup)) .nil)))
     (by simpa [hEnv.globals] using happly)
 
-/-- A call to `linearize` on a node the pool holds has a value.
-`Model.Declares`' docstring anticipates this one by name: it is what the fuel parameter the shallow
-model carried used to buy, and the hypotheses are the invariants that bought it instead.
+/-- A call to `linearize` on a node the pool holds has a value.  The shallow model buys this with
+a fuel parameter; here the hypotheses are the invariants that buy it.
 
 `childEdgeWf` is the recursion's measure, so being *registered* is what has to carry through the
 induction — `CommentThreads.ChildEdge` relates a node to the node of one of its children and
@@ -761,7 +759,7 @@ holds rather than of any node at all.  `childrenRegistered` is what keeps it car
 of a registered node is registered, so the `unreachable` on the `none` branch of
 `threads.commentTreeNodes[childRef]` is never the branch taken.
 
-The other two hypotheses pay for the other `unreachable` and for the sort.  `NodesCovered` says a
+The remaining hypotheses pay for the other `unreachable` and for the sort.  `NodesCovered` says a
 registered node names a comment the manager holds, which is what `expectComment` needs at the head
 of the list and at each pair the sort compares; `CommentManager.WellFormed` is what gives those
 comments `int` timestamps (`CommentManager.timestampIsInt`), which is what `refLe` compares and so
@@ -895,17 +893,17 @@ theorem CommentThread.linearize_hasAllThreadComments_modelProgram
 
 /-! ## Going wrong
 
-`Stuck` read along a body, which is the other half of progress — and it is now a corollary of the
+`Stuck` read along a body, which is the other half of progress — and it is a corollary of the
 half above rather than a second proof of it.  `Eval.not_stuck` (Lang/Progress.lean) says that an
 expression with a value is not stuck, so `CommentThread.linearize.apply_exists` already answers for
 every form this body and the bodies it calls into reach: the induction on `childEdgeWf`, the
 invariants it spends and the places it spends them are written once, above.
 
-What stood here was that proof read a second time for failure — one lemma per declaration
+Proving it directly would read that proof a second time for failure — one lemma per declaration
 (`CommentManager.get`, `expectComment`, `comparisonFunction`, the body of the flat mapping over the
 children) refuting each rule of `Stuck` in turn, with an inversion principle at every field read and
 every call to the closure, because a mismatch rule speaks of the value a subexpression produced
-rather than of a derivation.  Determinism (`Eval.unique`) is what makes all of that unnecessary: the
+rather than of a derivation.  Determinism (`Eval.unique`) is what makes that unnecessary: the
 value a `Stuck` derivation's premise produced *is* the one the construction produced. -/
 
 /-- A call to `linearize` on a node the pool holds never goes wrong.
@@ -913,9 +911,7 @@ value a `Stuck` derivation's premise produced *is* the one the construction prod
 `CommentThread.linearize.apply_exists` through `Eval.not_stuck`: the call has a value, and an
 expression with a value does not reach a form no rule of `Eval` can fire on.
 
-So this asks for exactly what the construction proof asks for and nothing more — `Globals.WellTyped`
-in particular is gone, where the mirrored refutation proof needed it to read the result type of the
-two calls whose values its mismatch rules objected to. -/
+So this asks for exactly what the construction proof asks for and nothing more. -/
 @[lgtm_progress]
 theorem CommentThread.linearize.not_stuck_body {td : TypeDecls} {gs : Globals}
     {threads manager thread ref : Value}
