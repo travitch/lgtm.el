@@ -49,4 +49,22 @@ theorem assignCommitsToRepositoryHistories.progress {td : TypeDecls} {gs : Globa
   cases happly with
   | EApply _ _ hbody => exact Eval.not_stuck hbody
 
+/-- On success, every commit of the changeset appears in the history of some returned repository. -/
+theorem assignCommitsToRepositoryHistories.allCommitsInResult {td : TypeDecls} {gs : Globals}
+    {historyIndex : Value} {commits : List String} {rs : List Value}
+    (hDeclares : Model.Declares td gs)
+    (hHistory : historyIndex.HasType td
+      (.list (.tuple [.string, .array (.tuple [.string, .string])])))
+    (hBase : BaseRevisionExists historyIndex (.list (commits.map .string)))
+    (h : assignCommitsToRepositoryHistories.Apply td gs
+      [historyIndex, .list (commits.map .string)] (.except (.ok (.list rs)))) :
+    ∀ hash ∈ commits, ∃ r ∈ rs, ∃ cs, r.field? "commits" = some (.list cs) ∧
+      ∃ msg, Value.tuple [.struct "GitRevision" [("hash", .string hash)], msg] ∈ cs := by
+  -- The call that covers every commit is the only one there is.
+  obtain ⟨v, happly, hcov⟩ := apply_exists_covers hDeclares hHistory hBase
+  cases h with
+  | EApply _ _ hbody =>
+  cases happly with
+  | EApply _ _ hbody' => exact hcov rs (Eval.unique hbody' hbody)
+
 end

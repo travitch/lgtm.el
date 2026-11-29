@@ -47,8 +47,55 @@ theorem exists_listFoldl_inv {td : TypeDecls} {env : Env} {e i f : Expression} {
   exact ⟨_, Eval.EListFoldl _ _ _ he hi hf hlen (fun p hp => (hall p hp).1)
     (fun p hp => (hall p hp).2) rfl, hlast⟩
 
+/-- `exists_foldSteps`, also accumulating `G`: each step keeps every `G` already established and
+establishes it of the element it visits. -/
+theorem exists_foldSteps_accum {td : TypeDecls} {cb : Bindings} {cg : Globals} {ps : Context}
+    {body : Expression} (P : Value → Prop) (G : Value → Value → Prop) {vs : List Value}
+    (hstep : ∀ acc u, u ∈ vs → P acc → ArgsHaveType td ps [acc, u] ∧
+      ∃ acc', Yields td (Env.extend ⟨cb, cg⟩ ps [acc, u]) body acc' ∧ P acc' ∧
+        (∀ u', G u' acc → G u' acc') ∧ G u acc') :
+    ∀ a, P a → ∃ accs, vs.length = accs.length ∧
+      (∀ p ∈ List.foldSteps a vs accs, ArgsHaveType td ps [p.1.1, p.1.2] ∧
+        Eval td (Env.extend ⟨cb, cg⟩ ps [p.1.1, p.1.2]) body p.2) ∧ P (accs.getLastD a) ∧
+      (∀ u', G u' a → G u' (accs.getLastD a)) ∧ ∀ u ∈ vs, G u (accs.getLastD a) := by
+  induction vs with
+  | nil => exact fun a ha => ⟨[], rfl, by simp, ha, fun _ h => h, by simp⟩
+  | cons u vs ih =>
+    intro a ha
+    obtain ⟨hat, acc', hacc', hP, hmono, hG⟩ := hstep a u List.mem_cons_self ha
+    obtain ⟨accs, hlen, hall, hlast, hmono', hG'⟩ :=
+      ih (fun acc w hw hacc => hstep acc w (List.mem_cons_of_mem _ hw) hacc) acc' hP
+    refine ⟨acc' :: accs, by simp [hlen], ?_, by rw [List.getLastD_cons]; exact hlast, ?_, ?_⟩
+    · intro p hp
+      rw [List.foldSteps_cons_cons] at hp
+      rcases List.mem_cons.mp hp with rfl | hp
+      · exact ⟨hat, hacc'⟩
+      · exact hall p hp
+    · intro u' h
+      rw [List.getLastD_cons]
+      exact hmono' u' (hmono u' h)
+    · intro u' hu'
+      rw [List.getLastD_cons]
+      rcases List.mem_cons.mp hu' with rfl | hu'
+      · exact hmono' _ hG
+      · exact hG' u' hu'
+
+/-- A left fold whose every step keeps `P` and accumulates `G` has a value `P` holds of and `G`
+holds of with every element. -/
+theorem exists_listFoldl_accum {td : TypeDecls} {env : Env} {e i f : Expression} {vs : List Value}
+    {a : Value} {cb : Bindings} {cg : Globals} {ps : Context} {body : Expression}
+    (P : Value → Prop) (G : Value → Value → Prop) (he : Yields td env e (.list vs))
+    (hi : Yields td env i a) (hf : Yields td env f (.closure cb cg ps body)) (ha : P a)
+    (hstep : ∀ acc u, u ∈ vs → P acc → ArgsHaveType td ps [acc, u] ∧
+      ∃ acc', Yields td (Env.extend ⟨cb, cg⟩ ps [acc, u]) body acc' ∧ P acc' ∧
+        (∀ u', G u' acc → G u' acc') ∧ G u acc') :
+    ∃ v, Yields td env (.listFoldl e i f) v ∧ P v ∧ ∀ u ∈ vs, G u v := by
+  obtain ⟨accs, hlen, hall, hlast, -, hG⟩ := exists_foldSteps_accum P G hstep a ha
+  exact ⟨_, Eval.EListFoldl _ _ _ he hi hf hlen (fun p hp => (hall p hp).1)
+    (fun p hp => (hall p hp).2) rfl, hlast, hG⟩
+
 /-- A mapping over a hashmap whose every call has a value has one, binding each key of the map to
-a value `Q` relates to that key's binding. -/
+a value `Q` relates to that key's binding, and binding every key the map binds. -/
 theorem exists_hashmapMap_rel {td : TypeDecls} {env : Env} {m f : Expression} {kvs : KeyValues}
     {cb : Bindings} {cg : Globals} {ps : Context} {body : Expression}
     (Q : Value × Value → Value → Prop) (hm : Yields td env m (.hashmap kvs))
@@ -56,18 +103,21 @@ theorem exists_hashmapMap_rel {td : TypeDecls} {env : Env} {m f : Expression} {k
     (hcall : ∀ p ∈ kvs, ArgsHaveType td ps [p.1, p.2] ∧
       ∃ w, Yields td (Env.extend ⟨cb, cg⟩ ps [p.1, p.2]) body w ∧ Q p w) :
     ∃ kvs', Yields td env (.hashmapMap m f) (.hashmap kvs') ∧
-      ∀ q ∈ kvs', ∃ p ∈ kvs, q.1 = p.1 ∧ Q p q.2 := by
+      (∀ q ∈ kvs', ∃ p ∈ kvs, q.1 = p.1 ∧ Q p q.2) ∧
+      ∀ p ∈ kvs, ∃ q ∈ kvs', q.1 = p.1 ∧ Q p q.2 := by
   have : ∃ kvs' : KeyValues, kvs.map Prod.fst = kvs'.map Prod.fst ∧
       (∀ p ∈ kvs.zip kvs', ArgsHaveType td ps [p.1.1, p.1.2] ∧
         Eval td (Env.extend ⟨cb, cg⟩ ps [p.1.1, p.1.2]) body p.2.2) ∧
-      ∀ q ∈ kvs', ∃ p ∈ kvs, q.1 = p.1 ∧ Q p q.2 := by
+      (∀ q ∈ kvs', ∃ p ∈ kvs, q.1 = p.1 ∧ Q p q.2) ∧
+      ∀ p ∈ kvs, ∃ q ∈ kvs', q.1 = p.1 ∧ Q p q.2 := by
     clear hm
     induction kvs with
-    | nil => exact ⟨[], rfl, by simp, by simp⟩
+    | nil => exact ⟨[], rfl, by simp, by simp, by simp⟩
     | cons p kvs ih =>
       obtain ⟨hat, w, hw, hQ⟩ := hcall p List.mem_cons_self
-      obtain ⟨kvs', hkeys, hall, hrel⟩ := ih (fun q hq => hcall q (List.mem_cons_of_mem _ hq))
-      refine ⟨(p.1, w) :: kvs', by simp [hkeys], ?_, ?_⟩
+      obtain ⟨kvs', hkeys, hall, hrel, hfwd⟩ :=
+        ih (fun q hq => hcall q (List.mem_cons_of_mem _ hq))
+      refine ⟨(p.1, w) :: kvs', by simp [hkeys], ?_, ?_, ?_⟩
       · intro q hq
         rcases List.mem_cons.mp (by simpa using hq) with rfl | hq
         · exact ⟨hat, hw⟩
@@ -77,9 +127,14 @@ theorem exists_hashmapMap_rel {td : TypeDecls} {env : Env} {m f : Expression} {k
         · exact ⟨p, List.mem_cons_self, rfl, hQ⟩
         · obtain ⟨p', hp', h1, h2⟩ := hrel q hq
           exact ⟨p', List.mem_cons_of_mem _ hp', h1, h2⟩
-  obtain ⟨kvs', hkeys, hall, hrel⟩ := this
+      · intro p' hp'
+        rcases List.mem_cons.mp hp' with rfl | hp'
+        · exact ⟨_, List.mem_cons_self, rfl, hQ⟩
+        · obtain ⟨q, hq, h1, h2⟩ := hfwd p' hp'
+          exact ⟨q, List.mem_cons_of_mem _ hq, h1, h2⟩
+  obtain ⟨kvs', hkeys, hall, hrel, hfwd⟩ := this
   exact ⟨kvs', Eval.EHashmapMap _ _ hm hf hkeys (fun p hp => (hall p hp).1)
-    (fun p hp => (hall p hp).2), hrel⟩
+    (fun p hp => (hall p hp).2), hrel, hfwd⟩
 
 /-- A sort whose every key exists and is comparable with every other has a value, a permutation of
 what was sorted. -/
@@ -195,10 +250,11 @@ theorem exists_hashmapMap_R {td : TypeDecls} {env : Env} {m f : Expression} {kvs
     (hf : Yields td env f (.closure cb cg ps body))
     (hcall : ∀ p ∈ kvs, ArgsHaveType td ps [p.1, p.2] ∧
       ∃ w, Yields td (Env.extend ⟨cb, cg⟩ ps [p.1, p.2]) body w ∧ Q p w)
-    (hR : ∀ kvs', (∀ q ∈ kvs', ∃ p ∈ kvs, q.1 = p.1 ∧ Q p q.2) → R (.hashmap kvs')) :
+    (hR : ∀ kvs', (∀ q ∈ kvs', ∃ p ∈ kvs, q.1 = p.1 ∧ Q p q.2) →
+      (∀ p ∈ kvs, ∃ q ∈ kvs', q.1 = p.1 ∧ Q p q.2) → R (.hashmap kvs')) :
     ∃ v, Yields td env (.hashmapMap m f) v ∧ R v :=
-  let ⟨kvs', h, hq⟩ := exists_hashmapMap_rel Q hm hf hcall
-  ⟨_, h, hR kvs' hq⟩
+  let ⟨kvs', h, hq, hp⟩ := exists_hashmapMap_rel Q hm hf hcall
+  ⟨_, h, hR kvs' hq hp⟩
 
 theorem exists_listSortOn_R {td : TypeDecls} {env : Env} {e f : Expression} {vs : List Value}
     {cb : Bindings} {cg : Globals} {ps : Context} {body : Expression} (K : Value → Prop)
@@ -222,6 +278,44 @@ theorem exists_listMap_R {td : TypeDecls} {env : Env} {e f : Expression} {vs : L
     ∃ v, Yields td env (.listMap e f) v ∧ R v :=
   let ⟨vs', h, hq⟩ := exists_listMap Q he hf hcall
   ⟨_, h, hR vs' hq⟩
+
+/-- `exists_listMap_R` with `Q` relating each element to its image: every element has an image in
+the result, and everything in the result is the image of an element. -/
+theorem exists_listMap_rel_R {td : TypeDecls} {env : Env} {e f : Expression} {vs : List Value}
+    {cb : Bindings} {cg : Globals} {ps : Context} {body : Expression} (Q : Value → Value → Prop)
+    {R : Value → Prop} (he : Yields td env e (.list vs))
+    (hf : Yields td env f (.closure cb cg ps body))
+    (hcall : ∀ u ∈ vs, ArgsHaveType td ps [u] ∧
+      ∃ w, Yields td (Env.extend ⟨cb, cg⟩ ps [u]) body w ∧ Q u w)
+    (hR : ∀ vs', (∀ u ∈ vs, ∃ w ∈ vs', Q u w) → (∀ w ∈ vs', ∃ u ∈ vs, Q u w) → R (.list vs')) :
+    ∃ v, Yields td env (.listMap e f) v ∧ R v := by
+  have : ∃ vs' : List Value, vs.length = vs'.length ∧
+      (∀ p ∈ vs.zip vs', ArgsHaveType td ps [p.1] ∧
+        Yields td (Env.extend ⟨cb, cg⟩ ps [p.1]) body p.2) ∧
+      (∀ u ∈ vs, ∃ w ∈ vs', Q u w) ∧ ∀ w ∈ vs', ∃ u ∈ vs, Q u w := by
+    clear he hR
+    induction vs with
+    | nil => exact ⟨[], rfl, by simp, by simp, by simp⟩
+    | cons u vs ih =>
+      obtain ⟨hat, w, hw, hQ⟩ := hcall u List.mem_cons_self
+      obtain ⟨vs', hlen, hall, hfwd, hbwd⟩ := ih (fun x hx => hcall x (List.mem_cons_of_mem _ hx))
+      refine ⟨w :: vs', by simp [hlen], ?_, ?_, ?_⟩
+      · intro q hq
+        rcases List.mem_cons.mp (by simpa using hq) with rfl | hq
+        · exact ⟨hat, hw⟩
+        · exact hall q hq
+      · intro x hx
+        rcases List.mem_cons.mp hx with rfl | hx
+        · exact ⟨w, List.mem_cons_self, hQ⟩
+        · obtain ⟨w', hw', h⟩ := hfwd x hx
+          exact ⟨w', List.mem_cons_of_mem _ hw', h⟩
+      · intro x hx
+        rcases List.mem_cons.mp hx with rfl | hx
+        · exact ⟨u, List.mem_cons_self, hQ⟩
+        · obtain ⟨u', hu', h⟩ := hbwd x hx
+          exact ⟨u', List.mem_cons_of_mem _ hu', h⟩
+  obtain ⟨vs', hlen, hall, hfwd, hbwd⟩ := this
+  exact ⟨_, listMap he hf hlen hall, hR vs' hfwd hbwd⟩
 
 /-- An update of one field whose new value has a value `S` holds of. -/
 theorem exists_structUpdate_one {td : TypeDecls} {env : Env} {e fe : Expression} {f : FieldName}
@@ -296,6 +390,22 @@ def InfoGood (commits : List String) (info : Value) : Prop :=
 /-- Every binding of the map is a path bound to an `InfoGood` value. -/
 def MapGood (commits : List String) (kvs : KeyValues) : Prop :=
   ∀ p ∈ kvs, (∃ s : String, p.1 = .string s) ∧ InfoGood commits p.2
+
+/-- `info` is referenced and its history holds the commit `c`. -/
+def CoversEntry (c : String) (info : Value) : Prop :=
+  ∃ refs arr, info = .struct "PerRepositoryInfo"
+      [("referencedCommits", .list refs), ("repoCommits", .array arr)] ∧
+    refs ≠ [] ∧ ∃ m : String, Value.tuple [.string c, .string m] ∈ arr.toList
+
+/-- Some path of the map is bound, and every binding of that path covers `c`.  Asking it of every
+binding, not just one, is what survives a put, which erases all of a key's bindings. -/
+def Covered (kvs : KeyValues) (c : String) : Prop :=
+  ∃ s : String, (∃ w, (.string s, w) ∈ kvs) ∧ ∀ w, (.string s, w) ∈ kvs → CoversEntry c w
+
+/-- The repository `r`'s history holds the commit `c`. -/
+def RepoHas (c : String) (r : Value) : Prop :=
+  ∃ cs, r.field? "commits" = some (.list cs) ∧
+    ∃ msg, Value.tuple [.struct "GitRevision" [("hash", .string c)], msg] ∈ cs
 
 end Repositories
 
@@ -417,6 +527,109 @@ theorem Repositories.FoundGood.hasType {td : TypeDecls} {commits : List String} 
   · exact .optionNone
   · exact .optionSome (.tuple rfl (by simp [hinfo.hasType hsd]))
 
+/-- What a search of the map for `c` finds: nothing, or a path's binding with a reference recorded
+and a history holding `c`. -/
+def Repositories.FoundIn (commits : List String) (c : String) (kvs : KeyValues)
+    (o : Option Value) : Prop :=
+  o = none ∨ ∃ (s : String) (refs : List Value) (arr : Array Value) (n : Nat),
+    o = some (.tuple [.string s, .struct "PerRepositoryInfo"
+      [("referencedCommits", .list (.int n :: refs)), ("repoCommits", .array arr)]]) ∧
+    (.string s, .struct "PerRepositoryInfo"
+      [("referencedCommits", .list refs), ("repoCommits", .array arr)]) ∈ kvs ∧
+    InfoGood commits (.struct "PerRepositoryInfo"
+      [("referencedCommits", .list (.int n :: refs)), ("repoCommits", .array arr)]) ∧
+    ∃ m : String, Value.tuple [.string c, .string m] ∈ arr.toList
+
+theorem Repositories.FoundIn.foundGood {commits : List String} {c : String} {kvs : KeyValues}
+    {o : Option Value} (h : FoundIn commits c kvs o) : FoundGood commits o := by
+  rcases h with rfl | ⟨s, refs, arr, n, rfl, -, hinfo, -⟩
+  · exact .inl rfl
+  · exact .inr ⟨s, _, rfl, hinfo⟩
+
+theorem Repositories.beq?_string (a b : String) :
+    Value.beq? (.string a) (.string b) = some (a == b) := by
+  simp [Value.beq?]
+
+/-- An erase keeps every binding whose key compares unequal, and keeps nothing else. -/
+theorem Repositories.erase?_mem_iff {kvs kvs' : KeyValues} {k : Value}
+    (h : KeyValues.erase? kvs k = some kvs') {p : Value × Value} :
+    p ∈ kvs' ↔ p ∈ kvs ∧ Value.beq? p.1 k = some false := by
+  induction kvs generalizing kvs' with
+  | nil =>
+    obtain rfl : kvs' = [] := by simpa [KeyValues.erase?] using h.symm
+    simp
+  | cons q kvs ih =>
+    obtain ⟨a, w⟩ := q
+    unfold KeyValues.erase? at h
+    split at h
+    · rename_i rest hb hrest
+      obtain rfl : rest = kvs' := Option.some.inj h
+      rw [ih hrest]
+      constructor
+      · rintro ⟨hp, hpk⟩
+        exact ⟨List.mem_cons_of_mem _ hp, hpk⟩
+      · rintro ⟨hp, hpk⟩
+        rcases List.mem_cons.mp hp with rfl | hp
+        · simp [hb] at hpk
+        · exact ⟨hp, hpk⟩
+    · rename_i rest hb hrest
+      obtain rfl : (a, w) :: rest = kvs' := Option.some.inj h
+      rw [List.mem_cons, ih hrest]
+      constructor
+      · rintro (rfl | ⟨hp, hpk⟩)
+        · exact ⟨List.mem_cons_self, hb⟩
+        · exact ⟨List.mem_cons_of_mem _ hp, hpk⟩
+      · rintro ⟨hp, hpk⟩
+        rcases List.mem_cons.mp hp with rfl | hp
+        · exact .inl rfl
+        · exact .inr ⟨hp, hpk⟩
+    · exact absurd h (by simp)
+
+/-- Recording a reference in the binding of `s` keeps every covered commit covered. -/
+theorem Repositories.Covered.insert {kvs kvs' : KeyValues} {s c : String} {refs : List Value}
+    {arr : Array Value} {n : Nat} (hcov : Covered kvs c)
+    (horig : (.string s, .struct "PerRepositoryInfo"
+      [("referencedCommits", .list refs), ("repoCommits", .array arr)]) ∈ kvs)
+    (herase : KeyValues.erase? kvs (.string s) = some kvs') :
+    Covered ((.string s, .struct "PerRepositoryInfo"
+      [("referencedCommits", .list (.int n :: refs)), ("repoCommits", .array arr)]) :: kvs') c := by
+  obtain ⟨t, ⟨w0, hw0⟩, hall⟩ := hcov
+  by_cases hts : t = s
+  · subst hts
+    refine ⟨t, ⟨_, List.mem_cons_self⟩, fun w hw => ?_⟩
+    rcases List.mem_cons.mp hw with h | hw
+    · simp only [Prod.mk.injEq, true_and] at h
+      subst h
+      obtain ⟨refs0, arr0, heq, -, m, hm⟩ := hall _ horig
+      simp only [Value.struct.injEq, List.cons.injEq, Prod.mk.injEq, Value.list.injEq,
+        Value.array.injEq, true_and, and_true] at heq
+      obtain ⟨rfl, rfl⟩ := heq
+      exact ⟨_, _, rfl, List.cons_ne_nil _ _, m, hm⟩
+    · have := ((erase?_mem_iff herase).mp hw).2
+      simp [beq?_string] at this
+  · refine ⟨t, ⟨w0, List.mem_cons_of_mem _ ((erase?_mem_iff herase).mpr ⟨hw0, ?_⟩)⟩,
+      fun w hw => ?_⟩
+    · simp [beq?_string, hts]
+    · rcases List.mem_cons.mp hw with h | hw
+      · simp only [Prod.mk.injEq, Value.string.injEq] at h
+        exact absurd h.1 hts
+      · exact hall w ((erase?_mem_iff herase).mp hw).1
+
+/-- Recording a reference to `c` in a binding whose history holds `c` covers it. -/
+theorem Repositories.Covered.insert_self {kvs kvs' : KeyValues} {s c m : String}
+    {refs : List Value} {arr : Array Value} {n : Nat}
+    (hm : Value.tuple [.string c, .string m] ∈ arr.toList)
+    (herase : KeyValues.erase? kvs (.string s) = some kvs') :
+    Covered ((.string s, .struct "PerRepositoryInfo"
+      [("referencedCommits", .list (.int n :: refs)), ("repoCommits", .array arr)]) :: kvs') c := by
+  refine ⟨s, ⟨_, List.mem_cons_self⟩, fun w hw => ?_⟩
+  rcases List.mem_cons.mp hw with h | hw
+  · simp only [Prod.mk.injEq, true_and] at h
+    subst h
+    exact ⟨_, _, rfl, List.cons_ne_nil _ _, m, hm⟩
+  · have := ((erase?_mem_iff herase).mp hw).2
+    simp [beq?_string] at this
+
 /-- A map keyed by strings can always have a string key erased. -/
 theorem Repositories.erase?_string {kvs : KeyValues} (hk : ∀ p ∈ kvs, ∃ s : String, p.1 = .string s)
     (k : String) : ∃ kvs', KeyValues.erase? kvs (.string k) = some kvs' := by
@@ -521,11 +734,11 @@ theorem assignCommitsToRepositoryHistories.findCommitRepoIndex.apply_good {td : 
     {gs : Globals} {commits : List String} {c : String} {kvs : KeyValues}
     (hDeclares : Model.Declares td gs) (hc : c ∈ commits) (hmap : MapGood commits kvs) :
     ∃ o, assignCommitsToRepositoryHistories.findCommitRepoIndex.Apply td gs
-      [.string c, .hashmap kvs] (.option o) ∧ FoundGood commits o := by
+      [.string c, .hashmap kvs] (.option o) ∧ FoundIn commits c kvs o := by
   have hsd := hDeclares.perRepositoryInfo
   have key : ∃ v, Eval.Yields td (assignCommitsToRepositoryHistories.findCommitRepoIndex.callEnv gs
       [.string c, .hashmap kvs]) assignCommitsToRepositoryHistories.findCommitRepoIndex.body v ∧
-      ∃ o, v = .option o ∧ FoundGood commits o := by
+      ∃ o, v = .option o ∧ FoundIn commits c kvs o := by
     simp only [assignCommitsToRepositoryHistories.findCommitRepoIndex]
     refine Eval.Yields.exists_listFoldl_inv _
       (Eval.Yields.hashmapToList (.varRef (by yields_lookup))) (Eval.ENone _) .lam
@@ -539,8 +752,8 @@ theorem assignCommitsToRepositoryHistories.findCommitRepoIndex.apply_good {td : 
     have huTy : (Value.tuple [.string s, info]).HasType td
         (.tuple [.string, .struct "PerRepositoryInfo"]) :=
       .tuple rfl (by simp [hinfo.hasType hsd])
-    refine ⟨.cons "found" (hgo.hasType hsd) (.cons "entry" huTy .nil), ?_⟩
-    rcases hgo with rfl | ⟨s', info', rfl, hinfo'⟩
+    refine ⟨.cons "found" (hgo.foundGood.hasType hsd) (.cons "entry" huTy .nil), ?_⟩
+    rcases hgo with rfl | ⟨s', refs', arr', n', rfl, hmem', hinfo', hm'⟩
     · obtain ⟨refs, arr, rfl, harr, hbase, hrefs⟩ := hinfo
       -- The predicate's call on one history entry.
       have hcall : ∀ (env : Env) (u : Value) (b : Bool), u ∈ arr.toList → hashIs c u = b →
@@ -560,7 +773,13 @@ theorem assignCommitsToRepositoryHistories.findCommitRepoIndex.apply_good {td : 
       · have hn := hbase c hc pre.length (findIdx?_of_first hsplit hpre hw)
         obtain ⟨happ, hgood'⟩ :=
           addCommitRef.apply_good (gs := gs) hsd ⟨refs, arr, rfl, harr, hbase, hrefs⟩ hn
-        refine ⟨_, ?_, _, rfl, .inr ⟨s, _, rfl, hgood'⟩⟩
+        have hwmem : w ∈ arr.toList := by
+          rw [hsplit]; exact List.mem_append_right _ List.mem_cons_self
+        obtain ⟨h, m, hwe⟩ := harr w hwmem
+        have hhc : h = c := by rw [hwe] at hw; simpa [hashIs] using hw
+        have hm : Value.tuple [.string c, .string m] ∈ arr.toList := by
+          rw [← hhc, ← hwe]; exact hwmem
+        refine ⟨_, ?_, _, rfl, .inr ⟨s, refs, arr, pre.length, rfl, hp, hgood', m, hm⟩⟩
         refine .optionMatch_none (.varRef (by yields_lookup))
           (.let_ (.tupleGet (.varRef (by yields_lookup)) rfl)
             (.let_ (.arrayToList (.structGet (.varRef (by yields_lookup)) rfl)) ?_))
@@ -584,33 +803,34 @@ theorem assignCommitsToRepositoryHistories.findCommitRepoIndex.apply_good {td : 
           (Eval.ENone _)
         exact fun u hu => hcall _ u false hu (hall u hu) (by yields_lookup)
     · exact ⟨_, Eval.Yields.optionMatch_some (.varRef (by yields_lookup))
-        (.varRef (by yields_lookup)), _, rfl, .inr ⟨s', info', rfl, hinfo'⟩⟩
+        (.varRef (by yields_lookup)), _, rfl, .inr ⟨s', refs', arr', n', rfl, hmem', hinfo', hm'⟩⟩
   obtain ⟨v, hv, o, rfl, hgood⟩ := key
   exact ⟨o, .EApply _ (.cons "commit" (.string c) (.cons "perRepositoryInfo"
     (hmap.hasType hsd) .nil)) hv, hgood⟩
 
 /-- A call has a value: the body's `unreachable` — the read of a referenced repository's base
-revision — is never reached, given `BaseRevisionExists`. -/
-theorem assignCommitsToRepositoryHistories.apply_exists {td : TypeDecls} {gs : Globals}
-    {historyIndex commitsInChange : Value}
+revision — is never reached, given `BaseRevisionExists`.  When that value is a success, every
+commit of the changeset is in the history of a repository it lists. -/
+theorem assignCommitsToRepositoryHistories.apply_exists_covers {td : TypeDecls} {gs : Globals}
+    {historyIndex : Value} {commits : List String}
     (hDeclares : Model.Declares td gs)
     (hHistory : historyIndex.HasType td
       (.list (.tuple [.string, .array (.tuple [.string, .string])])))
-    (hCommits : commitsInChange.HasType td (.list .string))
-    (hBase : BaseRevisionExists historyIndex commitsInChange) :
-    ∃ v, assignCommitsToRepositoryHistories.Apply td gs [historyIndex, commitsInChange] v := by
+    (hBase : BaseRevisionExists historyIndex (.list (commits.map .string))) :
+    ∃ v, assignCommitsToRepositoryHistories.Apply td gs [historyIndex, .list (commits.map .string)] v ∧
+      ∀ rs, v = .except (.ok (.list rs)) → ∀ c ∈ commits, ∃ r ∈ rs, RepoHas c r := by
   have hsd := hDeclares.perRepositoryInfo
   have hargs : ArgsHaveType td assignCommitsToRepositoryHistories.parameters
-      [historyIndex, commitsInChange] := .cons "historyIndex" hHistory (.cons "commitsInChange" hCommits .nil)
+      [historyIndex, .list (commits.map .string)] :=
+    .cons "historyIndex" hHistory (.cons "commitsInChange" (hasType_strings fun w hw => by
+      obtain ⟨c, -, rfl⟩ := List.mem_map.mp hw; exact ⟨c, rfl⟩) .nil)
   cases hHistory with
   | @list entries _ hentries =>
-  cases hCommits with
-  | @list cvs _ hcvs =>
-  obtain ⟨commits, rfl⟩ := strings_of_hasType (.list hcvs : (Value.list cvs).HasType td _)
   suffices h : ∃ v, Eval.Yields td (assignCommitsToRepositoryHistories.callEnv gs
-      [.list entries, .list (commits.map .string)]) assignCommitsToRepositoryHistories.body v ∧ True by
-    obtain ⟨v, hv, -⟩ := h
-    exact ⟨v, .EApply _ hargs hv⟩
+      [.list entries, .list (commits.map .string)]) assignCommitsToRepositoryHistories.body v ∧
+      ∀ rs, v = .except (.ok (.list rs)) → ∀ c ∈ commits, ∃ r ∈ rs, RepoHas c r by
+    obtain ⟨v, hv, hcov⟩ := h
+    exact ⟨v, .EApply _ hargs hv, hcov⟩
   simp only [assignCommitsToRepositoryHistories]
   -- The map from each path to its history.
   refine Eval.Yields.exists_let_P (fun w => ∃ kvs, w = .hashmap kvs ∧ MapGood commits kvs) _ ?_ ?_
@@ -630,9 +850,13 @@ theorem assignCommitsToRepositoryHistories.apply_exists {td : TypeDecls} {gs : G
   intro w0 _ ⟨kvs0, hw0, hmap0⟩
   subst hw0
   -- Each commit of the changeset assigned to the first repository holding it.
-  refine Eval.Yields.exists_let_P (fun w => ∃ kvs ws, w = .tuple [.hashmap kvs, .list ws] ∧
-    MapGood commits kvs ∧ ∀ x ∈ ws, ∃ s : String, x = .string s) _ ?_ ?_
-  · refine Eval.Yields.exists_listFoldl_inv _ (.varRef (by yields_lookup))
+  -- A commit visited is left without a repository or covered by one.
+  let G2 : Value → Value → Prop := fun u acc => ∀ c, u = .string c →
+    ∃ kvs ws, acc = .tuple [.hashmap kvs, .list ws] ∧ (.string c ∈ ws ∨ Covered kvs c)
+  refine Eval.Yields.exists_let_P (fun w => (∃ kvs ws, w = .tuple [.hashmap kvs, .list ws] ∧
+    MapGood commits kvs ∧ ∀ x ∈ ws, ∃ s : String, x = .string s) ∧
+    ∀ u ∈ commits.map Value.string, G2 u w) _ ?_ ?_
+  · refine Eval.Yields.exists_listFoldl_accum _ G2 (.varRef (by yields_lookup))
       (.tupleNew (.cons (.varRef (by yields_lookup)) (.cons .lnil .nil))) .lam
       ⟨kvs0, [], rfl, hmap0, by simp⟩ ?_
     intro acc u hu ⟨kvs, ws, hacc, hmap, hws⟩
@@ -649,20 +873,29 @@ theorem assignCommitsToRepositoryHistories.apply_exists {td : TypeDecls} {gs : G
         · exact hasType_strings hws)
     refine ⟨.cons "s" hsTy (.cons "commit" (.string c) .nil), ?_⟩
     obtain ⟨o, happ, hfound⟩ := findCommitRepoIndex.apply_good hDeclares hc hmap
-    rcases hfound with rfl | ⟨s, info, rfl, hinfo⟩
+    rcases hfound with rfl | ⟨s, refs, arr, n, rfl, hmem, hinfo, m, hm⟩
     · refine ⟨_, .optionMatch_none
         (.app_global (by yields_lookup using hDeclares.findCommitRepoIndex) (by yields_lookup)
           (.cons (.varRef (by yields_lookup)) (.cons (.tupleGet (.varRef (by yields_lookup)) rfl)
             .nil)) (by yields_lookup using happ))
         (.tupleNew (.cons (.tupleGet (.varRef (by yields_lookup)) rfl)
           (.cons (.lcons (.varRef (by yields_lookup)) (.tupleGet (.varRef (by yields_lookup)) rfl))
-            .nil))), kvs, _, rfl, hmap, ?_⟩
-      intro x hx
-      rcases List.mem_cons.mp hx with rfl | hx
-      · exact ⟨c, rfl⟩
-      · exact hws x hx
+            .nil))), ⟨kvs, _, rfl, hmap, ?_⟩, ?_, ?_⟩
+      · intro x hx
+        rcases List.mem_cons.mp hx with rfl | hx
+        · exact ⟨c, rfl⟩
+        · exact hws x hx
+      · intro u' h c' hc'
+        obtain ⟨kvs2, ws2, heq, hor⟩ := h c' hc'
+        simp only [Value.tuple.injEq, List.cons.injEq, Value.hashmap.injEq, Value.list.injEq,
+          and_true] at heq
+        obtain ⟨rfl, rfl⟩ := heq
+        exact ⟨_, _, rfl, hor.imp_left (List.mem_cons_of_mem _)⟩
+      · intro c' hc'
+        obtain rfl : c = c' := by simpa using hc'
+        exact ⟨_, _, rfl, .inl List.mem_cons_self⟩
     · obtain ⟨kvs', herase⟩ := erase?_string (fun q hq => (hmap q hq).1) s
-      exact ⟨_, .optionMatch_some
+      refine ⟨_, .optionMatch_some
         (.app_global (by yields_lookup using hDeclares.findCommitRepoIndex) (by yields_lookup)
           (.cons (.varRef (by yields_lookup)) (.cons (.tupleGet (.varRef (by yields_lookup)) rfl)
             .nil)) (by yields_lookup using happ))
@@ -670,15 +903,26 @@ theorem assignCommitsToRepositoryHistories.apply_exists {td : TypeDecls} {gs : G
             (.tupleGet (.varRef (by yields_lookup)) rfl) (.tupleGet (.varRef (by yields_lookup)) rfl)
             herase)
           (.cons (.tupleGet (.varRef (by yields_lookup)) rfl) .nil))),
-        _, ws, rfl, hmap.insert hinfo herase, hws⟩
-  rintro w1 _ ⟨kvs1, ws1, hw1, hmap1, -⟩
+        ⟨_, ws, rfl, hmap.insert hinfo herase, hws⟩, ?_, ?_⟩
+      · intro u' h c' hc'
+        obtain ⟨kvs2, ws2, heq, hor⟩ := h c' hc'
+        simp only [Value.tuple.injEq, List.cons.injEq, Value.hashmap.injEq, Value.list.injEq,
+          and_true] at heq
+        obtain ⟨rfl, rfl⟩ := heq
+        exact ⟨_, _, rfl, hor.imp_right fun hcov => hcov.insert hmem herase⟩
+      · intro c' hc'
+        obtain rfl : c = c' := by simpa using hc'
+        exact ⟨_, _, rfl, .inr (Covered.insert_self hm herase)⟩
+  rintro w1 _ ⟨⟨kvs1, ws1, hw1, hmap1, -⟩, hcov1⟩
   subst hw1
   refine Eval.Yields.exists_let_P (fun w => w = .list ws1) _
     ⟨_, .tupleGet (.varRef (by yields_lookup)) rfl, rfl⟩ ?_
   rintro _ _ rfl
   -- Each repository's referenced indices sorted.
-  refine Eval.Yields.exists_let_P (fun w => ∃ kvs, w = .hashmap kvs ∧ MapGood commits kvs) _ ?_ ?_
-  · refine Eval.Yields.exists_hashmapMap_R (fun _ w => InfoGood commits w)
+  refine Eval.Yields.exists_let_P (fun w => ∃ kvs, w = .hashmap kvs ∧ MapGood commits kvs ∧
+    ∀ c, Covered kvs1 c → Covered kvs c) _ ?_ ?_
+  · refine Eval.Yields.exists_hashmapMap_R
+      (fun p w => InfoGood commits w ∧ ∀ c, CoversEntry c p.2 → CoversEntry c w)
       (.tupleGet (.varRef (by yields_lookup)) rfl) .lam ?_ ?_
     · rintro ⟨k, info⟩ hp
       obtain ⟨⟨s, hs⟩, hinfo⟩ := hmap1 _ hp
@@ -696,20 +940,45 @@ theorem assignCommitsToRepositoryHistories.apply_exists {td : TypeDecls} {gs : G
           (fun k k' ⟨i, hi⟩ ⟨j, hj⟩ => by subst hi hj; simp [Value.cmp?])
           (fun vs' hperm => ⟨vs', rfl, hperm⟩)
       · rintro u ⟨refs', rfl, hperm⟩
-        exact ⟨refs', arr, by simp [FieldValues.update, List.lookup], harr, hbase,
-          fun r hr => hrefs r (hperm.mem_iff.mp hr)⟩
-    · intro kvs' hq
-      refine ⟨kvs', rfl, fun q hq' => ?_⟩
-      obtain ⟨p, hp, hk, hgood⟩ := hq q hq'
-      obtain ⟨⟨s, hs⟩, -⟩ := hmap1 p hp
-      exact ⟨⟨s, hk.trans hs⟩, hgood⟩
-  intro w3 _ ⟨kvs2, hw3, hmap2⟩
+        have hupd : FieldValues.update
+            [("referencedCommits", .list refs), ("repoCommits", .array arr)]
+            [("referencedCommits", .list refs')] =
+            [("referencedCommits", .list refs'), ("repoCommits", .array arr)] := by
+          simp [FieldValues.update, List.lookup]
+        rw [hupd]
+        refine ⟨⟨refs', arr, rfl, harr, hbase, fun r hr => hrefs r (hperm.mem_iff.mp hr)⟩, ?_⟩
+        rintro c ⟨refs0, arr0, heq, hne, m, hm⟩
+        simp only [Value.struct.injEq, List.cons.injEq, Prod.mk.injEq, Value.list.injEq,
+          Value.array.injEq, true_and, and_true] at heq
+        obtain ⟨rfl, rfl⟩ := heq
+        exact ⟨refs', _, rfl, fun h => hne (by subst h; simpa using hperm.symm), m, hm⟩
+    · intro kvs' hq hfwd
+      refine ⟨kvs', rfl, fun q hq' => ?_, ?_⟩
+      · obtain ⟨p, hp, hk, hgood, -⟩ := hq q hq'
+        obtain ⟨⟨s, hs⟩, -⟩ := hmap1 p hp
+        exact ⟨⟨s, hk.trans hs⟩, hgood⟩
+      · rintro c ⟨s, ⟨w0, hw0⟩, hall⟩
+        obtain ⟨⟨q1, q2⟩, hq0, hk, -⟩ := hfwd _ hw0
+        simp only at hk
+        subst hk
+        refine ⟨s, ⟨q2, hq0⟩, fun w hw => ?_⟩
+        obtain ⟨p, hp, hk', -, hcov'⟩ := hq _ hw
+        obtain ⟨p1, p2⟩ := p
+        simp only at hk'
+        subst hk'
+        exact hcov' c (hall p2 hp)
+  intro w3 _ ⟨kvs2, hw3, hmap2, hcov2⟩
   subst hw3
   -- One repository per referenced history, one path per unreferenced one.
-  refine Eval.Yields.exists_let_P (fun w => ∃ rs ws, w = .tuple [.list rs, .list ws] ∧
-    (∀ r ∈ rs, r.HasType td (.struct "Repository")) ∧ ∀ x ∈ ws, ∃ s : String, x = .string s)
+  -- An entry visited that covers a commit has put a repository holding it in the list.
+  let G4 : Value → Value → Prop := fun u acc => ∀ c,
+    (∃ (s : String) (w : Value), u = .tuple [.string s, w] ∧ CoversEntry c w) →
+    ∃ rs ws, acc = .tuple [.list rs, .list ws] ∧ ∃ r ∈ rs, RepoHas c r
+  refine Eval.Yields.exists_let_P (fun w => (∃ rs ws, w = .tuple [.list rs, .list ws] ∧
+    (∀ r ∈ rs, r.HasType td (.struct "Repository")) ∧ ∀ x ∈ ws, ∃ s : String, x = .string s) ∧
+    ∀ u ∈ kvs2.map (fun p => Value.tuple [p.1, p.2]), G4 u w)
     _ ?_ ?_
-  · refine Eval.Yields.exists_listFoldl_inv _ (.hashmapToList (.varRef (by yields_lookup)))
+  · refine Eval.Yields.exists_listFoldl_accum _ G4 (.hashmapToList (.varRef (by yields_lookup)))
       (.tupleNew (.cons .lnil (.cons .lnil .nil))) .lam ⟨[], [], rfl, by simp, by simp⟩ ?_
     intro acc u hu ⟨rs, ws, hacc, hrs, hws⟩
     subst hacc
@@ -742,11 +1011,22 @@ theorem assignCommitsToRepositoryHistories.apply_exists {td : TypeDecls} {gs : G
     · refine ⟨_, .listMatch_nil (.structGet (.varRef (by yields_lookup)) rfl)
         (.tupleNew (.cons (.tupleGet (.varRef (by yields_lookup)) rfl)
           (.cons (.lcons (.varRef (by yields_lookup)) (.tupleGet (.varRef (by yields_lookup)) rfl))
-            .nil))), rs, _, rfl, hrs, ?_⟩
-      intro x hx
-      rcases List.mem_cons.mp hx with rfl | hx
-      · exact ⟨p, rfl⟩
-      · exact hws x hx
+            .nil))), ⟨rs, _, rfl, hrs, ?_⟩, ?_, ?_⟩
+      · intro x hx
+        rcases List.mem_cons.mp hx with rfl | hx
+        · exact ⟨p, rfl⟩
+        · exact hws x hx
+      · intro u' h c' hc'
+        obtain ⟨rs0, ws0, heq, hhas⟩ := h c' hc'
+        simp only [Value.tuple.injEq, List.cons.injEq, Value.list.injEq, and_true] at heq
+        obtain ⟨rfl, rfl⟩ := heq
+        exact ⟨_, _, rfl, hhas⟩
+      · rintro c ⟨s, w, heq, refs0, arr0, hw, hne, -⟩
+        simp only [Value.tuple.injEq, List.cons.injEq, and_true] at heq
+        obtain ⟨-, rfl⟩ := heq
+        simp only [Value.struct.injEq, List.cons.injEq, Prod.mk.injEq, Value.list.injEq,
+          Value.array.injEq, true_and, and_true] at hw
+        exact absurd hw.1.symm hne
     obtain ⟨vl, hlast, hmem⟩ := lastIndex.apply_mem hDeclares rcs rc
       (fun r hr => by obtain ⟨n, rfl, -⟩ := hrefs r hr; exact ⟨_, rfl⟩)
     obtain ⟨n, rfl, hn⟩ := hrefs _ hmem
@@ -782,34 +1062,60 @@ theorem assignCommitsToRepositoryHistories.apply_exists {td : TypeDecls} {gs : G
       ⟨_, hname _ (by yields_lookup), rfl⟩ ?_
     rintro _ _ rfl
     refine Eval.Yields.exists_let_P (fun w => ∃ cs, w = .list cs ∧
-      ∀ x ∈ cs, x.HasType td (.tuple [.struct "GitRevision", .string])) _
-      (Eval.Yields.exists_listMap_R (fun x => x.HasType td (.tuple [.struct "GitRevision", .string]))
+      (∀ x ∈ cs, x.HasType td (.tuple [.struct "GitRevision", .string])) ∧
+      ∀ c m : String, Value.tuple [.string c, .string m] ∈ arr.toList →
+        Value.tuple [.struct "GitRevision" [("hash", .string c)], .string m] ∈ cs) _
+      (Eval.Yields.exists_listMap_rel_R (fun u x =>
+          x.HasType td (.tuple [.struct "GitRevision", .string]) ∧
+          ∀ c m : String, u = .tuple [.string c, .string m] →
+            x = .tuple [.struct "GitRevision" [("hash", .string c)], .string m])
         (.arrayToList (.structGet (.varRef (by yields_lookup)) rfl)) .lam ?_
-        (fun vs' h => ⟨vs', rfl, h⟩)) ?_
+        (fun vs' hfwd hbwd => ⟨vs', rfl,
+          fun x hx => by obtain ⟨_, _, hty, -⟩ := hbwd x hx; exact hty,
+          fun c m hm => by
+            obtain ⟨x, hx, -, hQ⟩ := hfwd _ hm
+            rw [← hQ c m rfl]; exact hx⟩)) ?_
     · intro u hu
       obtain ⟨h', m', rfl⟩ := harr u hu
       refine ⟨.cons "c" (IsCommitEntry.hasType ⟨h', m', rfl⟩) .nil, _,
         .tupleNew (.cons (.structNew (.cons "hash" (.tupleGet (.varRef (by yields_lookup)) rfl) .nil))
-          (.cons (.tupleGet (.varRef (by yields_lookup)) rfl) .nil)), ?_⟩
-      refine .tuple rfl ?_
-      intro q hq
-      simp only [List.zip_cons_cons, List.zip_nil_right, List.mem_cons, List.not_mem_nil,
-        or_false] at hq
-      rcases hq with rfl | rfl
-      · exact gitRevision_hasType hDeclares.gitRevision
-      · exact .string _
-    rintro _ _ ⟨cs, rfl, hcs⟩
+          (.cons (.tupleGet (.varRef (by yields_lookup)) rfl) .nil)), ?_, ?_⟩
+      · refine .tuple rfl ?_
+        intro q hq
+        simp only [List.zip_cons_cons, List.zip_nil_right, List.mem_cons, List.not_mem_nil,
+          or_false] at hq
+        rcases hq with rfl | rfl
+        · exact gitRevision_hasType hDeclares.gitRevision
+        · exact .string _
+      · intro c m heq
+        simp only [Value.tuple.injEq, List.cons.injEq, Value.string.injEq, and_true] at heq
+        obtain ⟨rfl, rfl⟩ := heq
+        rfl
+    rintro _ _ ⟨cs, rfl, hcs, hcsm⟩
     refine ⟨_, .let_ (.structNew (.cons "name" (.varRef (by yields_lookup))
         (.cons "path" (.varRef (by yields_lookup))
           (.cons "baseRevision" (.structNew (.cons "hash" (.tupleGet (.varRef (by yields_lookup)) rfl)
             .nil)) (.cons "commits" (.varRef (by yields_lookup)) .nil)))))
       (.tupleNew (.cons (.lcons (.varRef (by yields_lookup)) (.tupleGet (.varRef (by yields_lookup)) rfl))
-        (.cons (.tupleGet (.varRef (by yields_lookup)) rfl) .nil))), _, ws, rfl, ?_, hws⟩
-    intro r hr
-    rcases List.mem_cons.mp hr with rfl | hr
-    · exact repository_hasType hDeclares.repository hDeclares.gitRevision hcs
-    · exact hrs r hr
-  rintro w4 _ ⟨rs, ws2, hw4, hrs, -⟩
+        (.cons (.tupleGet (.varRef (by yields_lookup)) rfl) .nil))), ⟨_, ws, rfl, ?_, hws⟩, ?_, ?_⟩
+    · intro r hr
+      rcases List.mem_cons.mp hr with rfl | hr
+      · exact repository_hasType hDeclares.repository hDeclares.gitRevision hcs
+      · exact hrs r hr
+    · intro u' h c' hc'
+      obtain ⟨rs0, ws0, heq, r0, hr0, hhas⟩ := h c' hc'
+      simp only [Value.tuple.injEq, List.cons.injEq, Value.list.injEq, and_true] at heq
+      obtain ⟨rfl, rfl⟩ := heq
+      exact ⟨_, _, rfl, r0, List.mem_cons_of_mem _ hr0, hhas⟩
+    · rintro c ⟨s, w, heq, refs0, arr0, hw, -, m, hm⟩
+      simp only [Value.tuple.injEq, List.cons.injEq, and_true] at heq
+      obtain ⟨-, rfl⟩ := heq
+      simp only [Value.struct.injEq, List.cons.injEq, Prod.mk.injEq, Value.list.injEq,
+        Value.array.injEq, true_and, and_true] at hw
+      obtain ⟨-, rfl⟩ := hw
+      exact ⟨_, _, rfl, _, List.mem_cons_self, cs, by simp [Value.field?, List.lookup], _,
+        hcsm c m hm⟩
+  rintro w4 _ ⟨⟨rs, ws2, hw4, hrs, -⟩, hG4⟩
   subst hw4
   refine Eval.Yields.exists_let_P (fun w => w = .list rs) _
     ⟨_, .tupleGet (.varRef (by yields_lookup)) rfl, rfl⟩ ?_
@@ -824,19 +1130,51 @@ theorem assignCommitsToRepositoryHistories.apply_exists {td : TypeDecls} {gs : G
       exact .boolAnd (.equals (.varRef (by yields_lookup)) .lnil (beq?_nil _)) fun _ =>
         (.equals (.varRef (by yields_lookup)) .lnil (beq?_nil _))) ?_
     exact ⟨_, .exceptError (.structNew (.cons "commitsWithoutRepository" (.varRef (by yields_lookup))
-      (.cons "repositoriesWithoutCommits" (.varRef (by yields_lookup)) .nil))), trivial⟩
+      (.cons "repositoriesWithoutCommits" (.varRef (by yields_lookup)) .nil))),
+      fun _ h => by simp at h⟩
   · refine Eval.Yields.exists_ite_true_P (by
       rw [← hb]
       exact .boolAnd (.equals (.varRef (by yields_lookup)) .lnil (beq?_nil _)) fun _ =>
         (.equals (.varRef (by yields_lookup)) .lnil (beq?_nil _))) ?_
     refine Eval.Yields.exists_exceptOk_P (Eval.Yields.exists_listSortOn_R
       (fun k => ∃ s : String, k = .string s) (.varRef (by yields_lookup)) .lam ?_
-      (fun k k' ⟨a, ha⟩ ⟨b, hb⟩ => by subst ha hb; simp [Value.cmp?]) (fun _ _ => trivial))
-    intro r hr
-    obtain ⟨w, hw, hwTy⟩ := Value.hasType_field (hrs r hr) hDeclares.repository
-      (f := "name") (t := .string) rfl
-    cases hwTy with
-    | string s =>
-      exact ⟨.cons "r" (hrs r hr) .nil, _, .structGet (.varRef (by yields_lookup)) hw, s, rfl⟩
+      (fun k k' ⟨a, ha⟩ ⟨b, hb⟩ => by subst ha hb; simp [Value.cmp?]) ?_)
+    · intro r hr
+      obtain ⟨w, hw, hwTy⟩ := Value.hasType_field (hrs r hr) hDeclares.repository
+        (f := "name") (t := .string) rfl
+      cases hwTy with
+      | string s =>
+        exact ⟨.cons "r" (hrs r hr) .nil, _, .structGet (.varRef (by yields_lookup)) hw, s, rfl⟩
+    · intro vs' hperm rs' heq c hc
+      obtain rfl : vs' = rs' := by simpa using heq
+      have hws1 : ws1 = [] := by
+        simp only [Bool.and_eq_true, List.isEmpty_iff] at hb; exact hb.1
+      obtain ⟨kvs, ws, heq1, hor⟩ := hcov1 (.string c) (List.mem_map_of_mem hc) c rfl
+      simp only [Value.tuple.injEq, List.cons.injEq, Value.hashmap.injEq, Value.list.injEq,
+        and_true] at heq1
+      obtain ⟨rfl, rfl⟩ := heq1
+      rcases hor with h | hcov
+      · rw [hws1] at h; simp at h
+      obtain ⟨s, ⟨w, hw⟩, hall⟩ := hcov2 c hcov
+      obtain ⟨rs0, ws0, heq4, r, hr, hhas⟩ :=
+        hG4 _ (List.mem_map.mpr ⟨(.string s, w), hw, rfl⟩) c ⟨s, w, rfl, hall w hw⟩
+      simp only [Value.tuple.injEq, List.cons.injEq, Value.list.injEq, and_true] at heq4
+      obtain ⟨rfl, rfl⟩ := heq4
+      exact ⟨r, hperm.mem_iff.mpr hr, hhas⟩
+
+/-- A call has a value: the body's `unreachable` is never reached, given `BaseRevisionExists`. -/
+theorem assignCommitsToRepositoryHistories.apply_exists {td : TypeDecls} {gs : Globals}
+    {historyIndex commitsInChange : Value}
+    (hDeclares : Model.Declares td gs)
+    (hHistory : historyIndex.HasType td
+      (.list (.tuple [.string, .array (.tuple [.string, .string])])))
+    (hCommits : commitsInChange.HasType td (.list .string))
+    (hBase : BaseRevisionExists historyIndex commitsInChange) :
+    ∃ v, assignCommitsToRepositoryHistories.Apply td gs [historyIndex, commitsInChange] v := by
+  cases hCommits with
+  | @list cvs _ hcvs =>
+  obtain ⟨commits, rfl⟩ := strings_of_hasType (.list hcvs : (Value.list cvs).HasType td _)
+  obtain ⟨v, h, -⟩ := apply_exists_covers hDeclares hHistory hBase
+  exact ⟨v, h⟩
 
 end
