@@ -510,6 +510,38 @@ theorem Repositories.findIdx?_of_first {p : Value → Bool} {vs pre post : List 
     simp [List.findIdx?_cons, hpre a List.mem_cons_self,
       ih fun u hu => hpre u (List.mem_cons_of_mem _ hu)]
 
+/-- Read backwards, a fold whose every step reaches `P` only from a start in `P` and only on an
+element meeting `G`: if it ends in `P`, it started in `P` and every element meets `G`. -/
+theorem List.foldSteps_back {α β : Type} {P : α → Prop} {G : β → Prop} :
+    ∀ {a : α} {vs : List β} {accs : List α}, vs.length = accs.length →
+      (∀ p ∈ List.foldSteps a vs accs, P p.2 → P p.1.1 ∧ G p.1.2) →
+      P (accs.getLastD a) → P a ∧ ∀ x ∈ vs, G x
+  | _, [], [], _, _, h => ⟨h, by simp⟩
+  | a, x :: vs, b :: accs, hlen, hstep, h => by
+    rw [List.getLastD_cons] at h
+    obtain ⟨hb, hall⟩ := List.foldSteps_back (by simpa using hlen)
+      (fun p hp => hstep p (by simp [hp])) h
+    obtain ⟨ha, hx⟩ := hstep ((a, x), b) (by simp) hb
+    exact ⟨ha, List.forall_mem_cons.mpr ⟨hx, hall⟩⟩
+
+/-- What `baseRevisionExists`'s search predicate answered, read as `hashIs`. -/
+theorem Repositories.hashIs_of_eval {td : TypeDecls} {env : Env} {u : Value} {c : String}
+    {b : Bool} (hu : env.lookup "c" = some u) (hc : env.lookup "commit" = some (.string c))
+    (h : Eval td env (.equals (.tupleGet (.varRef "c") 0) (.varRef "commit")) (.bool b)) :
+    hashIs c u = b := by
+  cases h with
+  | EEquals _ _ hl hr hb =>
+  obtain ⟨vs, hvs, hv⟩ := Eval.tupleGet_inv hl
+  rw [Eval.varRef_inv hvs] at hu
+  rw [Eval.varRef_inv hr] at hc
+  cases hu
+  cases hc
+  rcases vs with _ | ⟨v, vs⟩
+  · simp at hv
+  simp only [List.getElem?_cons_zero, Option.some.injEq] at hv
+  subst hv
+  cases v <;> simp_all [Value.beq?, hashIs]
+
 theorem Repositories.MapGood.hasType {td : TypeDecls} {commits : List String} {kvs : KeyValues}
     (hsd : td.ss.lookup "PerRepositoryInfo" = some PerRepositoryInfo) (h : MapGood commits kvs) :
     (Value.hashmap kvs).HasType td (.hashmap .string (.struct "PerRepositoryInfo")) :=

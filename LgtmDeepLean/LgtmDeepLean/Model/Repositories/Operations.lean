@@ -57,8 +57,21 @@ meta import LgtmDeepLean.Lang.Syntax
     ((error(new RepositoryErrors { commitsWithoutRepository = commitsWithoutRepository,
                                    repositoriesWithoutCommits = repositoriesWithoutCommits }) : list (struct Repository)))
 
+/-- Whether every commit of `commitsInChange` that a history of `historyIndex` holds has an older
+commit after it there: `assignCommitsToRepositoryHistories.BaseRevisionExists`, checked at run time. -/
+@[lgtm] def assignCommitsToRepositoryHistories.baseRevisionExists (historyIndex : list (tuple(string, array(tuple(string, string))))) (commitsInChange : list string) : bool :=
+  List.foldl(historyIndex, true,
+    fun (good : bool) (entry : tuple(string, array(tuple(string, string)))) =>
+      List.foldl(commitsInChange, good,
+        fun (good1 : bool) (commit : string) =>
+          good1 &&
+            (match List.findIndex(Array.toList(entry.1), fun (c : tuple(string, string)) => c.0 == commit) with
+              | none => true
+              | some(idx) => (match entry.1[idx + 1] with | none => false | some(_base) => true))))
+
 def Model.Repositories.structDecls : List StructDecl := [RepositoryErrors]
 
-def Model.Repositories.funcDecls : List FuncDecl := [assignCommitsToRepositoryHistories]
+def Model.Repositories.funcDecls : List FuncDecl :=
+  [assignCommitsToRepositoryHistories, assignCommitsToRepositoryHistories.baseRevisionExists]
 
 end
