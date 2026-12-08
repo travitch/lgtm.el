@@ -34,6 +34,7 @@ def functionNamespace (p : Program) : List (String × String) :=
   p.structDecls.flatMap (fun sd =>
     let el := sd.elispName
     [(s!"constructor of struct {sd.name}", structCtorName el),
+     (s!"keyword constructor of struct {sd.name}", structKeywordCtorName el),
      (s!"predicate of struct {sd.name}", el ++ "-p")] ++
     sd.fields.map fun (f, _) => (s!"accessor of {sd.name}.{f}", structAccessorName el f)) ++
   p.funcDecls.map fun d => (s!"function {d.name}", d.elispName)
@@ -57,6 +58,7 @@ def structForm (sd : StructDecl) : SExpr :=
   let fields := sd.fields.map fun (f, _) => kebab f
   .block [.atom "cl-defstruct",
       .list [.atom el, .list [.atom ":constructor", .atom (structCtorName el), .list (fields.map .atom)],
+        .list [.atom ":constructor", .atom (structKeywordCtorName el)],
         .list [.atom ":copier", .atom "nil"]]] 2
     (.string s!"Extracted from the LGTM model structure `{sd.name}'." ::
       fields.map fun f => .list [.atom f, .atom "nil", .atom ":read-only", .atom "t"])

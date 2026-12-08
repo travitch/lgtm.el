@@ -80,7 +80,7 @@ For context, you can examine the extractor from LgtmShallowLean, which accomplis
 | `string` | string |
 | `list t` | proper list |
 | `tuple ts` | vector `[a b ...]` |
-| `struct S` | `cl-defstruct` record with read-only slots in declaration order and a positional constructor |
+| `struct S` | `cl-defstruct` record with read-only slots in declaration order, a positional constructor and a keyword constructor |
 | `ind I` | nullary ctor: symbol `<type-prefix>-<ctor>`; otherwise vector `[<type-prefix>-<ctor> a b ...]` |
 | `except e a` | `[lgtm-except-ok v]` / `[lgtm-except-error e]` |
 | `option t` | type-directed (below) |
@@ -131,7 +131,8 @@ strings and integers agrees with `Value.beq?`.
   - `kebab` maps `.` to `-` and camelCase to kebab (`CommentThreads.asAlist` →
     `comment-threads-as-alist`; `URLParser` → `url-parser`).
   - `globalName isPublic s` prefixes `lgtm-` or `lgtm--`.
-  - Struct names give `make-<name>` for the constructor and `<name>-<field>` for accessors;
+  - Struct names give `<name>--create` for the positional constructor, `make-<name>` for the
+    keyword constructor and `<name>-<field>` for accessors;
     constructor tags are `<type-name>-<ctor>`.
   - Locals are kebab-cased without a prefix.  Names that would become `t`, `nil` or a `:keyword` are
     renamed.
@@ -195,8 +196,9 @@ byte-compiler warns about an unused variable (found by §7.4).
 
 ### 4.2 Declarations and file layout (`Extract/Program.lean`)
 
-- Structs: `(cl-defstruct (NAME (:constructor make-NAME (f1 ...)) (:copier nil)) (f1 nil
-  :read-only t) ...)`.
+- Structs: `(cl-defstruct (NAME (:constructor NAME--create (f1 ...)) (:constructor make-NAME)
+  (:copier nil)) (f1 nil :read-only t) ...)`.  Extracted code uses the positional constructor; the
+  keyword one is for hand-written callers.
 - Inductives have no runtime definition.  Emit `(defconst NAME-constructors '(TAG ...) "...")` and a
   comment listing each constructor's data types.
 - Types come in program order (structs, then inductives), before all functions.

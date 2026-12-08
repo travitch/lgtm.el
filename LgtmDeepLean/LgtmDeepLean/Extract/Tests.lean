@@ -23,7 +23,8 @@ open Extract
 
 #guard globalName true "cancelCommentCreation" == "lgtm-cancel-comment-creation"
 #guard globalName false "State" == "lgtm--state"
-#guard structCtorName (globalName false "State") == "make-lgtm--state"
+#guard structCtorName (globalName false "State") == "lgtm--state--create"
+#guard structKeywordCtorName (globalName false "State") == "make-lgtm--state"
 #guard structAccessorName (globalName false "State") "commentBeingEdited" ==
   "lgtm--state-comment-being-edited"
 #guard ctorTagName (globalName false "Side") "Left" == "lgtm--side-left"
@@ -115,16 +116,16 @@ private def exErr (ctx : Context) (e : Expression) : String :=
 -- Fields are evaluated in the written order and passed in declaration order.
 #guard ex [("f", .fn [] .int)]
     (.structNew "Pt" [("y", .app (.varRef "f") []), ("x", .app (.varRef "f") [])]) ==
-  "(let* ((lgtm--t0 (funcall f))\n       (lgtm--t1 (funcall f)))\n  (make-lgtm--pt lgtm--t1 lgtm--t0))"
+  "(let* ((lgtm--t0 (funcall f))\n       (lgtm--t1 (funcall f)))\n  (lgtm--pt--create lgtm--t1 lgtm--t0))"
 #guard ex [("p", .struct "Pt")] (.structUpdate (.varRef "p") [("y", .intLit 3)]) ==
-  "(make-lgtm--pt (lgtm--pt-x p) 3)"
+  "(lgtm--pt--create (lgtm--pt-x p) 3)"
 -- A local the translation drops is still used, so the byte-compiler does not warn.
 #guard ex [("p", .struct "Pt"), ("a", .int), ("b", .int)]
     (.structUpdate (.varRef "p") [("x", .varRef "a"), ("y", .varRef "b")]) ==
-  "(progn (ignore p) (make-lgtm--pt a b))"
+  "(progn (ignore p) (lgtm--pt--create a b))"
 #guard ex [("p", .struct "Pt"), ("a", .int), ("b", .int)]
     (.structUpdate (.varRef "p") [("y", .varRef "a"), ("y", .varRef "b")]) ==
-  "(progn (ignore b) (make-lgtm--pt (lgtm--pt-x p) a))"
+  "(progn (ignore b) (lgtm--pt--create (lgtm--pt-x p) a))"
 
 -- A match; unused binders are `_`-prefixed.
 #guard ex [("c", .ind "Color")]

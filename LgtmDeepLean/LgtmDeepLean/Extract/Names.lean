@@ -31,8 +31,12 @@ def kebab (s : String) : String := Id.run do
 def globalName (isPublic : Bool) (irName : String) : String :=
   (if isPublic then "lgtm-" else "lgtm--") ++ kebab irName
 
-/-- The positional constructor of a struct whose elisp name is `structName`. -/
+/-- The positional constructor of a struct whose elisp name is `structName`; extracted code uses it. -/
 def structCtorName (structName : String) : String :=
+  structName ++ "--create"
+
+/-- The keyword constructor of a struct whose elisp name is `structName`, for hand-written callers. -/
+def structKeywordCtorName (structName : String) : String :=
   "make-" ++ structName
 
 /-- The accessor of `field` of a struct whose elisp name is `structName`. -/
