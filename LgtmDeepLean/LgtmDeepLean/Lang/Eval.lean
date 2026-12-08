@@ -520,9 +520,8 @@ expression settling which rule fired — and each case is then an equation betwe
 of `Value.Shape`.  The forms `Expression.shape` answers `none` for contribute nothing: the
 hypothesis is `none = some s` there.
 
-A caller spends this through the `Value.is*_of_shape` lemmas (Value.lean), which is where a shape
-equation becomes the predicate a `Stuck.not_*` lemma asks for:
-`Value.isList_of_shape (hu.shape rfl)` is "what a `List.map` produced is a list". -/
+A caller spends this through `Value.isBool_of_shape` (Value.lean), which is where a shape
+equation becomes the predicate a `Stuck.not_*` lemma asks for. -/
 public theorem Eval.shape {td : TypeDecls} {env : Env} {e : Expression} {v : Value}
     {s : Value.Shape} (h : Eval td env e v) (hs : e.shape = some s) : v.shape = s := by
   cases h with

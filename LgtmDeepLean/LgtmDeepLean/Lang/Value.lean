@@ -1970,46 +1970,11 @@ public inductive Value.Shape where
   | .struct .. => .struct
   | .ind .. => .ind
 
-/-! And back: a shape known by its equation read as the predicate a mismatch rule negates.  One per
-predicate, each one `cases` on the value and nothing else — which is the whole of what makes a
-`Eval.shape` fact spendable where a `Stuck.not_*` lemma wants an `IsBool`. -/
+/-! And back: a shape known by its equation read as the predicate a mismatch rule negates — what
+makes an `Eval.shape` fact spendable where a `Stuck.not_*` lemma wants an `IsBool`. -/
 
 public theorem Value.isBool_of_shape {v : Value} (h : v.shape = .bool) : v.IsBool := by
   cases v <;> simp_all [Value.shape, Value.IsBool]
-
-public theorem Value.isInt_of_shape {v : Value} (h : v.shape = .int) : v.IsInt := by
-  cases v <;> simp_all [Value.shape, Value.IsInt]
-
-public theorem Value.isString_of_shape {v : Value} (h : v.shape = .string) :
-    ∃ s, v = .string s := by
-  cases v <;> simp_all [Value.shape]
-
-public theorem Value.isOption_of_shape {v : Value} (h : v.shape = .option) : v.IsOption := by
-  cases v <;> simp_all [Value.shape, Value.IsOption]
-
-public theorem Value.isExcept_of_shape {v : Value} (h : v.shape = .except) : v.IsExcept := by
-  cases v <;> simp_all [Value.shape, Value.IsExcept]
-
-public theorem Value.isList_of_shape {v : Value} (h : v.shape = .list) : v.IsList := by
-  cases v <;> simp_all [Value.shape, Value.IsList]
-
-public theorem Value.isArray_of_shape {v : Value} (h : v.shape = .array) : v.IsArray := by
-  cases v <;> simp_all [Value.shape, Value.IsArray]
-
-public theorem Value.isHashmap_of_shape {v : Value} (h : v.shape = .hashmap) : v.IsHashmap := by
-  cases v <;> simp_all [Value.shape, Value.IsHashmap]
-
-public theorem Value.isTuple_of_shape {v : Value} (h : v.shape = .tuple) : v.IsTuple := by
-  cases v <;> simp_all [Value.shape, Value.IsTuple]
-
-public theorem Value.isClosure_of_shape {v : Value} (h : v.shape = .closure) : v.IsClosure := by
-  cases v <;> simp_all [Value.shape, Value.IsClosure]
-
-public theorem Value.isStruct_of_shape {v : Value} (h : v.shape = .struct) : v.IsStruct := by
-  cases v <;> simp_all [Value.shape, Value.IsStruct]
-
-public theorem Value.isInd_of_shape {v : Value} (h : v.shape = .ind) : v.IsInd := by
-  cases v <;> simp_all [Value.shape, Value.IsInd]
 
 /-! ### The shapes typing gives
 
@@ -2018,29 +1983,12 @@ where the value in hand is known only by its type — a call's result, read off 
 `resultType` through `FuncDecl.Apply.hasType`, is the case that keeps arising — and it is the
 `Value.hasType_*_iff` lemmas read at the shape rather than at the payload.
 
-Only the shapes carried by one constructor need stating.  `Value.IsStruct` and
-`Value.IsHashmap` are already what `Value.eq_struct_of_hasType` and `Value.eq_hashmap_of_hasType`
-produce, and nothing here asks a type for a closure or a tuple. -/
+Only the shapes something asks for are stated. -/
 
 public theorem Value.isBool_of_hasType {td : TypeDecls} {v : Value} (h : v.HasType td .bool) :
     v.IsBool := by
   cases h with
   | bool b => exact ⟨b, rfl⟩
-
-public theorem Value.isInt_of_hasType {td : TypeDecls} {v : Value} (h : v.HasType td .int) :
-    v.IsInt := by
-  cases h with
-  | int i => exact ⟨i, rfl⟩
-
-public theorem Value.isList_of_hasType {td : TypeDecls} {v : Value} {t : Ty}
-    (h : v.HasType td (.list t)) : v.IsList := by
-  cases h with
-  | list _ => exact ⟨_, rfl⟩
-
-public theorem Value.isArray_of_hasType {td : TypeDecls} {v : Value} {t : Ty}
-    (h : v.HasType td (.array t)) : v.IsArray := by
-  cases h with
-  | array _ => exact ⟨_, rfl⟩
 
 /-- Both shapes an option type's values have, which is why this says nothing about what is inside:
 an empty option and one holding a value are equally what `Stuck.optionMatchNotOption` is refuted
@@ -2050,15 +1998,6 @@ public theorem Value.isOption_of_hasType {td : TypeDecls} {v : Value} {t : Ty}
   cases h with
   | optionNone => exact ⟨_, rfl⟩
   | optionSome _ => exact ⟨_, rfl⟩
-
-/-- Both shapes an except type's values have, and it says nothing about which of the two halves is
-carried for the reason the option version says nothing about what is inside: a success and a failure
-are equally what `Stuck.exceptMatchNotExcept` is refuted by. -/
-public theorem Value.isExcept_of_hasType {td : TypeDecls} {v : Value} {e t : Ty}
-    (h : v.HasType td (.except e t)) : v.IsExcept := by
-  cases h with
-  | exceptOk _ => exact ⟨_, rfl⟩
-  | exceptError _ => exact ⟨_, rfl⟩
 
 /-- A value a field can be read off is a struct value: `Value.field?` answers for nothing else.
 What `Stuck.structGetNotStruct` is refuted by, stated over `field?` so that a caller holding a field
