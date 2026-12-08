@@ -1,7 +1,7 @@
 module
 
 public meta import Lean
-public meta import LgtmDeepLean.Lang.Guarantee
+public meta import Lgtm.Lang.Guarantee
 
 /-! # Guarantees as extractor input
 

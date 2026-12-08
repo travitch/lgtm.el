@@ -1,7 +1,7 @@
 module
 
-public import LgtmDeepLean.Lang.Interp
-public import LgtmDeepLean.Lang.TypeCheck.Comparable
+public import Lgtm.Lang.Interp
+public import Lgtm.Lang.TypeCheck.Comparable
 
 /-! # Random types, values and functions for the elisp property tests -/
 

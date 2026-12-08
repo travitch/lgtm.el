@@ -1,7 +1,7 @@
 module
 
-public import LgtmDeepLean.Model.Location.Operations
-meta import LgtmDeepLean.Model.Location.Operations
+public import Lgtm.Model.Location.Operations
+meta import Lgtm.Model.Location.Operations
 
 @[expose] public section
 

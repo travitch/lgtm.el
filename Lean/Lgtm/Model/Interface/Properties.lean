@@ -1,16 +1,16 @@
 module
 
-public import LgtmDeepLean.Lang.Eval
-public import LgtmDeepLean.Lang.Eval.Yields
-public import LgtmDeepLean.Lang.Progress
-public import LgtmDeepLean.Lang.TypeCheck
-public import LgtmDeepLean.Lang.Value
-public import LgtmDeepLean.Model.CommentThreads.Properties
-public import LgtmDeepLean.Model.Interface.Lemmas
-public import LgtmDeepLean.Model.Interface.Operations
-public import LgtmDeepLean.Model.Program
-public import LgtmDeepLean.Model.WellTyped
-meta import LgtmDeepLean.Lang.Guarantee
+public import Lgtm.Lang.Eval
+public import Lgtm.Lang.Eval.Yields
+public import Lgtm.Lang.Progress
+public import Lgtm.Lang.TypeCheck
+public import Lgtm.Lang.Value
+public import Lgtm.Model.CommentThreads.Properties
+public import Lgtm.Model.Interface.Lemmas
+public import Lgtm.Model.Interface.Operations
+public import Lgtm.Model.Program
+public import Lgtm.Model.WellTyped
+meta import Lgtm.Lang.Guarantee
 
 /-! # Progress and typing for `cancelCommentCreation`
 

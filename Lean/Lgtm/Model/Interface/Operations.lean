@@ -1,12 +1,12 @@
 module
 
-public import LgtmDeepLean.Model.Basic
-meta import LgtmDeepLean.Lang.Syntax
+public import Lgtm.Model.Basic
+meta import Lgtm.Lang.Syntax
 
-public import LgtmDeepLean.Model.CommentThreads.Helpers
-public import LgtmDeepLean.Model.CommentThreads.Operations
-public import LgtmDeepLean.Model.Files.Operations
-public import LgtmDeepLean.Model.Interface.Helpers
+public import Lgtm.Model.CommentThreads.Helpers
+public import Lgtm.Model.CommentThreads.Operations
+public import Lgtm.Model.Files.Operations
+public import Lgtm.Model.Interface.Helpers
 
 @[expose] public section
 

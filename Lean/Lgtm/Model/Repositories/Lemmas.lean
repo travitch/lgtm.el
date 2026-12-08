@@ -1,8 +1,8 @@
 module
 
-public import LgtmDeepLean.Lang.Eval.Yields
-public import LgtmDeepLean.Model.Program
-meta import LgtmDeepLean.Lang.Guarantee
+public import Lgtm.Lang.Eval.Yields
+public import Lgtm.Model.Program
+meta import Lgtm.Lang.Guarantee
 
 /-! # Constructing evaluations of the forms `assignCommitsToRepositoryHistories` uses
 

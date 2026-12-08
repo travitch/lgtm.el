@@ -1,7 +1,7 @@
 module
 
-import LgtmDeepLean.Extract
-meta import LgtmDeepLean.Extract
+import Lgtm.Extract
+meta import Lgtm.Extract
 
 /-! # Tests for the extraction infrastructure -/
 

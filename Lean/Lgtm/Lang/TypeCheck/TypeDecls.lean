@@ -1,6 +1,6 @@
 module
 
-public import LgtmDeepLean.Lang.IR
+public import Lgtm.Lang.IR
 
 /-! # Declaration tables
 

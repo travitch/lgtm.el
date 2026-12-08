@@ -1,9 +1,9 @@
 module
 
-public import LgtmDeepLean.Lang.Progress
-public import LgtmDeepLean.Model.Program
-public import LgtmDeepLean.Model.Repositories.Lemmas
-meta import LgtmDeepLean.Lang.Guarantee
+public import Lgtm.Lang.Progress
+public import Lgtm.Model.Program
+public import Lgtm.Model.Repositories.Lemmas
+meta import Lgtm.Lang.Guarantee
 
 /-! # Progress and typing for `assignCommitsToRepositoryHistories`
 

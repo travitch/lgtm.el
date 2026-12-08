@@ -1,7 +1,7 @@
 module
 
-public import LgtmDeepLean.Lang.Eval.Unique
-public import LgtmDeepLean.Lang.Eval.Builtins
+public import Lgtm.Lang.Eval.Unique
+public import Lgtm.Lang.Eval.Builtins
 
 /-! # Constructing an evaluation, form by form
 

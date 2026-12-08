@@ -1,7 +1,7 @@
 module
 
-import LgtmDeepLean.Model.Program
-meta import LgtmDeepLean.Model.Program
+import Lgtm.Model.Program
+meta import Lgtm.Model.Program
 meta import Lean
 
 /-! # The type checker run over the model
@@ -20,7 +20,7 @@ has. -/
 
 Each `lgtm` command checks its own declaration where it is written, against the declarations in
 scope at that point, so an error normally lands in the editor on the body that has it rather than
-here — see `LgtmDeepLean.Lang.Syntax`.  This is the backstop: it is the only check that sees the
+here — see `Lgtm.Lang.Syntax`.  This is the backstop: it is the only check that sees the
 table the proofs are stated about, every module's declarations at once, so it catches what a
 per-module check cannot — two modules declaring one name, and a declaration whose own module did
 not yet have everything it mentions.
@@ -29,7 +29,7 @@ not yet have everything it mentions.
 not check, while the checker's message says which declaration and what about it.
 
 This is the diagnostic, not the fact: a `run_meta` leaves no proof term behind, so nothing stated
-about the model can use it.  `modelProgram.check_eq_ok` in `LgtmDeepLean.Model.WellTyped` is the
+about the model can use it.  `modelProgram.check_eq_ok` in `Lgtm.Model.WellTyped` is the
 fact, and it is the same check run by the kernel rather than by `run_meta`.  Both are worth keeping,
 and the difference is only what a failure reads like: there, that the program does not check; here,
 which declaration and what about it. -/
@@ -56,7 +56,7 @@ open Lean
 module, which is not one of them. -/
 private meta def isModelConst (env : Environment) (c : Name) : Bool :=
   match (env.getModuleIdxFor? c).map fun i => env.header.moduleNames[i.toNat]! with
-  | some m => (`LgtmDeepLean.Model).isPrefixOf m
+  | some m => (`Lgtm.Model).isPrefixOf m
   | none => false
 
 /-- Every IR declaration the model's modules define.
@@ -67,7 +67,7 @@ independently of any list that claims to collect them. -/
 private meta def modelIrDecls (env : Environment) : Array Name := Id.run do
   let mut out := #[]
   for i in [0:env.header.moduleNames.size] do
-    if (`LgtmDeepLean.Model).isPrefixOf env.header.moduleNames[i]! then
+    if (`Lgtm.Model).isPrefixOf env.header.moduleNames[i]! then
       out := out ++ env.header.moduleData[i]!.constNames.filter fun c =>
         match env.find? c with
         | some ci => [``StructDecl, ``InductiveDecl, ``FuncDecl].any ci.type.isConstOf
@@ -101,7 +101,7 @@ run_meta do
     Lean.throwError m!"the model declares {missing.size} declaration(s) that `modelProgram` does \
       not collect, so nothing type checks them: {missing}.\n\nAdd each to the list for its kind in \
       the module that declares it, and the module's lists to `modelProgram` — see the \
-      \"Adding a module\" section of `LgtmDeepLean.Model.Program`."
+      \"Adding a module\" section of `Lgtm.Model.Program`."
 
 /-! The check above is not vacuous: run from one of the lists instead of from `modelProgram`, it
 reports the declarations the other lists contribute — which is also what it would report of a

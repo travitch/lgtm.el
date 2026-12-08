@@ -1,6 +1,6 @@
 module
 
-public import LgtmDeepLean.Extract.Test.Gen
+public import Lgtm.Extract.Test.Gen
 
 /-! # Per-form templates
 

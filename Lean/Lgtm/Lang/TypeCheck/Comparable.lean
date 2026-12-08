@@ -1,7 +1,7 @@
 module
 
-public import LgtmDeepLean.Lang.IR
-public import LgtmDeepLean.Lang.TypeCheck.TypeDecls
+public import Lgtm.Lang.IR
+public import Lgtm.Lang.TypeCheck.TypeDecls
 
 /-! # Comparable types
 

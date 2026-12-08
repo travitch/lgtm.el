@@ -1,6 +1,6 @@
 module
 
-public import LgtmDeepLean.Lang.TypeCheck.TypeDecls
+public import Lgtm.Lang.TypeCheck.TypeDecls
 
 /-! # Uniqueness
 

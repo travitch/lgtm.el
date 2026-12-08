@@ -1,11 +1,11 @@
 module
 
-public import LgtmDeepLean.Lang.IR
-public import LgtmDeepLean.Lang.TypeCheck
-meta import LgtmDeepLean.Lang.IR
-meta import LgtmDeepLean.Lang.TypeCheck
-public meta import LgtmDeepLean.Lang.IR.ToExpr
-public meta import LgtmDeepLean.Lang.Syntax.Scope
+public import Lgtm.Lang.IR
+public import Lgtm.Lang.TypeCheck
+meta import Lgtm.Lang.IR
+meta import Lgtm.Lang.TypeCheck
+public meta import Lgtm.Lang.IR.ToExpr
+public meta import Lgtm.Lang.Syntax.Scope
 
 /-! # Surface syntax for the IR
 
@@ -49,7 +49,7 @@ point, and what the check finds is reported on the part of the declaration that 
 of a name nothing declares, the innermost subexpression that does not type check.  That is what the
 elaborators below are for: they read a form into the value it denotes rather than into syntax for
 that value, so one pass holds the declaration and the syntax every part of it came from.
-`Program.check` is the authority and what `LgtmDeepLean.Model.Tests` runs; see the
+`Program.check` is the authority and what `Lgtm.Model.Tests` runs; see the
 "What the commands do besides declare" section below for what the two see differently.
 
 Scoping is the IR's, not Lean's: an identifier becomes a `varRef` of its own name, so the `x` in
@@ -60,7 +60,7 @@ Nothing about a DSL term is decided by what Lean names are in scope.  A *dotted*
 either one IR name or a field read, and which one it is cannot be read off the syntax: `Foo.bar` is
 the IR name `Foo.bar` when an `lgtm` command has declared that IR name, and otherwise the variable
 `Foo` with its field `bar` read.  What is consulted is the IR names an ordinary `import` brings in
-(`LgtmDeepLean.Lang.Syntax.Scope`), so a module calling another's declarations imports it once.
+(`Lgtm.Lang.Syntax.Scope`), so a module calling another's declarations imports it once.
 
 The keywords inside a DSL term — `bool`, `int`, `string`, `list`, `array`, `option`, `except`, `hashmap`,
 `tuple`,
@@ -185,7 +185,7 @@ syntax :max "[lgtm_ty| " lgtmTy "]" : term
 
 A form is read into the value it denotes — a `Ty`, an `Expression` — rather than into syntax for
 that value, and the Lean term the quotation becomes is recovered from the value with `ToExpr`
-(`LgtmDeepLean.Lang.IR.ToExpr`).  What that buys is the one thing a macro cannot have: a pass
+(`Lgtm.Lang.IR.ToExpr`).  What that buys is the one thing a macro cannot have: a pass
 holding the value *and* the syntax it came from at once, which is what lets the `lgtm` commands
 check the declaration they are elaborating and report what they find where the writer can see it.
 
@@ -320,7 +320,7 @@ meta def addTyInfo (ref : Syntax) (t : Ty) : Elab.TermElabM Unit := do
   let formDoc? ← findDocString? (← getEnv) ref.getKind
   let text := s!"```lgtm\n{t.render}\n```" ++ (formDoc?.map (s!"\n***\n" ++ ·)).getD ""
   Elab.pushInfoLeaf <| .ofDelabTermInfo {
-    elaborator := `LgtmDeepLean.tyInfo
+    elaborator := `Lgtm.tyInfo
     stx := ref
     lctx := .empty
     expectedType? := none
@@ -1464,7 +1464,7 @@ syntax (docComment)? "@[lgtm] " (lgtmVis)? "def " ident (&"as" str)? ("(" ident 
 A command has the two things needed to check what it is declaring: the declaration, and the syntax
 every part of it came from.  So it checks it, and reports what it finds where the writer is looking
 rather than leaving it to the module that collects the declarations — which in this development is
-`LgtmDeepLean.Model.Tests`, at the top of the import graph, where nothing is reported until
+`Lgtm.Model.Tests`, at the top of the import graph, where nothing is reported until
 everything has been built.
 
 After the Lean declaration is made:
@@ -1490,7 +1490,7 @@ expression around it, where the name itself is where the mistake is.
 What this check is *not* is the authority.  It sees the declarations in scope, which is a prefix of
 the program the proofs are about, so it reports nothing the whole-program check would not; the
 reverse does not hold, and `Program.check` is what `Model.Tests` runs.  See
-`LgtmDeepLean.Lang.Syntax.Scope`. -/
+`Lgtm.Lang.Syntax.Scope`. -/
 
 /-- The Lean constant a command's `$n` declared, which is what a mention of the IR name points at.
 

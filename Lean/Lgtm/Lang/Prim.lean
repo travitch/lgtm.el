@@ -1,7 +1,7 @@
 module
 
-public import LgtmDeepLean.Lang.Value
-public import LgtmDeepLean.Lang.Prim.Scheme
+public import Lgtm.Lang.Value
+public import Lgtm.Lang.Prim.Scheme
 
 /-! # Primitives
 

@@ -1,7 +1,7 @@
 import Lean
 
 /-!
-Checks that no declaration in the `LgtmDeepLean` library depends on `sorry` or on any axiom
+Checks that no declaration in the `Lgtm` library depends on `sorry` or on any axiom
 beyond the standard ones.  Run with `lake exe checkaxioms`.
 -/
 
@@ -31,12 +31,12 @@ partial def axiomsOf (env : Environment) (n : Name) : StateM (NameMap NameSet) N
   return s
 
 def main (args : List String) : IO UInt32 := do
-  let root := (args.head?.getD "LgtmDeepLean").toName
+  let root := (args.head?.getD "Lgtm").toName
   initSearchPath (← findSysroot)
   let env ← importModules #[{ module := root }] {}
   let isOurs (n : Name) : Bool :=
     match env.getModuleIdxFor? n with
-    | some idx => `LgtmDeepLean |>.isPrefixOf env.header.moduleNames[idx.toNat]!
+    | some idx => `Lgtm |>.isPrefixOf env.header.moduleNames[idx.toNat]!
     | none => false
   let decls := env.constants.toList.filterMap fun (n, _) =>
     if isOurs n then some n else none

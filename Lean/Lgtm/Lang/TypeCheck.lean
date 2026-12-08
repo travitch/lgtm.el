@@ -1,10 +1,10 @@
 module
 
-public import LgtmDeepLean.Lang.IR
-public import LgtmDeepLean.Lang.TypeCheck.Comparable
-public import LgtmDeepLean.Lang.TypeCheck.Infer
-public import LgtmDeepLean.Lang.TypeCheck.TypeDecls
-public import LgtmDeepLean.Lang.TypeCheck.Uniqueness
+public import Lgtm.Lang.IR
+public import Lgtm.Lang.TypeCheck.Comparable
+public import Lgtm.Lang.TypeCheck.Infer
+public import Lgtm.Lang.TypeCheck.TypeDecls
+public import Lgtm.Lang.TypeCheck.Uniqueness
 
 /-- Check `e` against the expected type `ty` under `ctx`, or describe why it does not check. -/
 @[expose] public def Expression.check (td : TypeDecls) (ctx : Context) (e : Expression) (ty : Ty) :
@@ -32,7 +32,7 @@ public theorem Expression.wellTyped_iff_infer_isSome (td : TypeDecls) (ctx : Con
 
 Checking the declarations a body may mention besides its own parameters.  The table itself —
 `Globals`, and the `Program` projection that builds one — is in
-`LgtmDeepLean.Lang.TypeCheck.TypeDecls`; what is here is the context a table supplies and what it
+`Lgtm.Lang.TypeCheck.TypeDecls`; what is here is the context a table supplies and what it
 means for every entry of it to check. -/
 
 /-- The type a declaration has where its name is mentioned: a function from its parameters' types
@@ -144,8 +144,8 @@ public theorem Globals.wellTyped_of_check {td : TypeDecls} {gs : Globals}
 /-! ## Programs
 
 Checking a whole `Program`.  The tables it presents — `Program.globals`, `Program.typeDecls` and
-the lookups through them — are in `LgtmDeepLean.Lang.TypeCheck.TypeDecls`, and the conditions under
-which those lookups resolve every declaration are in `LgtmDeepLean.Lang.TypeCheck.Uniqueness`. -/
+the lookups through them — are in `Lgtm.Lang.TypeCheck.TypeDecls`, and the conditions under
+which those lookups resolve every declaration are in `Lgtm.Lang.TypeCheck.Uniqueness`. -/
 
 /-- The first name a list repeats.
 
@@ -177,7 +177,7 @@ rejected here rather than left to mean less than it says.  Neither is a conditio
 which is why they are checked once over the declarations instead of anywhere in `Expression.infer`.
 
 The conditions across declarations are not part of this; see
-`LgtmDeepLean.Lang.TypeCheck.Uniqueness`. -/
+`Lgtm.Lang.TypeCheck.Uniqueness`. -/
 @[expose] public def Program.check (p : Program) : Except String Unit :=
   if p.FieldNamesUnique then
     if p.CtorNamesUnique then Globals.check p.typeDecls p.globals

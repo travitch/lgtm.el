@@ -1,9 +1,9 @@
 module
 
-public import LgtmDeepLean.Lang.IR
-public import LgtmDeepLean.Lang.TypeCheck.Comparable
-public import LgtmDeepLean.Lang.Prim.Scheme
-public import LgtmDeepLean.Lang.TypeCheck.TypeDecls
+public import Lgtm.Lang.IR
+public import Lgtm.Lang.TypeCheck.Comparable
+public import Lgtm.Lang.Prim.Scheme
+public import Lgtm.Lang.TypeCheck.TypeDecls
 
 /-! # Inference
 
@@ -16,7 +16,7 @@ is — has to go through, since there is nothing in such a goal to evaluate.
 
 The walks are exposed, so a goal in which both the expression and the context are literals is
 instead decided by running them: that is what `modelProgram.check_eq_ok` does, and it is why nothing
-in `LgtmDeepLean.Model.WellTyped` names a declaration.  Exposure is for the kernel, not an
+in `Lgtm.Model.WellTyped` names a declaration.  Exposure is for the kernel, not an
 invitation to unfold these in a proof — a `simp` reaching into `inferE` produces the whole walk
 where an inversion lemma produces the one premise the form imposes.
 
@@ -28,7 +28,7 @@ about `List.lookup` that the struct and match rules are read through are here wi
 those rules that need them.
 
 Checking an expression against an expected type is `Expression.check`, in
-`LgtmDeepLean.Lang.TypeCheck`: every form determines its own type, so checking is this module plus a
+`Lgtm.Lang.TypeCheck`: every form determines its own type, so checking is this module plus a
 comparison. -/
 
 /-- The types of the variables in scope, innermost binding first. -/
@@ -633,7 +633,7 @@ inversion principle that carried one would be a principle about which message ra
 program.
 
 `Expression.inferE_eq_ok_iff` is the one fact that crosses between the two, and
-`Expression.check` — in `LgtmDeepLean.Lang.TypeCheck` — is where the message is picked back up. -/
+`Expression.check` — in `Lgtm.Lang.TypeCheck` — is where the message is picked back up. -/
 
 /-- Infer the type of `e` under `ctx`, or `none` if `e` is ill typed. -/
 @[expose] public def Expression.infer (td : TypeDecls) (ctx : Context) (e : Expression) : Option Ty :=

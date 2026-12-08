@@ -1,9 +1,9 @@
 module
 
-public import LgtmDeepLean.Extract.Test.Gen
-public import LgtmDeepLean.Extract.Names
-public import LgtmDeepLean.Extract.Repr
-public import LgtmDeepLean.Extract.SExpr
+public import Lgtm.Extract.Test.Gen
+public import Lgtm.Extract.Names
+public import Lgtm.Extract.Repr
+public import Lgtm.Extract.SExpr
 
 /-! # Values as elisp
 

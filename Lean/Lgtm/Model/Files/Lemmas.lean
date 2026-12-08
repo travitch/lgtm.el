@@ -1,10 +1,10 @@
 module
 
-public import LgtmDeepLean.Lang.Eval
-public import LgtmDeepLean.Lang.Eval.Yields
-public import LgtmDeepLean.Lang.Value
-public import LgtmDeepLean.Model.Basic.WellFormed
-public import LgtmDeepLean.Model.Files.Operations
+public import Lgtm.Lang.Eval
+public import Lgtm.Lang.Eval.Yields
+public import Lgtm.Lang.Value
+public import Lgtm.Model.Basic.WellFormed
+public import Lgtm.Model.Files.Operations
 
 /-! # Support lemmas for the file operations -/
 

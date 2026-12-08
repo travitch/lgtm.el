@@ -1,6 +1,6 @@
 module
 
-public import LgtmDeepLean.Lang.IR
+public import Lgtm.Lang.IR
 public import Lean
 
 /-! # The IR as Lean terms
@@ -8,7 +8,7 @@ public import Lean
 `ToExpr` for each of the IR's data types, which is what lets an elaborator that has built a value —
 a `Ty`, an `Expression`, a whole `FuncDecl` — emit the Lean declaration holding it.
 
-This is the half of `LgtmDeepLean.Lang.Syntax` that runs backwards.  The elaborators there read
+This is the half of `Lgtm.Lang.Syntax` that runs backwards.  The elaborators there read
 surface syntax into values rather than into syntax for values, so that the same pass that builds a
 declaration can check it; what the generated `def` is then defined to be comes from here.  What
 comes out is a constructor application, so `decide` reduces it and `@[expose]` unfolds it.

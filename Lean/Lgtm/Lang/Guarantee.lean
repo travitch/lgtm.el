@@ -1,8 +1,8 @@
 module
 
 public import Lean
-public import LgtmDeepLean.Lang.Syntax.Scope
-import LgtmDeepLean.Lang.Progress
+public import Lgtm.Lang.Syntax.Scope
+import Lgtm.Lang.Progress
 
 /-! # Guarantee annotations
 

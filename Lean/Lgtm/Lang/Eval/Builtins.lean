@@ -1,6 +1,6 @@
 module
 
-public import LgtmDeepLean.Lang.Eval.Unique
+public import Lgtm.Lang.Eval.Unique
 
 /-! # The builtins, one by one
 

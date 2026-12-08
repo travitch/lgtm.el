@@ -1,10 +1,10 @@
 module
 
-public import LgtmDeepLean.Lang.Eval
-public import LgtmDeepLean.Lang.Eval.Builtins
-public import LgtmDeepLean.Lang.Value
-public import LgtmDeepLean.Model.Basic.WellFormed
-public import LgtmDeepLean.Model.CommentManager.Operations
+public import Lgtm.Lang.Eval
+public import Lgtm.Lang.Eval.Builtins
+public import Lgtm.Lang.Value
+public import Lgtm.Model.Basic.WellFormed
+public import Lgtm.Model.CommentManager.Operations
 
 /-! # Reading a comment out of the manager
 

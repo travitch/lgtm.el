@@ -1,9 +1,9 @@
 module
 
-public import LgtmDeepLean.Lang.IR
-public import LgtmDeepLean.Extract.Options
-public import LgtmDeepLean.Extract.Repr
-public import LgtmDeepLean.Extract.SExpr
+public import Lgtm.Lang.IR
+public import Lgtm.Extract.Options
+public import Lgtm.Extract.Repr
+public import Lgtm.Extract.SExpr
 
 /-! # The standard library in elisp
 

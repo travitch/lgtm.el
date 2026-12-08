@@ -1,10 +1,10 @@
 module
 
-import LgtmDeepLean.Lang.Eval
-import LgtmDeepLean.Lang.Eval.Builtins
-import LgtmDeepLean.Lang.Syntax
-meta import LgtmDeepLean.Lang.Eval
-meta import LgtmDeepLean.Lang.Syntax
+import Lgtm.Lang.Eval
+import Lgtm.Lang.Eval.Builtins
+import Lgtm.Lang.Syntax
+meta import Lgtm.Lang.Eval
+meta import Lgtm.Lang.Syntax
 
 /-! # Tests for the relational semantics
 

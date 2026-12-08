@@ -1,8 +1,8 @@
 module
 
-public import LgtmDeepLean.Lang.IR
-public import LgtmDeepLean.Extract.Names
-public import LgtmDeepLean.Extract.Repr
+public import Lgtm.Lang.IR
+public import Lgtm.Extract.Names
+public import Lgtm.Extract.Repr
 
 /-! # Docstrings
 

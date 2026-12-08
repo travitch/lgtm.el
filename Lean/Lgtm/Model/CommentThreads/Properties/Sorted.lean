@@ -1,13 +1,13 @@
 module
 
-public import LgtmDeepLean.Lang.Eval.Yields
-public import LgtmDeepLean.Lang.Progress
-public import LgtmDeepLean.Lang.Value
-public import LgtmDeepLean.Model.Basic.WellFormed
-public import LgtmDeepLean.Model.CommentManager.Properties
-public import LgtmDeepLean.Model.CommentThreads.Operations
-public import LgtmDeepLean.Model.Program
-meta import LgtmDeepLean.Lang.Guarantee
+public import Lgtm.Lang.Eval.Yields
+public import Lgtm.Lang.Progress
+public import Lgtm.Lang.Value
+public import Lgtm.Model.Basic.WellFormed
+public import Lgtm.Model.CommentManager.Properties
+public import Lgtm.Model.CommentThreads.Operations
+public import Lgtm.Model.Program
+meta import Lgtm.Lang.Guarantee
 
 /-! # The order `CommentThreads.toThreadsOrdered` returns threads in
 

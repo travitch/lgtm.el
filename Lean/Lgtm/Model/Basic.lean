@@ -1,8 +1,8 @@
 module
 
-public import LgtmDeepLean.Lang.Eval
-public import LgtmDeepLean.Lang.Syntax
-meta import LgtmDeepLean.Lang.Syntax
+public import Lgtm.Lang.Eval
+public import Lgtm.Lang.Syntax
+meta import Lgtm.Lang.Syntax
 
 /-! `lgtm` builds a plain `def`, which a `module` keeps to itself; the declarations of the model are
 what the modules proving things about it read, so this module hands all of them out.  Exposed as well
@@ -155,8 +155,8 @@ and a type table built from them is read by `rfl`. -/
 
 `lgtm` builds one Lean declaration per IR declaration and nothing that collects them, so the lists
 below are what says which declarations this module hands to `modelProgram` — the `Program` the model
-as a whole is read as, assembled in `LgtmDeepLean.Model.Program` and type checked by
-`LgtmDeepLean.Model.Tests`.
+as a whole is read as, assembled in `Lgtm.Model.Program` and type checked by
+`Lgtm.Model.Tests`.
 
 A declaration added above goes in the list for its kind.  One left out is not a Lean error; it is a
 declaration nothing type checks, which is what `Model.Tests` has a check against. -/

@@ -1,15 +1,15 @@
 module
 
-public import LgtmDeepLean.Lang.Eval
-public import LgtmDeepLean.Lang.Eval.Yields
-public import LgtmDeepLean.Lang.Progress
-public import LgtmDeepLean.Lang.TypeCheck
-public import LgtmDeepLean.Lang.Value
-public import LgtmDeepLean.Model.CommentThreads.Properties
-public import LgtmDeepLean.Model.Files.Lemmas
-public import LgtmDeepLean.Model.Interface.Operations
-public import LgtmDeepLean.Model.Program
-public import LgtmDeepLean.Model.WellTyped
+public import Lgtm.Lang.Eval
+public import Lgtm.Lang.Eval.Yields
+public import Lgtm.Lang.Progress
+public import Lgtm.Lang.TypeCheck
+public import Lgtm.Lang.Value
+public import Lgtm.Model.CommentThreads.Properties
+public import Lgtm.Model.Files.Lemmas
+public import Lgtm.Model.Interface.Operations
+public import Lgtm.Model.Program
+public import Lgtm.Model.WellTyped
 
 /-! # Support lemmas for the `Interface` properties
 

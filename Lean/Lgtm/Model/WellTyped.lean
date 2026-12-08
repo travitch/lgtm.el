@@ -1,10 +1,10 @@
 module
 
-public import LgtmDeepLean.Model.Program
+public import Lgtm.Model.Program
 
 /-! # The model type checks, as a theorem
 
-`LgtmDeepLean.Model.Tests` already runs `Program.check` over `modelProgram` and fails the build if
+`Lgtm.Model.Tests` already runs `Program.check` over `modelProgram` and fails the build if
 it does not check.  That is a diagnostic: it names the declaration and says what about it, which is
 what someone who has just broken a body wants to read.  What it does not leave behind is a *fact* —
 `run_meta` proves nothing — so without it every theorem about a call into the model would carry

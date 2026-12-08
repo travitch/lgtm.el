@@ -1,14 +1,14 @@
 module
 
-public import LgtmDeepLean.Extract.Guarantees
-import LgtmDeepLean.Model.CommentManager.Properties
-import LgtmDeepLean.Model.CommentThreads.Properties
-import LgtmDeepLean.Model.CommentThreads.Properties.Assemble
-import LgtmDeepLean.Model.CommentThreads.Properties.Nodup
-import LgtmDeepLean.Model.CommentThreads.Properties.Sorted
-import LgtmDeepLean.Model.Interface.Properties
-import LgtmDeepLean.Model.Location.Properties
-import LgtmDeepLean.Model.Repositories.Properties
+public import Lgtm.Extract.Guarantees
+import Lgtm.Model.CommentManager.Properties
+import Lgtm.Model.CommentThreads.Properties
+import Lgtm.Model.CommentThreads.Properties.Assemble
+import Lgtm.Model.CommentThreads.Properties.Nodup
+import Lgtm.Model.CommentThreads.Properties.Sorted
+import Lgtm.Model.Interface.Properties
+import Lgtm.Model.Location.Properties
+import Lgtm.Model.Repositories.Properties
 
 /-! # The model's guarantees
 

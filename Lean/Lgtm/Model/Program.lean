@@ -1,14 +1,14 @@
 module
 
-public import LgtmDeepLean.Model.Basic
-public import LgtmDeepLean.Model.Basic.WellFormed
-public import LgtmDeepLean.Model.CommentThreads.Helpers
-public import LgtmDeepLean.Model.CommentThreads.Operations
-public import LgtmDeepLean.Model.CommentManager.Operations
-public import LgtmDeepLean.Model.Files.Operations
-public import LgtmDeepLean.Model.Interface.Operations
-public import LgtmDeepLean.Model.Location.Operations
-public import LgtmDeepLean.Model.Repositories.Operations
+public import Lgtm.Model.Basic
+public import Lgtm.Model.Basic.WellFormed
+public import Lgtm.Model.CommentThreads.Helpers
+public import Lgtm.Model.CommentThreads.Operations
+public import Lgtm.Model.CommentManager.Operations
+public import Lgtm.Model.Files.Operations
+public import Lgtm.Model.Interface.Operations
+public import Lgtm.Model.Location.Operations
+public import Lgtm.Model.Repositories.Operations
 
 /-! # The model as one program
 
@@ -17,14 +17,14 @@ relational semantics are both stated about a `Program`: one table of types and o
 that every body is checked and run against.  `modelProgram` is that `Program` — the model's
 declarations, all of them, collected into the artifact the rest of the language is about.
 
-This is not where anything is checked; `LgtmDeepLean.Model.Tests` is.  Collecting the declarations
+This is not where anything is checked; `Lgtm.Model.Tests` is.  Collecting the declarations
 and running the checker over them are separate so that a caller wanting the model as a `Program` —
 to evaluate a call, to state a theorem about a declaration under the globals it is really checked
 against — does not import a module of tests to get it.
 
 ## Adding a module
 
-A new `LgtmDeepLean/Model/Foo.lean` joins the model in two steps:
+A new `Lgtm/Model/Foo.lean` joins the model in two steps:
 
 1. In `Foo.lean`, list what it declares as `Model.Foo.structDecls`, `Model.Foo.inductiveDecls` and
    `Model.Foo.funcDecls`, leaving out the lists for kinds it declares none of.

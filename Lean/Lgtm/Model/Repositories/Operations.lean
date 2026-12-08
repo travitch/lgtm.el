@@ -1,8 +1,8 @@
 module
 
-public import LgtmDeepLean.Model.Basic
-public import LgtmDeepLean.Model.Repositories.Helpers
-meta import LgtmDeepLean.Lang.Syntax
+public import Lgtm.Model.Basic
+public import Lgtm.Model.Repositories.Helpers
+meta import Lgtm.Lang.Syntax
 
 @[expose] public section
 

@@ -1,17 +1,17 @@
 module
 
-public import LgtmDeepLean.Lang.Eval.Yields
-public import LgtmDeepLean.Lang.Progress
-meta import LgtmDeepLean.Lang.Syntax
-public import LgtmDeepLean.Lang.Value
-public import LgtmDeepLean.Model.Basic.WellFormed
-public import LgtmDeepLean.Model.CommentManager.Properties
-public import LgtmDeepLean.Model.CommentThreads.Helpers
-public import LgtmDeepLean.Model.CommentThreads.Operations
-public import LgtmDeepLean.Model.CommentThreads.Properties.Assemble
-public import LgtmDeepLean.Model.CommentThreads.Properties.Nodup
-public import LgtmDeepLean.Model.CommentThreads.Properties.Sorted
-public import LgtmDeepLean.Model.Program
+public import Lgtm.Lang.Eval.Yields
+public import Lgtm.Lang.Progress
+meta import Lgtm.Lang.Syntax
+public import Lgtm.Lang.Value
+public import Lgtm.Model.Basic.WellFormed
+public import Lgtm.Model.CommentManager.Properties
+public import Lgtm.Model.CommentThreads.Helpers
+public import Lgtm.Model.CommentThreads.Operations
+public import Lgtm.Model.CommentThreads.Properties.Assemble
+public import Lgtm.Model.CommentThreads.Properties.Nodup
+public import Lgtm.Model.CommentThreads.Properties.Sorted
+public import Lgtm.Model.Program
 
 /-! # Support lemmas for the `CommentThreads` navigation properties
 

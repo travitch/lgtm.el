@@ -1,10 +1,10 @@
 module
 
-public import LgtmDeepLean.Lang.Guarantee
-public import LgtmDeepLean.Lang.Progress
-public import LgtmDeepLean.Model.Basic.WellFormed
-meta import LgtmDeepLean.Lang.Syntax
-meta import LgtmDeepLean.Lang.Guarantee
+public import Lgtm.Lang.Guarantee
+public import Lgtm.Lang.Progress
+public import Lgtm.Model.Basic.WellFormed
+meta import Lgtm.Lang.Syntax
+meta import Lgtm.Lang.Guarantee
 
 /-! # Tests for `@[lgtm_progress]`, `@[lgtm_result]` and `@[lgtm_well_formed]` -/
 

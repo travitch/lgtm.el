@@ -1,19 +1,19 @@
-name = "LgtmDeepLean"
+name = "Lgtm"
 version = "0.1.0"
-defaultTargets = ["lgtmdeeplean"]
+defaultTargets = ["lgtm"]
 testDriver = "extracttest"
 
 [[lean_lib]]
-name = "LgtmDeepLean"
+name = "Lgtm"
 
 [[lean_exe]]
-name = "lgtmdeeplean"
+name = "lgtm"
 root = "Main"
 
 [[lean_exe]]
 name = "checkaxioms"
 root = "CheckAxioms"
-needs = ["LgtmDeepLean"]
+needs = ["Lgtm"]
 
 [[require]]
 name = "lean-fmt"

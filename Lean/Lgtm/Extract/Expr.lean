@@ -1,11 +1,11 @@
 module
 
-public import LgtmDeepLean.Lang.TypeCheck
-public import LgtmDeepLean.Extract.Names
-public import LgtmDeepLean.Extract.Options
-public import LgtmDeepLean.Extract.Repr
-public import LgtmDeepLean.Extract.SExpr
-public import LgtmDeepLean.Extract.Stdlib
+public import Lgtm.Lang.TypeCheck
+public import Lgtm.Extract.Names
+public import Lgtm.Extract.Options
+public import Lgtm.Extract.Repr
+public import Lgtm.Extract.SExpr
+public import Lgtm.Extract.Stdlib
 
 /-! # Translating expressions to elisp
 

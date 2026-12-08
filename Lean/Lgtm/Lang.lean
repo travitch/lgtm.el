@@ -1,6 +1,6 @@
 module
 
-public import LgtmDeepLean.Lang.Eval
-public import LgtmDeepLean.Lang.Eval.Unique
-public import LgtmDeepLean.Lang.Eval.Yields
-public import LgtmDeepLean.Lang.Progress
+public import Lgtm.Lang.Eval
+public import Lgtm.Lang.Eval.Unique
+public import Lgtm.Lang.Eval.Yields
+public import Lgtm.Lang.Progress

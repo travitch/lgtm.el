@@ -1,7 +1,7 @@
 module
 
-public import LgtmDeepLean.Lang.IR
-public import LgtmDeepLean.Lang.TypeCheck
+public import Lgtm.Lang.IR
+public import Lgtm.Lang.TypeCheck
 public import Lean
 
 /-! # The declarations in scope
@@ -19,13 +19,13 @@ in the order its commands appear.  That order is the whole reason this is worth 
 `Structs` and `Inductives` are association lists read with `List.lookup`, which takes the first
 entry for a name, so a table built in declaration order and extended at the end can never change a
 lookup that already succeeded.  The table a declaration is checked against here is a prefix of the
-one `modelProgram` presents (`LgtmDeepLean.Model.Program` appends its modules' lists in import
+one `modelProgram` presents (`Lgtm.Model.Program` appends its modules' lists in import
 order), and therefore:
 
 * a declaration that *type checks* here type checks there as well: the inline type check turns down
   nothing `Program.check` would have accepted; and
 * a declaration that mentions something declared *after* it fails here and would have passed there,
-  which is why `LgtmDeepLean.Model.Tests` keeps checking the whole program rather than trusting
+  which is why `Lgtm.Model.Tests` keeps checking the whole program rather than trusting
   this, and why `@[lgtm, forward]` exists for the one case that needs it — two declarations that
   call each other.
 
@@ -56,7 +56,7 @@ public inductive IrDecl where
 command generated for it.
 
 The Lean name is what makes a mention of an IR name navigable: it is what goto-definition on a call
-inside a DSL body follows.  See `addIrNameInfo` in `LgtmDeepLean.Lang.Syntax`. -/
+inside a DSL body follows.  See `addIrNameInfo` in `Lgtm.Lang.Syntax`. -/
 public structure LgtmEntry where
   irName : String
   leanName : Name

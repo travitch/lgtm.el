@@ -1,6 +1,6 @@
-import LgtmDeepLean.Model.Program
-import LgtmDeepLean.Extract
-import LgtmDeepLean.Extract.ModelGuarantees
+import Lgtm.Model.Program
+import Lgtm.Extract
+import Lgtm.Extract.ModelGuarantees
 
 /-! `lake exe extract [--unreachable-as-error] [OUT]`: write the extracted model to `OUT`
 (default `lgtm-core-lean.el`). -/
@@ -8,7 +8,7 @@ import LgtmDeepLean.Extract.ModelGuarantees
 def usage : String := "usage: lake exe extract [--unreachable-as-error] [OUT]"
 
 /-- Where the prelude's source lives, relative to the package root. -/
-def preludeSource : System.FilePath := "LgtmDeepLean" / "Extract" / "prelude.el"
+def preludeSource : System.FilePath := "Lgtm" / "Extract" / "prelude.el"
 
 def main (args : List String) : IO UInt32 := do
   let (flags, rest) := args.partition (·.startsWith "--")
@@ -19,7 +19,7 @@ def main (args : List String) : IO UInt32 := do
   if ← preludeSource.pathExists then
     if (← IO.FS.readFile preludeSource) != Extract.prelude then
       IO.eprintln s!"the embedded prelude is older than {preludeSource}; remove \
-        .lake/build/lib/lean/LgtmDeepLean/Extract/Program.trace and rebuild"
+        .lake/build/lib/lean/Lgtm/Extract/Program.trace and rebuild"
       return 1
   let opts : Extract.ExtractOptions := { unreachableAsError := flags.contains "--unreachable-as-error" }
   let out := rest.headD Extract.fileName

@@ -1,7 +1,7 @@
 module
 
-public import LgtmDeepLean.Model.Basic
-meta import LgtmDeepLean.Lang.Syntax
+public import Lgtm.Model.Basic
+meta import Lgtm.Lang.Syntax
 
 /-! Internal helpers of `Model.Repositories.Operations`; not to be called directly. -/
 

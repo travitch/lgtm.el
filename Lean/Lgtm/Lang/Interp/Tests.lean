@@ -1,9 +1,9 @@
 module
 
-import LgtmDeepLean.Lang.Interp
-import LgtmDeepLean.Model.Program
-meta import LgtmDeepLean.Lang.Interp
-meta import LgtmDeepLean.Model.Program
+import Lgtm.Lang.Interp
+import Lgtm.Model.Program
+meta import Lgtm.Lang.Interp
+meta import Lgtm.Model.Program
 
 /-! # Tests for the concrete interpreter -/
 

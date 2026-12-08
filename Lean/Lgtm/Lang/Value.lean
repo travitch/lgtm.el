@@ -1,10 +1,10 @@
 module
 
-public import LgtmDeepLean.Lang.IR
-public import LgtmDeepLean.Lang.SimpAttrs
-public import LgtmDeepLean.Lang.TypeCheck
-meta import LgtmDeepLean.Lang.IR
-meta import LgtmDeepLean.Lang.TypeCheck
+public import Lgtm.Lang.IR
+public import Lgtm.Lang.SimpAttrs
+public import Lgtm.Lang.TypeCheck
+meta import Lgtm.Lang.IR
+meta import Lgtm.Lang.TypeCheck
 
 /-! # Values and environments
 

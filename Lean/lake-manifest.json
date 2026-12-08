@@ -11,6 +11,6 @@
    "inputRev": "v4.35.0",
    "inherited": false,
    "configFile": "lakefile.lean"}],
- "name": "LgtmDeepLean",
+ "name": "Lgtm",
  "lakeDir": ".lake",
  "fixedToolchain": false}

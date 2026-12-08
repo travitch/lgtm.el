@@ -1,9 +1,9 @@
 module
 
-public import LgtmDeepLean.Model.Basic
-meta import LgtmDeepLean.Lang.Syntax
+public import Lgtm.Model.Basic
+meta import Lgtm.Lang.Syntax
 
-public import LgtmDeepLean.Model.CommentThreads.Operations
+public import Lgtm.Model.CommentThreads.Operations
 
 @[expose] public section
 

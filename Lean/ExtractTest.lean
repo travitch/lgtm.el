@@ -1,8 +1,8 @@
-import LgtmDeepLean.Model.Program
-import LgtmDeepLean.Extract
-import LgtmDeepLean.Extract.ModelGuarantees
-import LgtmDeepLean.Extract.Test.Eq
-import LgtmDeepLean.Extract.Test.Templates
+import Lgtm.Model.Program
+import Lgtm.Extract
+import Lgtm.Extract.ModelGuarantees
+import Lgtm.Extract.Test.Eq
+import Lgtm.Extract.Test.Templates
 
 /-! # `lake test`: property tests of the extracted elisp
 
@@ -39,8 +39,8 @@ def defaultCases : Nat := 50
 def instances : Nat := 4
 
 def testDir : System.FilePath := ".lake" / "build" / "elisp-test"
-def harnessSource : System.FilePath := "LgtmDeepLean" / "Extract" / "Test" / "harness.el"
-def preludeSource : System.FilePath := "LgtmDeepLean" / "Extract" / "prelude.el"
+def harnessSource : System.FilePath := "Lgtm" / "Extract" / "Test" / "harness.el"
+def preludeSource : System.FilePath := "Lgtm" / "Extract" / "prelude.el"
 
 /-! ## Locals bound by an extraction -/
 
@@ -215,7 +215,7 @@ def main : IO UInt32 := do
   -- Lake does not track `include_str`, so an edited prelude may not have been rebuilt in.
   if (← IO.FS.readFile preludeSource) != Extract.prelude then
     IO.eprintln s!"the embedded prelude is older than {preludeSource}; remove \
-      .lake/build/lib/lean/LgtmDeepLean/Extract/Program.trace and rebuild"
+      .lake/build/lib/lean/Lgtm/Extract/Program.trace and rebuild"
     return 1
   IO.FS.createDirAll testDir
   IO.FS.writeFile (testDir / "harness.el") (← IO.FS.readFile harnessSource)

@@ -1,7 +1,7 @@
 module
 
-import LgtmDeepLean.Lang.Syntax
-meta import LgtmDeepLean.Lang.Syntax
+import Lgtm.Lang.Syntax
+meta import Lgtm.Lang.Syntax
 
 /-! # Tests for the surface syntax
 
@@ -3297,7 +3297,7 @@ above it, which is also how it is checked that a *correct* declaration reports n
 
 The commands report rather than throw, so the Lean declaration is still made and the errors of one
 declaration do not bury the next.  See the "What the commands do besides declare" section of
-`LgtmDeepLean.Lang.Syntax`. -/
+`Lgtm.Lang.Syntax`. -/
 
 @[lgtm] structure ChkPt where
   x : int

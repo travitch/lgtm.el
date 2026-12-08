@@ -1,6 +1,6 @@
 module
 
-public import LgtmDeepLean.Lang.Interp
+public import Lgtm.Lang.Interp
 
 /-! # Soundness of the interpreter
 

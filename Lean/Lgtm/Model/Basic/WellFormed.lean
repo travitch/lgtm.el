@@ -1,6 +1,6 @@
 module
 
-public import LgtmDeepLean.Model.Basic
+public import Lgtm.Model.Basic
 
 /-! # Well-formedness of the model's values
 

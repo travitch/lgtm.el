@@ -1,11 +1,11 @@
 module
 
-public import LgtmDeepLean.Model.Basic
-meta import LgtmDeepLean.Lang.Syntax
+public import Lgtm.Model.Basic
+meta import Lgtm.Lang.Syntax
 
-public import LgtmDeepLean.Model.CommentThreads.Helpers
-public import LgtmDeepLean.Model.CommentThreads.Operations
-public import LgtmDeepLean.Model.Files.Operations
+public import Lgtm.Model.CommentThreads.Helpers
+public import Lgtm.Model.CommentThreads.Operations
+public import Lgtm.Model.Files.Operations
 
 /-! Internal helpers of `Model.Interface.Operations`; not part of the interface and never to be
 called directly. -/

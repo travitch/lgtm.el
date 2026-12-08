@@ -1,13 +1,13 @@
 module
 
-public import LgtmDeepLean.Extract.CallGraph
-public import LgtmDeepLean.Extract.Coverage
-public import LgtmDeepLean.Extract.Guarantees
-public import LgtmDeepLean.Extract.Docstring
-public import LgtmDeepLean.Extract.Expr
-public import LgtmDeepLean.Extract.Names
-public import LgtmDeepLean.Extract.Options
-public import LgtmDeepLean.Extract.Program
-public import LgtmDeepLean.Extract.Repr
-public import LgtmDeepLean.Extract.SExpr
-public import LgtmDeepLean.Extract.Stdlib
+public import Lgtm.Extract.CallGraph
+public import Lgtm.Extract.Coverage
+public import Lgtm.Extract.Guarantees
+public import Lgtm.Extract.Docstring
+public import Lgtm.Extract.Expr
+public import Lgtm.Extract.Names
+public import Lgtm.Extract.Options
+public import Lgtm.Extract.Program
+public import Lgtm.Extract.Repr
+public import Lgtm.Extract.SExpr
+public import Lgtm.Extract.Stdlib

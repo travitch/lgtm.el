@@ -1,9 +1,9 @@
 module
 
-public import LgtmDeepLean.Lang.IR
-public import LgtmDeepLean.Lang.TypeCheck
-public import LgtmDeepLean.Lang.Value
-public import LgtmDeepLean.Lang.Prim
+public import Lgtm.Lang.IR
+public import Lgtm.Lang.TypeCheck
+public import Lgtm.Lang.Value
+public import Lgtm.Lang.Prim
 
 /-! # Evaluation
 

@@ -1,8 +1,8 @@
 module
 
-public import LgtmDeepLean.Model.Basic.WellFormed
-public import LgtmDeepLean.Model.CommentThreads.Properties.Sorted
-public import LgtmDeepLean.Model.Program
+public import Lgtm.Model.Basic.WellFormed
+public import Lgtm.Model.CommentThreads.Properties.Sorted
+public import Lgtm.Model.Program
 
 /-! # No comment appears twice in a linearized thread
 

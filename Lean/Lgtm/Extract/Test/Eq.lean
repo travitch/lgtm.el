@@ -1,6 +1,6 @@
 module
 
-public import LgtmDeepLean.Extract.Test.ValueToElisp
+public import Lgtm.Extract.Test.ValueToElisp
 
 /-! # Type-directed comparison of elisp values
 

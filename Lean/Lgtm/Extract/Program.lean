@@ -1,10 +1,10 @@
 module
 
-public import LgtmDeepLean.Lang.TypeCheck
-public import LgtmDeepLean.Extract.CallGraph
-public import LgtmDeepLean.Extract.Coverage
-public import LgtmDeepLean.Extract.Docstring
-public import LgtmDeepLean.Extract.Expr
+public import Lgtm.Lang.TypeCheck
+public import Lgtm.Extract.CallGraph
+public import Lgtm.Extract.Coverage
+public import Lgtm.Extract.Docstring
+public import Lgtm.Extract.Expr
 
 /-! # Declarations and the extracted file -/
 

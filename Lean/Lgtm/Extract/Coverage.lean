@@ -1,8 +1,8 @@
 module
 
-public import LgtmDeepLean.Lang.TypeCheck
-public import LgtmDeepLean.Extract.CallGraph
-public import LgtmDeepLean.Extract.Guarantees
+public import Lgtm.Lang.TypeCheck
+public import Lgtm.Extract.CallGraph
+public import Lgtm.Extract.Guarantees
 
 /-! # Checking that `unreachable` is guarded
 

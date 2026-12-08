@@ -1,7 +1,7 @@
 module
 
-public import LgtmDeepLean.Lang.Eval
-public import LgtmDeepLean.Lang.Eval.Unique
+public import Lgtm.Lang.Eval
+public import Lgtm.Lang.Eval.Unique
 
 /-! # Going wrong
 

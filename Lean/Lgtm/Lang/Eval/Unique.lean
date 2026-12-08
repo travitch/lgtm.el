@@ -1,6 +1,6 @@
 module
 
-public import LgtmDeepLean.Lang.Eval
+public import Lgtm.Lang.Eval
 
 /-! # Determinism
 

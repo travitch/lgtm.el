@@ -1,10 +1,10 @@
 module
 
-public import LgtmDeepLean.Model.Basic
-meta import LgtmDeepLean.Lang.Syntax
+public import Lgtm.Model.Basic
+meta import Lgtm.Lang.Syntax
 
-public import LgtmDeepLean.Model.CommentManager.Operations
-public import LgtmDeepLean.Model.Location.Operations
+public import Lgtm.Model.CommentManager.Operations
+public import Lgtm.Model.Location.Operations
 
 @[expose] public section
 

@@ -1,7 +1,7 @@
 module
 
-public import LgtmDeepLean.Lang.IR
-public import LgtmDeepLean.Extract.Expr
+public import Lgtm.Lang.IR
+public import Lgtm.Extract.Expr
 
 /-! # The call graph
 

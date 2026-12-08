@@ -1,59 +1,59 @@
 module
--- This module serves as the root of the `LgtmDeepLean` library.
+-- This module serves as the root of the `Lgtm` library.
 -- Import modules here that should be built as part of the library.
-public import LgtmDeepLean.Basic
-public import LgtmDeepLean.Extract
-public import LgtmDeepLean.Extract.ModelGuarantees
-import LgtmDeepLean.Extract.Tests
-public import LgtmDeepLean.Extract.Test.Eq
-public import LgtmDeepLean.Extract.Test.Templates
-public import LgtmDeepLean.Lang.Eval
-public import LgtmDeepLean.Lang.Eval.Builtins
-import LgtmDeepLean.Lang.Eval.Tests
-public import LgtmDeepLean.Lang.Guarantee
-import LgtmDeepLean.Lang.Guarantee.Tests
-public import LgtmDeepLean.Lang.Eval.Unique
-public import LgtmDeepLean.Lang.Eval.Yields
-public import LgtmDeepLean.Lang.Interp
-public import LgtmDeepLean.Lang.Interp.Sound
-import LgtmDeepLean.Lang.Interp.Tests
-public import LgtmDeepLean.Lang.IR
-public import LgtmDeepLean.Lang.Prim
-public import LgtmDeepLean.Lang.Prim.Scheme
-public import LgtmDeepLean.Lang.Progress
-public import LgtmDeepLean.Lang.Syntax
-import LgtmDeepLean.Lang.Syntax.Tests
-public import LgtmDeepLean.Lang.TypeCheck
-public import LgtmDeepLean.Lang.TypeCheck.Comparable
-public import LgtmDeepLean.Lang.TypeCheck.Infer
-import LgtmDeepLean.Lang.TypeCheck.Tests
-public import LgtmDeepLean.Lang.TypeCheck.TypeDecls
-public import LgtmDeepLean.Lang.TypeCheck.Uniqueness
-public import LgtmDeepLean.Lang.Value
+public import Lgtm.Basic
+public import Lgtm.Extract
+public import Lgtm.Extract.ModelGuarantees
+import Lgtm.Extract.Tests
+public import Lgtm.Extract.Test.Eq
+public import Lgtm.Extract.Test.Templates
+public import Lgtm.Lang.Eval
+public import Lgtm.Lang.Eval.Builtins
+import Lgtm.Lang.Eval.Tests
+public import Lgtm.Lang.Guarantee
+import Lgtm.Lang.Guarantee.Tests
+public import Lgtm.Lang.Eval.Unique
+public import Lgtm.Lang.Eval.Yields
+public import Lgtm.Lang.Interp
+public import Lgtm.Lang.Interp.Sound
+import Lgtm.Lang.Interp.Tests
+public import Lgtm.Lang.IR
+public import Lgtm.Lang.Prim
+public import Lgtm.Lang.Prim.Scheme
+public import Lgtm.Lang.Progress
+public import Lgtm.Lang.Syntax
+import Lgtm.Lang.Syntax.Tests
+public import Lgtm.Lang.TypeCheck
+public import Lgtm.Lang.TypeCheck.Comparable
+public import Lgtm.Lang.TypeCheck.Infer
+import Lgtm.Lang.TypeCheck.Tests
+public import Lgtm.Lang.TypeCheck.TypeDecls
+public import Lgtm.Lang.TypeCheck.Uniqueness
+public import Lgtm.Lang.Value
 
-public import LgtmDeepLean.Model.Basic
-public import LgtmDeepLean.Model.Basic.WellFormed
-public import LgtmDeepLean.Model.CommentManager.Operations
-public import LgtmDeepLean.Model.CommentManager.Properties
-public import LgtmDeepLean.Model.CommentThreads.Helpers
-public import LgtmDeepLean.Model.CommentThreads.Operations
-public import LgtmDeepLean.Model.CommentThreads.Lemmas
-public import LgtmDeepLean.Model.CommentThreads.Properties
-public import LgtmDeepLean.Model.CommentThreads.Properties.Assemble
-public import LgtmDeepLean.Model.CommentThreads.Properties.Nodup
-public import LgtmDeepLean.Model.CommentThreads.Properties.Sorted
-public import LgtmDeepLean.Model.Files.Lemmas
-public import LgtmDeepLean.Model.Files.Operations
-public import LgtmDeepLean.Model.Interface.Helpers
-public import LgtmDeepLean.Model.Interface.Lemmas
-public import LgtmDeepLean.Model.Interface.Operations
-public import LgtmDeepLean.Model.Interface.Properties
-public import LgtmDeepLean.Model.Location.Operations
-public import LgtmDeepLean.Model.Location.Properties
-public import LgtmDeepLean.Model.Program
-public import LgtmDeepLean.Model.Repositories.Helpers
-public import LgtmDeepLean.Model.Repositories.Lemmas
-public import LgtmDeepLean.Model.Repositories.Operations
-public import LgtmDeepLean.Model.Repositories.Properties
-import LgtmDeepLean.Model.Tests
-public import LgtmDeepLean.Model.WellTyped
+public import Lgtm.Model.Basic
+public import Lgtm.Model.Basic.WellFormed
+public import Lgtm.Model.CommentManager.Operations
+public import Lgtm.Model.CommentManager.Properties
+public import Lgtm.Model.CommentThreads.Helpers
+public import Lgtm.Model.CommentThreads.Operations
+public import Lgtm.Model.CommentThreads.Lemmas
+public import Lgtm.Model.CommentThreads.Properties
+public import Lgtm.Model.CommentThreads.Properties.Assemble
+public import Lgtm.Model.CommentThreads.Properties.Nodup
+public import Lgtm.Model.CommentThreads.Properties.Sorted
+public import Lgtm.Model.Files.Lemmas
+public import Lgtm.Model.Files.Operations
+public import Lgtm.Model.Interface.Helpers
+public import Lgtm.Model.Interface.Lemmas
+public import Lgtm.Model.Interface.Operations
+public import Lgtm.Model.Interface.Properties
+public import Lgtm.Model.Location.Operations
+public import Lgtm.Model.Location.Properties
+public import Lgtm.Model.Program
+public import Lgtm.Model.Repositories.Helpers
+public import Lgtm.Model.Repositories.Lemmas
+public import Lgtm.Model.Repositories.Operations
+public import Lgtm.Model.Repositories.Properties
+import Lgtm.Model.Tests
+public import Lgtm.Model.WellTyped

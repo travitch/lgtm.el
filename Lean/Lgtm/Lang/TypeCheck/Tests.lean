@@ -1,7 +1,7 @@
 module
 
-import LgtmDeepLean.Lang.TypeCheck
-meta import LgtmDeepLean.Lang.TypeCheck
+import Lgtm.Lang.TypeCheck
+meta import Lgtm.Lang.TypeCheck
 
 /-! # Tests for the type checker
 

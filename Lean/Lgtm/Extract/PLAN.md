@@ -216,8 +216,8 @@ byte-compiler warns about an unused variable (found by §7.4).
   Lake (4.35) does not track `include_str`, and a library's `needs = [input_file]` is awaited but
   not part of module traces, so neither rebuilds `Extract/Program.lean` on a `prelude.el` edit (and
   `touch` does not help: traces are content hashes).  `lake exe extract` therefore compares the
-  embedded prelude with `LgtmDeepLean/Extract/prelude.el` when run from the package root and fails
-  if they differ; remove `.lake/build/lib/lean/LgtmDeepLean/Extract/Program.trace` to rebuild.
+  embedded prelude with `Lgtm/Extract/prelude.el` when run from the package root and fails
+  if they differ; remove `.lake/build/lib/lean/Lgtm/Extract/Program.trace` to rebuild.
 
 ### 4.3 Docstrings (`Extract/Docstring.lean`)
 
@@ -289,7 +289,7 @@ Tag the existing theorems: `cancelCommentCreation.progress`, `completeCommentWit
   `CommentThread.linearize.apply_exists` has `(.list cs)`).
 - Hypotheses are the theorem's `Prop` binders, printed with no namespace open and with the
   arguments renamed to `F`'s parameter names, so the docstring upper-cases exactly the arguments.
-- Modules using the attributes must `meta import LgtmDeepLean.Lang.Guarantee`; a plain import does
+- Modules using the attributes must `meta import Lgtm.Lang.Guarantee`; a plain import does
   not register them.
 - Also tagged: `CommentThreads.nextCommentInThread.progress`, `previousCommentInThread.progress`,
   `addComment.progress` (both roles), `CommentThread.linearize.not_stuck_body` (progress) and
