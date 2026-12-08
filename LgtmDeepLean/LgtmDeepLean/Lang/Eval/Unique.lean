@@ -16,8 +16,8 @@ written a second time for failure. -/
 /-- Two value lists that are pointwise determined by the same expression list are equal.
 
 This is the helper the rules with a `List.zip` premise share — `EApp`, `EIndNew`, `ETupleNew`,
-`EListMap`, `EListFlatMap` and `EListSortOn` all evaluate one subexpression per element and pin the
-lengths separately, because `List.zip` stops at the shorter list.
+and `EPrim` all evaluate one subexpression per element and pin the lengths separately, because
+`List.zip` stops at the shorter list.
 
 `h` is stated over the two zips at once rather than over a relation the two lists are pointwise in,
 so that nothing here has to be told what that relation is: a caller spends the induction hypothesis
@@ -43,7 +43,7 @@ public theorem List.eq_of_zip_unique {α β : Type} {xs : List α} {vs ws : List
             h p (by simp [List.zip_cons_cons, hp]) q (by simp [List.zip_cons_cons, hq]) hpq)
 
 /-- The same where the lists carry a key beside each value, which is the shape the keyed rules
-take: `EStructNew`, `EStructUpdate` and `EHashmapMap` pin the keys with a `List.map Prod.fst`
+take: `EStructNew` and `EStructUpdate` pin the keys with a `List.map Prod.fst`
 equation rather than the lengths, and evaluate one subexpression per value.  So the keys come from
 `hkeys` and the values from `h`, and between them they settle the whole list. -/
 public theorem List.eq_of_zip_snd_unique {α κ β : Type} {xs : List α} {vs ws : List (κ × β)}
@@ -88,29 +88,6 @@ public theorem List.exists_mem_zip_left {α β : Type} {xs : List α} {ys : List
       · obtain ⟨y, hy⟩ := ih (by simpa using hlen) hx'
         exact ⟨y, by simp [List.zip_cons_cons, hy]⟩
 
-/-- Where two decompositions of one list name different positions, the element the earlier one names
-belongs to the other's prefix. -/
-public theorem List.mem_of_append_cons_eq {α : Type} {as bs cs ds : List α} {a b : α}
-    (h : as ++ a :: cs = bs ++ b :: ds) (hlt : as.length < bs.length) : a ∈ bs := by
-  have hidx : (as ++ a :: cs)[as.length]? = some a := by
-    rw [List.getElem?_append_right (Nat.le_refl _)]
-    simp
-  rw [h, List.getElem?_append_left hlt] at hidx
-  exact List.mem_of_getElem? hidx
-
-/-- So two decompositions that each name an element the other's prefix does not contain name the
-same position.
-
-This is what the two `listFindIndex` rules need of each other: both say "the first element the
-predicate accepted", and two searches that stopped at different elements would each have put the
-other's element among the ones it had already answered `false` for. -/
-public theorem List.length_eq_of_append_cons_eq {α : Type} {as bs cs ds : List α} {a b : α}
-    (h : as ++ a :: cs = bs ++ b :: ds) (ha : a ∉ bs) (hb : b ∉ as) : as.length = bs.length := by
-  rcases Nat.lt_trichotomy as.length bs.length with hlt | heq | hgt
-  · exact absurd (List.mem_of_append_cons_eq h hlt) ha
-  · exact heq
-  · exact absurd (List.mem_of_append_cons_eq h.symm hgt) hb
-
 /-! ### Lists of a known length
 
 `List.length_eq_one_iff` is Lean core's; the ones beside it are not, and they are what a proof reading
@@ -143,15 +120,8 @@ hypotheses and nothing else.  Some cost more:
 * the rules with a `List.zip` premise go through `List.eq_of_zip_unique` and
   `List.eq_of_zip_snd_unique`, which is that premise's induction hypothesis spent once rather than
   once per rule;
-* `EListFindIndexSome` against itself needs more than the subderivations: two searches may stop at
-  different elements, and ruling that out is `List.length_eq_of_append_cons_eq` over the observation
-  that the earlier element would then have to answer both `true` and `false`;
-* `EListFilter` and `EListSortBy` are the cases that need a fact about the function the rule
-  computes with, since each holds an arbitrary Lean function to the DSL one only where the form asks
-  about it.  Two filters therefore produce `List.filter` of two predicates agreeing on the elements
-  of the list, which `List.filter_congr` closes; two sorts produce `Value.sortWith` of two
-  comparisons agreeing on pairs drawn from it, which takes `Value.sortWith_congr` — and
-  `List.mergeSort_congr` under that, which Lean core does not have. -/
+* `EPrim` goes through `Prog.Replays.unique`: a replay is settled by what its calls answered, and
+  two calls of one closure with the same arguments answered the same. -/
 public theorem Eval.unique {td : TypeDecls} {env : Env} {e : Expression} {v w : Value}
     (h₁ : Eval td env e v) (h₂ : Eval td env e w) : v = w := by
   induction h₁ generalizing w with
@@ -264,29 +234,7 @@ public theorem Eval.unique {td : TypeDecls} {env : Env} {e : Expression} {v w : 
       obtain rfl := Value.int.inj (ih1 h1')
       obtain rfl := Value.int.inj (ih2 h2')
       rfl
-  | EMin e₁ e₂ h1 h2 ih1 ih2 =>
-    cases h₂ with
-    | EMin _ _ h1' h2' =>
-      obtain rfl := Value.int.inj (ih1 h1')
-      obtain rfl := Value.int.inj (ih2 h2')
-      rfl
-  | EMax e₁ e₂ h1 h2 ih1 ih2 =>
-    cases h₂ with
-    | EMax _ _ h1' h2' =>
-      obtain rfl := Value.int.inj (ih1 h1')
-      obtain rfl := Value.int.inj (ih2 h2')
-      rfl
   | EStringLit s => cases h₂; rfl
-  | EStringLength e he ihe =>
-    cases h₂ with
-    | EStringLength _ he' =>
-      obtain rfl := Value.string.inj (ihe he')
-      rfl
-  | EFilePathFileName e he ihe =>
-    cases h₂ with
-    | EFilePathFileName _ he' =>
-      obtain rfl := Value.string.inj (ihe he')
-      rfl
   | ENone ty => cases h₂; rfl
   | ESome e he ihe =>
     cases h₂ with
@@ -342,138 +290,6 @@ public theorem Eval.unique {td : TypeDecls} {env : Env} {e : Expression} {v w : 
     | EListMatchCons _ _ _ _ _ hscrut' hcbody' =>
       obtain ⟨rfl, rfl⟩ := List.cons.inj (Value.list.inj (ihscrut hscrut'))
       exact ihcbody hcbody'
-  | EListIndex l i hl hi ihl ihi =>
-    cases h₂ with
-    | EListIndex _ _ hl' hi' =>
-      obtain rfl := Value.list.inj (ihl hl')
-      obtain rfl := Value.int.inj (ihi hi')
-      rfl
-  | EListFilter e f he hf hat hev ihe ihf ihev =>
-    cases h₂ with
-    | EListFilter _ _ he' hf' _ hev' =>
-      obtain rfl := Value.list.inj (ihe he')
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (ihf hf')
-      exact congrArg Value.list
-        (List.filter_congr fun u hu => Value.bool.inj (ihev u hu (hev' u hu)))
-  | EListMap e f he hf hlen hat hev ihe ihf ihev =>
-    cases h₂ with
-    | EListMap _ _ he' hf' hlen' _ hev' =>
-      obtain rfl := Value.list.inj (ihe he')
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (ihf hf')
-      obtain rfl :=
-        List.eq_of_zip_unique hlen hlen'
-          fun p hp q hq hpq => ihev p hp (by rw [hpq]; exact hev' q hq)
-      rfl
-  | EListFlatMap e f he hf hlen hat hev ihe ihf ihev =>
-    cases h₂ with
-    | EListFlatMap _ _ he' hf' hlen' _ hev' =>
-      obtain rfl := Value.list.inj (ihe he')
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (ihf hf')
-      obtain rfl :=
-        List.eq_of_zip_unique hlen hlen'
-          fun p hp q hq hpq => Value.list.inj (ihev p hp (by rw [hpq]; exact hev' q hq))
-      rfl
-  | EListLength e he ihe =>
-    cases h₂ with
-    | EListLength _ he' =>
-      obtain rfl := Value.list.inj (ihe he')
-      rfl
-  | EListFindIndexSome e f he hf hatpre hpre hatw hw ihe ihf ihpre ihw =>
-    cases h₂ with
-    | EListFindIndexSome _ _ he' hf' _ hpre' _ hw' =>
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (ihf hf')
-      exact congrArg (fun n : Nat => Value.option (some (Value.int (n : Int))))
-        (List.length_eq_of_append_cons_eq (Value.list.inj (ihe he'))
-          (fun hmem => absurd (ihw (hpre' _ hmem)) (by simp))
-          (fun hmem => absurd (ihpre _ hmem hw') (by simp)))
-    | EListFindIndexNone _ _ he' hf' _ hall' =>
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (ihf hf')
-      obtain rfl := Value.list.inj (ihe he')
-      exact absurd (ihw (hall' _ (by simp))) (by simp)
-  | EListFindIndexNone e f he hf hat hall ihe ihf ihall =>
-    cases h₂ with
-    | EListFindIndexSome _ _ he' hf' _ _ _ hw' =>
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (ihf hf')
-      obtain rfl := Value.list.inj (ihe he')
-      exact absurd (ihall _ (by simp) hw') (by simp)
-    | EListFindIndexNone _ _ _ _ _ _ => rfl
-  | EListReverse e he ihe =>
-    cases h₂ with
-    | EListReverse _ he' =>
-      obtain rfl := Value.list.inj (ihe he')
-      rfl
-  | EListSortOn e f he hf hlen hat hev hcmp ihe ihf ihev =>
-    cases h₂ with
-    | EListSortOn _ _ he' hf' hlen' _ hev' _ =>
-      obtain rfl := Value.list.inj (ihe he')
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (ihf hf')
-      obtain rfl :=
-        List.eq_of_zip_unique hlen hlen'
-          fun p hp q hq hpq => ihev p hp (by rw [hpq]; exact hev' q hq)
-      rfl
-  | EListSortBy e f he hf hat hev ihe ihf ihev =>
-    cases h₂ with
-    | EListSortBy _ _ he' hf' _ hev' =>
-      obtain rfl := Value.list.inj (ihe he')
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (ihf hf')
-      exact congrArg Value.list
-        (Value.sortWith_congr fun a ha b hb => Value.bool.inj (ihev a ha b hb (hev' a ha b hb)))
-  | EListFoldl e i f he hi hf hlen hat hev hlast ihe ihi ihf ihev =>
-    cases h₂ with
-    | EListFoldl _ _ _ he' hi' hf' hlen' _ hev' hlast' =>
-      obtain rfl := Value.list.inj (ihe he')
-      obtain rfl := ihi hi'
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (ihf hf')
-      obtain rfl :=
-        List.foldSteps_unique (R := fun acc x c => Eval td (Env.extend _ _ [acc, x]) _ c) hlen hlen'
-          (fun p hp c hc => (ihev p hp hc).symm) hev'
-      exact hlast.symm.trans hlast'
-  | EHashmapEmpty kt vt => cases h₂; rfl
-  | EHashmapPut m k v hm hk hv herase ihm ihk ihv =>
-    cases h₂ with
-    | EHashmapPut _ _ _ hm' hk' hv' herase' =>
-      obtain rfl := Value.hashmap.inj (ihm hm')
-      obtain rfl := ihk hk'
-      obtain rfl := ihv hv'
-      obtain rfl := Option.some.inj (herase.symm.trans herase')
-      rfl
-  | EHashmapGet m k hm hk hlookup ihm ihk =>
-    cases h₂ with
-    | EHashmapGet _ _ hm' hk' hlookup' =>
-      obtain rfl := Value.hashmap.inj (ihm hm')
-      obtain rfl := ihk hk'
-      exact congrArg Value.option (Option.some.inj (hlookup.symm.trans hlookup'))
-  | EHashmapMap m f hm hf hkeys hat hev ihm ihf ihev =>
-    cases h₂ with
-    | EHashmapMap _ _ hm' hf' hkeys' _ hev' =>
-      obtain rfl := Value.hashmap.inj (ihm hm')
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (ihf hf')
-      obtain rfl :=
-        List.eq_of_zip_snd_unique (by simpa using congrArg List.length hkeys)
-          (hkeys.symm.trans hkeys')
-          fun p hp q hq hpq => ihev p hp (by rw [hpq]; exact hev' q hq)
-      rfl
-  | EHashmapToList m hm ihm =>
-    cases h₂ with
-    | EHashmapToList _ hm' =>
-      obtain rfl := Value.hashmap.inj (ihm hm')
-      rfl
-  | EArrayIndex a i ha hi iha ihi =>
-    cases h₂ with
-    | EArrayIndex _ _ ha' hi' =>
-      obtain rfl := Value.array.inj (iha ha')
-      obtain rfl := Value.int.inj (ihi hi')
-      rfl
-  | EArrayToList a ha iha =>
-    cases h₂ with
-    | EArrayToList _ ha' =>
-      obtain rfl := Value.array.inj (iha ha')
-      rfl
-  | EArrayFromList l hl ihl =>
-    cases h₂ with
-    | EArrayFromList _ hl' =>
-      obtain rfl := Value.list.inj (ihl hl')
-      rfl
   | ETupleNew es hlen hev ihev =>
     cases h₂ with
     | ETupleNew _ hlen' hev' =>
@@ -486,3 +302,18 @@ public theorem Eval.unique {td : TypeDecls} {env : Env} {e : Expression} {v w : 
     | ETupleGet _ _ he' hi' =>
       obtain rfl := Value.tuple.inj (ihe he')
       exact Option.some.inj (hi.symm.trans hi')
+  | EPrim r tys args hs hlen hargs hat hcalls hrep ihargs ihcalls =>
+    cases h₂ with
+    | EPrim _ _ _ hs' hlen' hargs' _ hcalls' hrep' =>
+      rw [hs, Option.some.injEq] at hs'
+      subst hs'
+      obtain rfl :=
+        List.eq_of_zip_unique hlen hlen'
+          fun p hp q hq hpq => ihargs p hp (by rw [hpq]; exact hargs' q hq)
+      -- The replay is determined by the calls' answers, and a call of one closure with the same
+      -- arguments evaluates one body in one environment.
+      refine (hrep.unique hrep' fun c hc c' hc' hfn hcargs => ?_).1
+      obtain ⟨h₁, h₂, h₃, h₄⟩ := Value.closure.inj hfn
+      apply ihcalls c hc
+      rw [h₁, h₂, h₃, h₄, hcargs]
+      exact hcalls' c' hc'

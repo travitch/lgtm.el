@@ -41,12 +41,13 @@ def intsV (is : List Int) : Value := .list (is.map .int)
 
 #guard (run (.plus (int 2) (int 3))).is (.int 5)
 #guard (run (.minus (int 2) (int 3))).is (.int (-1))
-#guard (run (.min (int 2) (int 3))).is (.int 2)
-#guard (run (.max (int 2) (int 3))).is (.int 3)
-#guard (run (.stringLength (.stringLit "abc"))).is (.int 3)
-#guard (run (.filePathFileName (.stringLit "/a/b.txt"))).is (.option (some (.string "b.txt")))
-#guard (run (.filePathFileName (.stringLit "a/.."))).is (.option none)
-#guard (run (.filePathFileName (.stringLit "a/"))).is (.option none)
+#guard (run (.prim (.builtin .intMin) [] [int 2, int 3])).is (.int 2)
+#guard (run (.prim (.builtin .intMax) [] [int 2, int 3])).is (.int 3)
+#guard (run (.prim (.builtin .stringLength) [] [.stringLit "abc"])).is (.int 3)
+#guard (run (.prim (.builtin .filePathFileName) []
+    [.stringLit "/a/b.txt"])).is (.option (some (.string "b.txt")))
+#guard (run (.prim (.builtin .filePathFileName) [] [.stringLit "a/.."])).is (.option none)
+#guard (run (.prim (.builtin .filePathFileName) [] [.stringLit "a/"])).is (.option none)
 #guard (run (.ite (.lt (int 1) (int 2)) (int 10) (int 20))).is (.int 10)
 #guard (run (.ite (.le (int 3) (int 2)) (int 10) (int 20))).is (.int 20)
 #guard (run (.boolAnd (.boolLit false) (.unreachable .bool "short circuit"))).is (.bool false)
@@ -75,7 +76,7 @@ def intsV (is : List Int) : Value := .list (is.map .int)
 #guard (run (.optionMatch (.optionSome (int 3)) (int 0) "x" (.plus (.varRef "x") (int 1)))).is
   (.int 4)
 #guard (run (.optionMatch (.optionNone .int) (int 0) "x" (.varRef "x"))).is (.int 0)
-#guard (run (.exceptMatch (.exceptError .int (.stringLit "e")) "m" (.stringLength (.varRef "m"))
+#guard (run (.exceptMatch (.exceptError .int (.stringLit "e")) "m" (.prim (.builtin .stringLength) [] [.varRef "m"])
   "x" (.varRef "x"))).is (.int 1)
 #guard (run (.exceptMatch (.exceptOk .string (int 9)) "m" (int 0) "x" (.varRef "x"))).is (.int 9)
 #guard (run (.tupleGet (.tupleNew [int 1, .stringLit "b"]) 1)).is (.string "b")
@@ -83,70 +84,95 @@ def intsV (is : List Int) : Value := .list (is.map .int)
 
 /-! ## Lists -/
 
-#guard (run (.listLength (ints [1, 2, 3]))).is (.int 3)
-#guard (run (.listReverse (ints [1, 2, 3]))).is (intsV [3, 2, 1])
-#guard (run (.listIndex (ints [1, 2, 3]) (int 1))).is (.option (some (.int 2)))
-#guard (run (.listIndex (ints [1, 2, 3]) (int 5))).is (.option none)
+#guard (run (.prim (.builtin .listLength) [] [ints [1, 2, 3]])).is (.int 3)
+#guard (run (.prim (.builtin .listReverse) [] [ints [1, 2, 3]])).is (intsV [3, 2, 1])
+#guard (run (.prim (.builtin .listIndex) [] [ints [1, 2, 3], int 1])).is (.option (some (.int 2)))
+#guard (run (.prim (.builtin .listIndex) [] [ints [1, 2, 3], int 5])).is (.option none)
 
 /-! ## Arrays -/
 
-#guard (run (.arrayFromList (ints [1, 2, 3]))).is (.array #[.int 1, .int 2, .int 3])
-#guard (run (.arrayToList (.arrayFromList (ints [1, 2, 3])))).is (intsV [1, 2, 3])
-#guard (run (.arrayIndex (.arrayFromList (ints [1, 2, 3])) (int 2))).is (.option (some (.int 3)))
-#guard (run (.arrayIndex (.arrayFromList (ints [1, 2, 3])) (int 3))).is (.option none)
-#guard (run (.arrayIndex (.arrayFromList (ints [1, 2, 3])) (int (-1)))).is (.option none)
-#guard (run (.equals (.arrayFromList (ints [1, 2])) (.arrayFromList (ints [1, 2])))).is (.bool true)
-#guard (run (.equals (.arrayFromList (ints [1, 2])) (.arrayFromList (ints [2])))).is (.bool false)
-#guard (run (.arrayToList (ints [1]))).isStuck
-#guard (run (.arrayFromList (.arrayFromList (ints [1])))).isStuck
-#guard (run (.listMatch (ints [1, 2]) (int 0) "h" "t" (.listLength (.varRef "t")))).is (.int 1)
-#guard (run (.listMap (ints [1, 2]) (.lam [("n", .int)] (.plus (.varRef "n") (int 10))))).is
+#guard (run (.prim (.builtin .arrayFromList) []
+    [ints [1, 2, 3]])).is (.array #[.int 1, .int 2, .int 3])
+#guard (run (.prim (.builtin .arrayToList) []
+    [.prim (.builtin .arrayFromList) [] [(ints [1, 2, 3])]])).is (intsV [1, 2, 3])
+#guard (run (.prim (.builtin .arrayIndex) []
+    [.prim (.builtin .arrayFromList) [] [(ints [1, 2, 3])], int 2])).is (.option (some (.int 3)))
+#guard (run (.prim (.builtin .arrayIndex) []
+    [.prim (.builtin .arrayFromList) [] [(ints [1, 2, 3])], int 3])).is (.option none)
+#guard (run (.prim (.builtin .arrayIndex) []
+    [.prim (.builtin .arrayFromList) [] [(ints [1, 2, 3])], int (-1)])).is (.option none)
+#guard (run (.equals (.prim (.builtin .arrayFromList) []
+    [ints [1, 2]]) (.prim (.builtin .arrayFromList) [] [ints [1, 2]]))).is (.bool true)
+#guard (run (.equals (.prim (.builtin .arrayFromList) []
+    [ints [1, 2]]) (.prim (.builtin .arrayFromList) [] [ints [2]]))).is (.bool false)
+#guard (run (.prim (.builtin .arrayToList) [] [ints [1]])).isStuck
+#guard (run (.prim (.builtin .arrayFromList) []
+    [.prim (.builtin .arrayFromList) [] [(ints [1])]])).isStuck
+#guard (run (.listMatch (ints [1, 2]) (int 0) "h" "t" (.prim (.builtin .listLength) []
+    [.varRef "t"]))).is (.int 1)
+#guard (run (.prim (.builtin .listMap) []
+    [ints [1, 2], .lam [("n", .int)] (.plus (.varRef "n") (int 10))])).is
   (intsV [11, 12])
-#guard (run (.listFilter (ints [1, 2, 3, 4]) (.lam [("n", .int)] (.lt (int 2) (.varRef "n"))))).is
+#guard (run (.prim (.builtin .listFilter) []
+    [ints [1, 2, 3, 4], .lam [("n", .int)] (.lt (int 2) (.varRef "n"))])).is
   (intsV [3, 4])
-#guard (run (.listFlatMap (ints [1, 2])
-  (.lam [("n", .int)] (.lcons (.varRef "n") (.lcons (.varRef "n") (.lnil .int)))))).is
+#guard (run (.prim (.builtin .listFlatMap) []
+    [ints [1, 2], .lam [("n", .int)] (.lcons (.varRef "n") (.lcons (.varRef "n") (.lnil .int)))])).is
   (intsV [1, 1, 2, 2])
-#guard (run (.listFindIndex (ints [5, 6, 7]) (.lam [("n", .int)] (.equals (.varRef "n") (int 6))))).is
+#guard (run (.prim (.builtin .listFindIndex) []
+    [ints [5, 6, 7], .lam [("n", .int)] (.equals (.varRef "n") (int 6))])).is
   (.option (some (.int 1)))
-#guard (run (.listFindIndex (ints [5, 6, 7]) (.lam [("n", .int)] (.equals (.varRef "n") (int 0))))).is
+#guard (run (.prim (.builtin .listFindIndex) []
+    [ints [5, 6, 7], .lam [("n", .int)] (.equals (.varRef "n") (int 0))])).is
   (.option none)
 -- The search stops at the first match: the stuck call on `"x"` is never made.
-#guard (run (.listFindIndex (.lcons (int 6) (.lcons (.stringLit "x") (.lnil .int)))
-  (.lam [("n", .int)] (.equals (.varRef "n") (int 6))))).is (.option (some (.int 0)))
-#guard (run (.listSortOn (ints [3, 1, 2]) (.lam [("n", .int)] (.minus (int 0) (.varRef "n"))))).is
+#guard (run (.prim (.builtin .listFindIndex) []
+    [.lcons (int 6) (.lcons (.stringLit "x") (.lnil .int)),
+     .lam [("n", .int)] (.equals (.varRef "n") (int 6))])).is (.option (some (.int 0)))
+#guard (run (.prim (.builtin .listSortOn) []
+    [ints [3, 1, 2], .lam [("n", .int)] (.minus (int 0) (.varRef "n"))])).is
   (intsV [3, 2, 1])
-#guard (run (.listSortBy (ints [3, 1, 2])
-  (.lam [("a", .int), ("b", .int)] (.le (.varRef "a") (.varRef "b"))))).is (intsV [1, 2, 3])
+#guard (run (.prim (.builtin .listSortBy) []
+    [ints [3, 1, 2], .lam [("a", .int), ("b", .int)] (.le (.varRef "a") (.varRef "b"))])).is (intsV [1, 2, 3])
 -- The comparison is asked about every pair, so one it cannot answer is stuck.
-#guard (run (.listSortBy (ints [3, 1, 2])
-  (.lam [("a", .int), ("b", .int)] (.ite (.equals (.varRef "a") (int 2)) (int 0) (.boolLit true))))).isStuck
+#guard (run (.prim (.builtin .listSortBy) []
+    [ints [3, 1, 2],
+     .lam [("a", .int), ("b", .int)] (.ite (.equals (.varRef "a") (int 2)) (int 0) (.boolLit true))])).isStuck
 -- And a projection whose keys cannot be compared.
-#guard (run (.listSortOn (ints [1, 2]) (.lam [("n", .int)] (.lam [] (.varRef "n"))))).isStuck
+#guard (run (.prim (.builtin .listSortOn) []
+    [ints [1, 2], .lam [("n", .int)] (.lam [] (.varRef "n"))])).isStuck
 -- A fold runs from the left, the accumulator first.
-#guard (run (.listFoldl (ints [1, 2, 3]) (int 0)
-  (.lam [("acc", .int), ("x", .int)]
+#guard (run (.prim (.builtin .listFoldl) []
+    [(ints [1, 2, 3]), (int 0), (.lam [("acc", .int), ("x", .int)]
     (.plus (.plus (.plus (.plus (.plus (.plus (.plus (.plus (.plus (.plus
       (.varRef "acc") (.varRef "acc")) (.varRef "acc")) (.varRef "acc")) (.varRef "acc"))
       (.varRef "acc")) (.varRef "acc")) (.varRef "acc")) (.varRef "acc")) (.varRef "acc"))
-      (.varRef "x"))))).is (.int 123)
-#guard (run (.listFoldl (.lnil .int) (.stringLit "init") (.lam [("a", .string), ("x", .int)] (.varRef "a")))).is
+      (.varRef "x")))])).is (.int 123)
+#guard (run (.prim (.builtin .listFoldl) []
+    [.lnil .int, .stringLit "init", .lam [("a", .string), ("x", .int)] (.varRef "a")])).is
   (.string "init")
 -- A step whose arguments do not fit is stuck.
-#guard (run (.listFoldl (ints [1]) (.stringLit "s") (.lam [("a", .int), ("x", .int)] (.varRef "a")))).isStuck
+#guard (run (.prim (.builtin .listFoldl) []
+    [ints [1], .stringLit "s", .lam [("a", .int), ("x", .int)] (.varRef "a")])).isStuck
 
 /-! ## Hashmaps, structs, inductives -/
 
 def m12 : Expression :=
-  .hashmapPut (.hashmapPut (.hashmapEmpty .int .string) (int 1) (.stringLit "a")) (int 2)
-    (.stringLit "b")
+  .prim (.builtin .hashmapPut) []
+      [.prim (.builtin .hashmapPut) []
+          [(.prim (.builtin .hashmapEmpty) [.int, .string] []), (int 1), (.stringLit "a")],
+       int 2, .stringLit "b"]
 
-#guard (run (.hashmapGet m12 (int 1))).is (.option (some (.string "a")))
-#guard (run (.hashmapGet m12 (int 3))).is (.option none)
-#guard (run (.hashmapToList (.hashmapPut m12 (int 1) (.stringLit "c")))).is
+#guard (run (.prim (.builtin .hashmapGet) [] [m12, int 1])).is (.option (some (.string "a")))
+#guard (run (.prim (.builtin .hashmapGet) [] [m12, int 3])).is (.option none)
+#guard (run (.prim (.builtin .hashmapToList) []
+    [.prim (.builtin .hashmapPut) [] [m12, (int 1), (.stringLit "c")]])).is
   (.list [.tuple [.int 1, .string "c"], .tuple [.int 2, .string "b"]])
-#guard (run (.hashmapToList (.hashmapMap m12
-  (.lam [("k", .int), ("v", .string)] (.plus (.varRef "k") (.stringLength (.varRef "v"))))))).is
+#guard (run (.prim (.builtin .hashmapToList) []
+    [.prim (.builtin .hashmapMap) []
+        [m12,
+         (.lam [("k", .int), ("v", .string)] (.plus (.varRef "k") (.prim (.builtin .stringLength) []
+             [(.varRef "v")])))]])).is
   (.list [.tuple [.int 2, .int 3], .tuple [.int 1, .int 2]])
 #guard (run (.structGet (.structUpdate (.structNew "P" [("x", int 1), ("y", int 2)])
   [("x", int 5)]) "x")).is (.int 5)

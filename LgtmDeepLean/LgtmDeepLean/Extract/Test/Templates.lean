@@ -155,53 +155,62 @@ def polymorphic (i : Nat) : TB Unit := do
   add f "listMatch" i [("l", .list T), ("d", T)]
     (.listMatch (v "l") (.tupleNew [v "d", .lnil T]) "h" "t" (.tupleNew [v "h", v "t"]))
   add f "listMatchShadow" i [("l", .list T), ("d", T)] (.listMatch (v "l") (v "d") "h" "h" (v "h"))
-  add f "listIndex" i [("l", .list T), ("i", .int)] (.listIndex (v "l") (v "i")) (some do
+  add f "listIndex" i [("l", .list T), ("i", .int)] (.prim (.builtin .listIndex) []
+      [v "l", v "i"]) (some do
     return [← gv (.list T), .int (← Gen.int (-2) 4)])
-  add f "listLength" i [("l", .list T)] (.listLength (v "l"))
-  add f "listReverse" i [("l", .list T)] (.listReverse (v "l"))
+  add f "listLength" i [("l", .list T)] (.prim (.builtin .listLength) [] [v "l"])
+  add f "listReverse" i [("l", .list T)] (.prim (.builtin .listReverse) [] [v "l"])
   -- Arrays
-  add f "arrayFromList" i [("l", .list T)] (.arrayFromList (v "l"))
-  add f "arrayToList" i [("a", .array T)] (.arrayToList (v "a"))
-  add f "arrayIndex" i [("a", .array T), ("i", .int)] (.arrayIndex (v "a") (v "i")) (some do
+  add f "arrayFromList" i [("l", .list T)] (.prim (.builtin .arrayFromList) [] [v "l"])
+  add f "arrayToList" i [("a", .array T)] (.prim (.builtin .arrayToList) [] [v "a"])
+  add f "arrayIndex" i [("a", .array T), ("i", .int)] (.prim (.builtin .arrayIndex) []
+      [v "a", v "i"]) (some do
     return [← gv (.array T), .int (← Gen.int (-2) 4)])
   let LC ← genCmpTy u 1
-  add f "listFilter" i [("l", .list LC), ("f", .fn [LC] .bool)] (.listFilter (v "l") (v "f"))
+  add f "listFilter" i [("l", .list LC), ("f", .fn [LC] .bool)] (.prim (.builtin .listFilter) []
+      [v "l", v "f"])
     (some (listAndFn LC 1 .bool))
-  add f "listMap" i [("l", .list LC), ("f", .fn [LC] U)] (.listMap (v "l") (v "f"))
+  add f "listMap" i [("l", .list LC), ("f", .fn [LC] U)] (.prim (.builtin .listMap) []
+      [v "l", v "f"])
     (some (listAndFn LC 1 U))
   add f "listMapExpr" i [("a", LC), ("l", .list LC), ("f", .fn [LC] U)]
-    (.listMap (.lcons (v "a") (v "l")) (.app (.lam [] (v "f")) [])) (some do
+    (.prim (.builtin .listMap) [] [.lcons (v "a") (v "l"), .app (.lam [] (v "f")) []]) (some do
       return (← gv LC) :: (← listAndFn LC 1 U))
-  add f "listFlatMap" i [("l", .list LC), ("f", .fn [LC] (.list U))] (.listFlatMap (v "l") (v "f"))
+  add f "listFlatMap" i [("l", .list LC), ("f", .fn [LC] (.list U))] (.prim (.builtin .listFlatMap) [] [v "l", v "f"])
     (some (listAndFn LC 1 (.list U)))
-  add f "listFindIndex" i [("l", .list LC), ("f", .fn [LC] .bool)] (.listFindIndex (v "l") (v "f"))
+  add f "listFindIndex" i [("l", .list LC), ("f", .fn [LC] .bool)] (.prim (.builtin .listFindIndex) [] [v "l", v "f"])
     (some (listAndFn LC 1 .bool))
-  add f "listSortOn" i [("l", .list LC), ("f", .fn [LC] O)] (.listSortOn (v "l") (v "f"))
+  add f "listSortOn" i [("l", .list LC), ("f", .fn [LC] O)] (.prim (.builtin .listSortOn) []
+      [v "l", v "f"])
     (some (listAndFn LC 1 O))
-  add f "listSortBy" i [("l", .list LC), ("f", .fn [LC, LC] .bool)] (.listSortBy (v "l") (v "f"))
+  add f "listSortBy" i [("l", .list LC), ("f", .fn [LC, LC] .bool)] (.prim (.builtin .listSortBy) []
+      [v "l", v "f"])
     (some (listAndFn LC 2 .bool))
   add f "listFoldl" i [("l", .list LC), ("a", U), ("f", .fn [U, LC] U)]
-    (.listFoldl (v "l") (v "a") (v "f"))
+    (.prim (.builtin .listFoldl) [] [v "l", v "a", v "f"])
   -- Hashmaps
   let K ← genCmpTy u 1
   let V ← anyTy
   let W ← anyTy
-  add f "hashmapEmpty" i [] (.hashmapEmpty K V)
-  add f "hashmapPut" i [("m", .hashmap K V), ("k", K), ("x", V)] (.hashmapPut (v "m") (v "k") (v "x"))
+  add f "hashmapEmpty" i [] (.prim (.builtin .hashmapEmpty) [K, V] [])
+  add f "hashmapPut" i [("m", .hashmap K V), ("k", K), ("x", V)] (.prim (.builtin .hashmapPut) []
+      [v "m", v "k", v "x"])
     (some do
       let m ← gv (.hashmap K V)
       return [m, ← keyBiased K m, ← gv V])
-  add f "hashmapGet" i [("m", .hashmap K V), ("k", K)] (.hashmapGet (v "m") (v "k")) (some do
+  add f "hashmapGet" i [("m", .hashmap K V), ("k", K)] (.prim (.builtin .hashmapGet) []
+      [v "m", v "k"]) (some do
     let m ← gv (.hashmap K V)
     return [m, ← keyBiased K m])
-  add f "hashmapMap" i [("m", .hashmap K V), ("f", .fn [K, V] W)] (.hashmapMap (v "m") (v "f"))
+  add f "hashmapMap" i [("m", .hashmap K V), ("f", .fn [K, V] W)] (.prim (.builtin .hashmapMap) []
+      [v "m", v "f"])
     (some do
       let m ← gv (.hashmap K V)
       let pool := match m with
         | .hashmap kvs => kvs.map fun (k, x) => [k, x]
         | _ => []
       return [m, ← fnValue [K, V] W pool])
-  add f "hashmapToList" i [("m", .hashmap K V)] (.hashmapToList (v "m"))
+  add f "hashmapToList" i [("m", .hashmap K V)] (.prim (.builtin .hashmapToList) [] [v "m"])
   -- Tuples
   add f "tupleNew" i [("a", T), ("b", U), ("c", E)] (.tupleNew [v "c", v "a", v "b"])
   let TS ← Gen.listOf (← Gen.nat 1 4) anyTy
@@ -228,7 +237,8 @@ def putAllDecl (name : String) (K V : Ty) : FuncDecl where
   parameters := [("m", .hashmap K V), ("ops", .list (.tuple [K, V]))]
   resultType := .hashmap K V
   body := .listMatch (v "ops") (v "m") "h" "t"
-    (.app (v name) [.hashmapPut (v "m") (.tupleGet (v "h") 0) (.tupleGet (v "h") 1), v "t"])
+    (.app (v name) [.prim (.builtin .hashmapPut) []
+        [v "m", .tupleGet (v "h") 0, .tupleGet (v "h") 1], v "t"])
 
 /-- The forms at fixed types. -/
 def monomorphic : TB Unit := do
@@ -240,14 +250,15 @@ def monomorphic : TB Unit := do
   add f "intLit" 0 [] (.tupleNew [.intLit 0, .intLit (-7), .intLit (2 ^ 70), .intLit (-(2 ^ 64))])
   add f "plus" 0 [("a", .int), ("b", .int)] (.plus (v "a") (v "b"))
   add f "minus" 0 [("a", .int), ("b", .int)] (.minus (v "a") (v "b"))
-  add f "min" 0 [("a", .int), ("b", .int)] (.min (v "a") (v "b"))
-  add f "max" 0 [("a", .int), ("b", .int)] (.max (v "a") (v "b"))
+  add f "min" 0 [("a", .int), ("b", .int)] (.prim (.builtin .intMin) [] [v "a", v "b"])
+  add f "max" 0 [("a", .int), ("b", .int)] (.prim (.builtin .intMax) [] [v "a", v "b"])
   add f "stringLit" 0 []
     (.tupleNew ([("", 0), ("a\"b\\c", 0), ("é λ", 0), ("line\nbreak", 0), ("tab\t", 0),
       ("it's `q'", 0)].map fun (s, _) => .stringLit s))
-  add f "stringLength" 0 [("s", .string)] (.stringLength (v "s"))
+  add f "stringLength" 0 [("s", .string)] (.prim (.builtin .stringLength) [] [v "s"])
   -- Paths built from components that hit every case, including `\` and `~`, which only `/` splits.
-  add f "filePathFileName" 0 [("s", .string)] (.filePathFileName (v "s")) (some do
+  add f "filePathFileName" 0 [("s", .string)] (.prim (.builtin .filePathFileName) []
+      [v "s"]) (some do
     let n ← Gen.nat 0 4
     let parts ← Gen.listOf n (Gen.pick ["", ".", "..", "a", "b.txt", ".x", "...", "é λ", "a\\b",
       "~", "c:"])
@@ -261,7 +272,8 @@ def monomorphic : TB Unit := do
     add f "ltAt" j [("a", O), ("b", O)] (.lt (v "a") (v "b")) (some (pairBiased O))
     add f "leAt" j [("a", O), ("b", O)] (.le (v "a") (v "b")) (some (pairBiased O))
     add f "equalsAt" j [("a", O), ("b", O)] (.equals (v "a") (v "b")) (some (pairBiased O))
-    add f "listSortOnAt" j [("l", .list .int), ("f", .fn [.int] O)] (.listSortOn (v "l") (v "f"))
+    add f "listSortOnAt" j [("l", .list .int), ("f", .fn [.int] O)] (.prim (.builtin .listSortOn) []
+        [v "l", v "f"])
       (some (listAndFn .int 1 O))
   -- Structs
   for sd in testStructs do
@@ -286,8 +298,8 @@ def monomorphic : TB Unit := do
   let shapeAlts ← Gen.shuffle [
     ("Empty", [], Expression.intLit 0),
     ("Circle", ["r"], v "r"),
-    ("Rect", ["w", "s"], .plus (v "w") (.stringLength (v "s"))),
-    ("Nest", ["o", "l"], .listLength (v "l"))]
+    ("Rect", ["w", "s"], .plus (v "w") (.prim (.builtin .stringLength) [] [v "s"])),
+    ("Nest", ["o", "l"], .prim (.builtin .listLength) [] [v "l"])]
   add f "indMatchShape" 0 [("s", .ind "Shape")] (.indMatch (v "s") shapeAlts)
   add f "indMatchExpr" 0 [("a", .int)]
     (.indMatch (.indNew "Shape" "Circle" [.plus (v "a") (.intLit 1)]) shapeAlts)
@@ -310,14 +322,18 @@ def hashmapOrder (i : Nat) : TB Unit := do
     let keys ← Gen.listOf 3 (gv K)
     let n ← Gen.nat 0 12
     return .list (← Gen.listOf n do return .tuple [← Gen.pick keys, ← gv V])
-  let built := Expression.app (v putAll) [.hashmapEmpty K V, v "ops"]
+  let built := Expression.app (v putAll) [.prim (.builtin .hashmapEmpty) [K, V] [], v "ops"]
   let p := "hashmap-order"
   add p "hmBuild" i [("ops", .list op)] built (some do return [← ops])
-  add p "hmOrder" i [("ops", .list op)] (.hashmapToList built) (some do return [← ops])
+  add p "hmOrder" i [("ops", .list op)] (.prim (.builtin .hashmapToList) []
+      [built]) (some do return [← ops])
   add p "hmMapOrder" i [("ops", .list op), ("f", .fn [K, V] W)]
-    (.hashmapToList (.hashmapMap built (v "f"))) (some do return [← ops, ← fnValue [K, V] W []])
+    (.prim (.builtin .hashmapToList) []
+        [.prim (.builtin .hashmapMap) []
+            [built, (v "f")]]) (some do return [← ops, ← fnValue [K, V] W []])
   add p "hmPutOnto" i [("m", .hashmap K V), ("ops", .list op)]
-    (.hashmapToList (.app (v putAll) [v "m", v "ops"])) (some do return [← gv (.hashmap K V), ← ops])
+    (.prim (.builtin .hashmapToList) []
+        [.app (v putAll) [v "m", v "ops"]]) (some do return [← gv (.hashmap K V), ← ops])
 
 end TB
 

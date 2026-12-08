@@ -179,47 +179,18 @@ namespace Interp
     let cs ← mapSnd f ps
     pure ((p.1, c) :: cs)
 
-@[expose] public def filterM {α : Type} (f : α → M Bool) : List α → M (List α)
-  | [] => pure []
-  | a :: as => do
-    let b ← f a
-    let r ← filterM f as
-    pure (if b then a :: r else r)
-
-/-- The index of the first element `f` accepts; `f` is not run past it. -/
-@[expose] public def findIdxM {α : Type} (f : α → M Bool) : List α → M (Option Nat)
-  | [] => pure none
-  | a :: as => do
-    let b ← f a
-    if b then pure (some 0) else do
-      let r ← findIdxM f as
-      pure (r.map (· + 1))
-
-/-- `List.foldlM`, written out so that its lemmas are easy to state. -/
-@[expose] public def foldlM {α β : Type} (f : α → β → M α) : α → List β → M α
-  | a, [] => pure a
-  | a, x :: xs => do
-    let b ← f a x
-    foldlM f b xs
-
 /-- Call a closure: check the arguments against its parameters, then run its body with `ev`. -/
 @[expose] public def call (ev : Env → Expression → M Value) (td : TypeDecls) (cb : Bindings)
     (cg : Globals) (ps : Context) (body : Expression) (args : List Value) : M Value :=
   if ArgsHaveType.check td ps args then ev (Env.extend ⟨cb, cg⟩ ps args) body else throw .stuck
 
-/-- A call that must answer with a `bool`. -/
-@[expose] public def callBool (ev : Env → Expression → M Value) (td : TypeDecls) (cb : Bindings)
-    (cg : Globals) (ps : Context) (body : Expression) (args : List Value) : M Bool := do
-  let .bool b ← call ev td cb cg ps body args | throw .stuck
-  pure b
-
-/-- The `cmp` `EListSortBy` is given: what the comparison answered, read as `false` where it did not
-answer (which a successful sort has ruled out on the list's elements). -/
-@[expose] public def cmpOf (ev : Env → Expression → M Value) (td : TypeDecls) (cb : Bindings)
-    (cg : Globals) (ps : Context) (body : Expression) (a b : Value) : Bool :=
-  match callBool ev td cb cg ps body [a, b] with
-  | .ok r => r
-  | .error _ => false
+/-- Run a primitive's implementation, answering each call it makes with `h`. -/
+@[expose] public def runProg {α : Type} (h : Value → List Value → M Value) : Prog α → M α
+  | .ret a => pure a
+  | .stuck => throw .stuck
+  | .call f xs k => do
+    let w ← h f xs
+    runProg h (k w)
 
 end Interp
 
@@ -274,12 +245,6 @@ open Interp in
     | .varRef x => do
       let some v := env.lookup x | throw .stuck
       pure v
-    | .stringLength e => do
-      let .string s ← ev env e | throw .stuck
-      pure (.int (s.length : Int))
-    | .filePathFileName e => do
-      let .string s ← ev env e | throw .stuck
-      pure (.option (s.posixFileName.map .string))
     | .structNew name fes => do
       let fvs ← mapSnd (fun p => ev env p.2) fes
       pure (.struct name fvs)
@@ -307,14 +272,6 @@ open Interp in
       let .int n₁ ← ev env e₁ | throw .stuck
       let .int n₂ ← ev env e₂ | throw .stuck
       pure (.int (n₁ - n₂))
-    | .min e₁ e₂ => do
-      let .int n₁ ← ev env e₁ | throw .stuck
-      let .int n₂ ← ev env e₂ | throw .stuck
-      pure (.int (Min.min n₁ n₂))
-    | .max e₁ e₂ => do
-      let .int n₁ ← ev env e₁ | throw .stuck
-      let .int n₂ ← ev env e₂ | throw .stuck
-      pure (.int (Max.max n₁ n₂))
     | .stringLit s => pure (.string s)
     | .optionNone _ => pure (.option none)
     | .optionSome e => do
@@ -346,85 +303,6 @@ open Interp in
       match l with
       | [] => ev env nbody
       | w :: ws => ev ⟨(hd, w) :: (tl, .list ws) :: env.bindings, env.globals⟩ cbody
-    | .listIndex l i => do
-      let .list vs ← ev env l | throw .stuck
-      let .int n ← ev env i | throw .stuck
-      pure (.option (Value.index? vs n))
-    | .listFilter e f => do
-      let .list vs ← ev env e | throw .stuck
-      let .closure cb cg ps body ← ev env f | throw .stuck
-      let r ← filterM (fun u => callBool ev td cb cg ps body [u]) vs
-      pure (.list r)
-    | .listMap e f => do
-      let .list vs ← ev env e | throw .stuck
-      let .closure cb cg ps body ← ev env f | throw .stuck
-      let vs' ← mapM (fun u => call ev td cb cg ps body [u]) vs
-      pure (.list vs')
-    | .listFlatMap e f => do
-      let .list vs ← ev env e | throw .stuck
-      let .closure cb cg ps body ← ev env f | throw .stuck
-      let vss ← mapM (fun u => do
-        let .list ws ← call ev td cb cg ps body [u] | throw .stuck
-        pure ws) vs
-      pure (.list vss.flatten)
-    | .listLength e => do
-      let .list vs ← ev env e | throw .stuck
-      pure (.int (vs.length : Int))
-    | .listFindIndex e f => do
-      let .list vs ← ev env e | throw .stuck
-      let .closure cb cg ps body ← ev env f | throw .stuck
-      let r ← findIdxM (fun u => callBool ev td cb cg ps body [u]) vs
-      pure (.option (r.map fun i => .int (i : Int)))
-    | .listReverse e => do
-      let .list vs ← ev env e | throw .stuck
-      pure (.list vs.reverse)
-    | .listSortOn e f => do
-      let .list vs ← ev env e | throw .stuck
-      let .closure cb cg ps body ← ev env f | throw .stuck
-      let ks ← mapM (fun u => call ev td cb cg ps body [u]) vs
-      if ks.all fun k => ks.all fun k' => (Value.cmp? k k').isSome then
-        pure (.list ((Value.sortByKey (vs.zip ks)).map Prod.fst))
-      else throw .stuck
-    | .listSortBy e f => do
-      let .list vs ← ev env e | throw .stuck
-      let .closure cb cg ps body ← ev env f | throw .stuck
-      let _ ← mapM (fun a => mapM (fun b => callBool ev td cb cg ps body [a, b]) vs) vs
-      pure (.list (Value.sortWith (cmpOf ev td cb cg ps body) vs))
-    | .listFoldl e i f => do
-      let .list vs ← ev env e | throw .stuck
-      let a ← ev env i
-      let .closure cb cg ps body ← ev env f | throw .stuck
-      foldlM (fun acc u => call ev td cb cg ps body [acc, u]) a vs
-    | .arrayIndex a i => do
-      let .array vs ← ev env a | throw .stuck
-      let .int n ← ev env i | throw .stuck
-      pure (.option (Value.arrayIndex? vs n))
-    | .arrayToList a => do
-      let .array vs ← ev env a | throw .stuck
-      pure (.list vs.toList)
-    | .arrayFromList l => do
-      let .list vs ← ev env l | throw .stuck
-      pure (.array vs.toArray)
-    | .hashmapEmpty _ _ => pure (.hashmap [])
-    | .hashmapPut m k v => do
-      let .hashmap kvs ← ev env m | throw .stuck
-      let vk ← ev env k
-      let vv ← ev env v
-      let some kvs' := KeyValues.erase? kvs vk | throw .stuck
-      pure (.hashmap ((vk, vv) :: kvs'))
-    | .hashmapGet m k => do
-      let .hashmap kvs ← ev env m | throw .stuck
-      let vk ← ev env k
-      let some o := KeyValues.lookup? kvs vk | throw .stuck
-      pure (.option o)
-    | .hashmapMap m f => do
-      let .hashmap kvs ← ev env m | throw .stuck
-      let .closure cb cg ps body ← ev env f | throw .stuck
-      let kvs' ← mapSnd (fun p => call ev td cb cg ps body [p.1, p.2]) kvs
-      pure (.hashmap kvs')
-    | .hashmapToList m => do
-      let .hashmap kvs ← ev env m | throw .stuck
-      pure (.list (kvs.map fun p => .tuple [p.1, p.2]))
     | .tupleNew es => do
       let vs ← mapM (ev env) es
       pure (.tuple vs)
@@ -433,6 +311,12 @@ open Interp in
       let some v := vs[i]? | throw .stuck
       pure v
     | .unreachable _ why => throw (.unreachable why)
+    | .prim r _ args => do
+      let some s := r.spec? | throw .stuck
+      let vs ← mapM (ev env) args
+      runProg (fun f xs => match f with
+        | .closure cb cg ps body => call ev td cb cg ps body xs
+        | _ => throw .stuck) (s.impl vs)
 
 /-- An `Interp.M` result as an `Outcome`. -/
 @[expose] public def Outcome.ofM : Interp.M Value → Outcome

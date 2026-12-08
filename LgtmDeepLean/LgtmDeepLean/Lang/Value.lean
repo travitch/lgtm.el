@@ -62,7 +62,7 @@ It holds no types, as `list` holds none: at which types its keys and values stan
 list type. -/
 | hashmap : List (Value × Value) → Value
 /-- A fixed-length sequence of values, one per type its tuple type gives: what
-`Expression.hashmapToList` makes of one binding of a hashmap.
+`Map.toList` makes of one binding of a hashmap.
 
 A `List Value` the way `list` is, and the two are told apart by nothing but which constructor they
 are: a list is homogeneous and of any length, a tuple is positional and of the length its type
@@ -217,29 +217,8 @@ for `f` is the one found and the one removed, the way `List.lookup` stops at the
     if f == g then some (b, fvs)
     else (FieldValues.extract? f fvs).map fun p => (p.1, (g, b) :: p.2)
 
-/-- What an extraction found is what a lookup finds: both stop at the first binding for the name.
-
-This is what ties the walk to `Value.HasType`'s struct case, which reads a value's fields by `lookup`
-and never by position. -/
-public theorem FieldValues.lookup_of_extract? {fvs : FieldValues} {f : FieldName} {b : Value}
-    {rest : FieldValues} (h : FieldValues.extract? f fvs = some (b, rest)) :
-    fvs.lookup f = some b := by
-  induction fvs generalizing b rest with
-  | nil => simp [FieldValues.extract?] at h
-  | cons p fvs ih =>
-      obtain ⟨g, b'⟩ := p
-      rw [FieldValues.extract?] at h
-      split at h
-      · next hfg =>
-          obtain ⟨rfl, -⟩ : b = b' ∧ rest = fvs := by simpa using h.symm
-          simp [List.lookup_cons, hfg]
-      · next hfg =>
-          obtain ⟨⟨b'', rest'⟩, hq, hpair⟩ := Option.map_eq_some_iff.mp h
-          obtain ⟨rfl, -⟩ : b = b'' ∧ rest = (g, b') :: rest' := by simpa using hpair.symm
-          simpa [List.lookup_cons, hfg] using ih hq
-
-/-- And an extraction finds a binding exactly when a lookup does, so a field the other value binds
-is one this walk never gives up on — which is how typing makes `Value.beqFields?` total. -/
+/-- An extraction finds a binding exactly when a lookup does, so a field the other value binds is one
+this walk never gives up on — which is how typing makes `Value.beqFields?` total. -/
 @[simp] public theorem FieldValues.extract?_isSome {fvs : FieldValues} {f : FieldName} :
     (FieldValues.extract? f fvs).isSome = (fvs.lookup f).isSome := by
   induction fvs with
@@ -842,7 +821,7 @@ greater and less, and that two values neither below nor above each other are the
 
 /-! ## Sorting by a key
 
-What `Expression.listSortOn` puts a list in order with: its elements paired with the keys a
+What `List.sortOn` puts a list in order with: its elements paired with the keys a
 projection produced for them, ordered by those keys.
 
 A function rather than a premise saying the result is some sorted permutation of the elements,
@@ -882,7 +861,7 @@ and with a mapping over a list: one element out per element in. -/
 
 /-! ## Sorting with a comparison
 
-What `Expression.listSortBy` puts a list in order with: its elements, ordered by a comparison given
+What the `List.sortBy` primitive puts a list in order with: its elements, ordered by a comparison given
 as a function on two of them.
 
 The same `List.mergeSort` and the same stability, so the facts below are the ones above; what
@@ -912,85 +891,9 @@ public theorem Value.sortWith_perm {cmp : Value → Value → Bool} {vs : List V
     (Value.sortWith cmp vs).length = vs.length :=
   Value.sortWith_perm.length_eq
 
-/-! ### A sort only asks about the elements it was given
-
-`EListSortBy` holds its `cmp` to the DSL function at pairs drawn from the list and says nothing
-about any other pair, so two derivations of one `listSortBy` hand back `Value.sortWith` of two
-comparisons that agree only on members of the list.  Determinism (`Eval.unique`) therefore needs the
-sort to be blind to what a comparison answers off the list, and nothing in Lean core says so:
-`Init/Data/List/Sort/Lemmas.lean` has `mergeSort_perm`, `mergeSort_cons`, `mergeSort_append` and
-`mergeSort_of_pairwise`, and no congruence.
-
-So the lemmas below, each following the recursion of the function it is about.  `List.merge`
-compares a head against a head and recurses on one side or the other, which is an induction on the
-two lengths together; `List.mergeSort` splits, sorts the halves and merges, which is an induction on
-the one length through `List.mergeSort_append` — the handle that gives the split without unfolding a
-definition the module system does not expose.  Both are stated over *membership* rather than over
-all of `α`, which is the whole point: that is the hypothesis `Eval` can supply. -/
-
-/-- Merging is blind to what the comparison answers about a pair it is never asked about: only a
-left element against a right one is ever compared. -/
-public theorem List.merge_congr {α : Type} {le₁ le₂ : α → α → Bool} :
-    ∀ (xs ys : List α), (∀ a ∈ xs, ∀ b ∈ ys, le₁ a b = le₂ a b) →
-      List.merge xs ys le₁ = List.merge xs ys le₂
-  | [], _, _ => by simp
-  | _ :: _, [], _ => by simp
-  | x :: xs, y :: ys, h => by
-    rw [List.cons_merge_cons, List.cons_merge_cons, h x (by simp) y (by simp)]
-    split
-    · rw [List.merge_congr xs (y :: ys) fun a ha b hb => h a (by simp [ha]) b hb]
-    · rw [List.merge_congr (x :: xs) ys fun a ha b hb => h a ha b (by simp [hb])]
-termination_by xs ys => xs.length + ys.length
-
-/-- And so is sorting: two comparisons that agree on every pair of elements of the list sort it the
-same way, whatever they say about anything else.
-
-The halves are `take` and `drop` at the balanced point, which is the split `List.mergeSort_append`
-asks for; their elements are elements of the list (a sublist's are), so the hypothesis descends to
-each half, and `List.mem_mergeSort` carries it through the sorted halves to the merge. -/
-public theorem List.mergeSort_congr {α : Type} {le₁ le₂ : α → α → Bool} :
-    ∀ (xs : List α), (∀ a ∈ xs, ∀ b ∈ xs, le₁ a b = le₂ a b) →
-      xs.mergeSort le₁ = xs.mergeSort le₂
-  | [], _ => by simp
-  | [_], _ => by simp
-  | a :: b :: xs, h => by
-    have hlen : ((a :: b :: xs).take ((xs.length + 3) / 2)).length = (xs.length + 3) / 2 := by
-      simp; omega
-    have hlen' : ((a :: b :: xs).drop ((xs.length + 3) / 2)).length = (xs.length + 2) / 2 := by
-      simp; omega
-    have hle₁ : ((a :: b :: xs).drop ((xs.length + 3) / 2)).length ≤
-        ((a :: b :: xs).take ((xs.length + 3) / 2)).length := by rw [hlen, hlen']; omega
-    have hle₂ : ((a :: b :: xs).take ((xs.length + 3) / 2)).length ≤
-        ((a :: b :: xs).drop ((xs.length + 3) / 2)).length + 1 := by rw [hlen, hlen']; omega
-    have hmem : ∀ x ∈ (a :: b :: xs).take ((xs.length + 3) / 2), x ∈ a :: b :: xs :=
-      fun x hx => (List.take_sublist _ _).mem hx
-    have hmem' : ∀ x ∈ (a :: b :: xs).drop ((xs.length + 3) / 2), x ∈ a :: b :: xs :=
-      fun x hx => (List.drop_sublist _ _).mem hx
-    -- The two halves are shorter than the list, which is what the recursion is on.
-    have hdec : ((a :: b :: xs).take ((xs.length + 3) / 2)).length < (a :: b :: xs).length := by
-      rw [hlen]; simp; omega
-    have hdec' : ((a :: b :: xs).drop ((xs.length + 3) / 2)).length < (a :: b :: xs).length := by
-      rw [hlen']; simp; omega
-    have happ₁ := List.mergeSort_append (le := le₁) _ _ hle₁ hle₂
-    have happ₂ := List.mergeSort_append (le := le₂) _ _ hle₁ hle₂
-    rw [List.take_append_drop] at happ₁ happ₂
-    rw [happ₁, happ₂,
-      List.mergeSort_congr _ fun p hp q hq => h p (hmem p hp) q (hmem q hq),
-      List.mergeSort_congr _ fun p hp q hq => h p (hmem' p hp) q (hmem' q hq),
-      List.merge_congr _ _ fun p hp q hq =>
-        h p (hmem p (List.mem_mergeSort.mp hp)) q (hmem' q (List.mem_mergeSort.mp hq))]
-termination_by xs => xs.length
-
-/-- Which is the congruence `Eval.unique` spends at `EListSortBy`: the sort is settled by what the
-comparison answers about pairs of elements of the list, and `EListSortBy` pins exactly those. -/
-public theorem Value.sortWith_congr {cmp₁ cmp₂ : Value → Value → Bool} {vs : List Value}
-    (h : ∀ a ∈ vs, ∀ b ∈ vs, cmp₁ a b = cmp₂ a b) :
-    Value.sortWith cmp₁ vs = Value.sortWith cmp₂ vs :=
-  List.mergeSort_congr vs h
-
 /-! ## Folding from the left
 
-What `Expression.listFoldl` threads through a list.  `EListFoldl` names the accumulator after each
+What `List.foldl` threads through a list.  `Eval.listFoldl_intro` names the accumulator after each
 step, and `List.foldSteps` lines the steps up: the accumulator a step started from, the element, and
 the accumulator it produced. -/
 
@@ -1013,48 +916,9 @@ public theorem List.mem_of_mem_foldSteps {α β : Type} {a : α} {vs : List β} 
     {p : (α × β) × α} (h : p ∈ List.foldSteps a vs accs) : p.1.2 ∈ vs :=
   (List.of_mem_zip (List.of_mem_zip h).1).2
 
-/-- A property every step preserves holds of where the fold ends up. -/
-public theorem List.foldSteps_induct {α β : Type} {P : α → Prop} :
-    ∀ {a : α} {vs : List β} {accs : List α}, vs.length = accs.length → P a →
-      (∀ p ∈ List.foldSteps a vs accs, P p.1.1 → P p.2) → P (accs.getLastD a)
-  | _, [], [], _, ha, _ => ha
-  | a, x :: vs, b :: accs, hlen, ha, hstep => by
-    rw [List.getLastD_cons]
-    have hb : P b := hstep ((a, x), b) (by simp) ha
-    exact List.foldSteps_induct (by simpa using hlen) hb fun p hp => hstep p (by simp [hp])
-
-/-- Two runs of one fold whose steps are each determined by where they start are the same run. -/
-public theorem List.foldSteps_unique {α β : Type} {R : α → β → α → Prop} :
-    ∀ {a : α} {vs : List β} {accs accs' : List α}, vs.length = accs.length →
-      vs.length = accs'.length →
-      (∀ p ∈ List.foldSteps a vs accs, ∀ c, R p.1.1 p.1.2 c → c = p.2) →
-      (∀ p ∈ List.foldSteps a vs accs', R p.1.1 p.1.2 p.2) → accs = accs'
-  | _, [], [], [], _, _, _, _ => rfl
-  | a, x :: vs, b :: accs, b' :: accs', hlen, hlen', huniq, hrun => by
-    obtain rfl : b' = b := huniq ((a, x), b) (by simp) b' (hrun ((a, x), b') (by simp))
-    rw [List.foldSteps_unique (R := R) (a := b') (vs := vs) (accs := accs) (accs' := accs')
-      (by simpa using hlen) (by simpa using hlen')
-      (fun p hp => huniq p (by simp [hp])) (fun p hp => hrun p (by simp [hp]))]
-
-/-- A run over a prefix of the list agrees with a determined run over the whole list, so the step
-after that prefix starts from where the prefix ended up. -/
-public theorem List.foldSteps_prefix {α β : Type} {R : α → β → α → Prop} {x : β} {post : List β} :
-    ∀ {a : α} {pre : List β} {accs accs' : List α}, (pre ++ x :: post).length = accs.length →
-      pre.length = accs'.length →
-      (∀ p ∈ List.foldSteps a (pre ++ x :: post) accs, ∀ c, R p.1.1 p.1.2 c → c = p.2) →
-      (∀ p ∈ List.foldSteps a pre accs', R p.1.1 p.1.2 p.2) →
-      ∃ c, ((accs'.getLastD a, x), c) ∈ List.foldSteps a (pre ++ x :: post) accs
-  | a, [], c :: accs, [], _, _, _, _ => ⟨c, by simp⟩
-  | a, y :: pre, b :: accs, b' :: accs', hlen, hlen', huniq, hrun => by
-    obtain rfl : b' = b := huniq ((a, y), b) (by simp) b' (hrun ((a, y), b') (by simp))
-    obtain ⟨c, hc⟩ := List.foldSteps_prefix (R := R) (x := x) (post := post) (a := b') (pre := pre)
-      (accs := accs) (accs' := accs') (by simpa using hlen) (by simpa using hlen')
-      (fun p hp => huniq p (by simp [hp])) (fun p hp => hrun p (by simp [hp]))
-    exact ⟨c, by rw [List.getLastD_cons]; exact List.mem_cons_of_mem _ hc⟩
-
 /-! ## The file name of a path
 
-What `Expression.filePathFileName` hands back. -/
+What `FilePath.fileName` hands back. -/
 
 /-- The final component of the POSIX path `s`: what follows its last `/` (all of `s` if there is
 none), or `none` where that is empty, `.` or `..`.  This is `(System.FilePath.mk s).fileName` on
@@ -1065,7 +929,7 @@ POSIX, written out so that it does not depend on the platform's separators. -/
 
 /-! ## Reading an element of a list
 
-What `Expression.listIndex` hands back: the element at a position, or nothing where the list has no
+What `List.get?` (`xs[i]`) hands back: the element at a position, or nothing where the list has no
 element there.
 
 A function rather than a premise for the reason `KeyValues.lookup?` is one — there is nothing about
@@ -1094,7 +958,7 @@ public theorem Value.mem_of_index? {vs : List Value} {i : Int} {v : Value}
   · exact List.mem_of_getElem? h
 
 /-- The element of the array `vs` at `i`, or `none` where `i` is not a position it has: what
-`Expression.arrayIndex` hands back.  `Value.index?` over an `Array`. -/
+`Array.get?` (`a[i]`) hands back.  `Value.index?` over an `Array`. -/
 @[expose] public def Value.arrayIndex? (vs : Array Value) (i : Int) : Option Value :=
   if i < 0 then none else vs[i.toNat]?
 
@@ -1443,7 +1307,13 @@ It costs nothing to establish.  `Expression.fieldsComplete` already asks for thi
 of a `structNew` — a field given twice is one of the things it turns down — and
 `FieldValues.update` rebinds in place (`FieldValues.map_fst_update`), so neither way of building a
 struct value can produce a repeat.  `List.lookup_isSome_of_perm_keys` recovers agreement about what
-a `lookup` answers for where a proof wants it. -/
+a `lookup` answers for where a proof wants it.
+
+That does not help when the *declaration* repeats a name: the permutation then repeats it too, and
+only the first binding is typed.  `TypeDecls.structComparable` turns such structures down as a
+stopgap.  Typing every binding here (e.g. `∀ p ∈ fvs, ∃ t, sd.fields.lookup p.1 = some t ∧
+HasType td p.2 t`, or equivalently rejecting duplicate bindings) would be better in the long run,
+since it removes the mismatch at its source. -/
 | struct {name : String} {sd : StructDecl} {fvs : FieldValues} :
     td.ss.lookup name = some sd →
     (fvs.map Prod.fst).Perm (sd.fields.map Prod.fst) →
@@ -1562,70 +1432,11 @@ the value: the error half is what `Expression.exceptOk` carries an annotation fo
   · rintro ⟨e', t', hv, rfl⟩
     exact .exceptError hv
 
-/-- The elements a mapping over a list produces are all of the type its function returns: every
-element of the result is what the call for the element in that position produced.
-
-One clause where `KeyValues.hasType_map` has two, and it mentions nothing of the list it was given:
-a list is homogeneous once where a hashmap is twice over, and nothing of the original elements'
-type survives into the result — a mapping replaces it, where a mapping over a hashmap carries the
-key type through.
-
-What takes the place of the keys agreeing is the lengths agreeing, which is what makes every element
-of the result one of the pairs the premise speaks for. -/
-public theorem Value.hasType_listMap {td : TypeDecls} {vs vs' : List Value} {t : Ty}
-    (hlen : vs.length = vs'.length) (hvs : ∀ p ∈ vs.zip vs', Value.HasType td p.2 t) :
-    ∀ v ∈ vs', Value.HasType td v t := by
-  induction vs generalizing vs' with
-  | nil =>
-      obtain rfl : vs' = [] := by simpa using hlen.symm
-      simp
-  | cons w vs ih =>
-      cases vs' with
-      | nil => simp
-      | cons w' vs' =>
-          intro v hv
-          rcases List.mem_cons.mp hv with rfl | hv'
-          · exact hvs (w, v) (by simp)
-          · exact ih (by simpa using hlen) (fun p hp => hvs p (by simp [hp])) v hv'
-
-/-- The elements a flat mapping over a list produces are all of the element type of the lists its
-function returns: every element of the result came out of one of those lists.
-
-`Value.hasType_listMap` one layer in, and the one place in the development where a list of lists is
-what a premise speaks for.  A mapping's calls each produced an element, so the pairs are an element
-beside an element; here each produced a *list*, so a pair is an element beside the list it became and
-the premise has to reach into that list to say anything about what ends up in the result.
-
-The lengths still agree — one list produced per element — but that says nothing about how long the
-result is, which is the whole of what flattening costs: a mapping's result is as long as its
-operand, where this one's length is the lengths of the calls' lists added up and no premise here
-mentions it. -/
-public theorem Value.hasType_listFlatMap {td : TypeDecls} {vs : List Value}
-    {vss : List (List Value)} {t : Ty} (hlen : vs.length = vss.length)
-    (hvs : ∀ p ∈ vs.zip vss, ∀ v ∈ p.2, Value.HasType td v t) :
-    ∀ v ∈ vss.flatten, Value.HasType td v t := by
-  induction vs generalizing vss with
-  | nil =>
-      obtain rfl : vss = [] := by simpa using hlen.symm
-      simp
-  | cons w vs ih =>
-      cases vss with
-      | nil => simp
-      | cons ws vss =>
-          intro v hv
-          rw [List.flatten_cons] at hv
-          rcases List.mem_append.mp hv with hv' | hv'
-          · exact hvs (w, ws) (by simp) v hv'
-          · exact ih (by simpa using hlen) (fun p hp => hvs p (by simp [hp])) v hv'
-
 /-- The elements a sort produces are of the type the elements it was given were: every element of
 the result is one of the list's own, carried over into another order.
 
-Shorter than `Value.hasType_listMap` and for the reason the two forms' typing rules differ: a
-mapping's elements are what its calls produced, so the function's result type is what types them,
-while a sort's are the ones it was handed.  The keys the calls produced are what the order was
-decided by and are of no type this says anything about — they come in paired with the elements and
-are dropped on the way out. -/
+The keys the calls produced are what the order was decided by and are of no type this says anything
+about — they come in paired with the elements and are dropped on the way out. -/
 public theorem Value.hasType_sortByKey {td : TypeDecls} {vs ks : List Value} {t : Ty}
     (hvs : ∀ v ∈ vs, Value.HasType td v t) :
     ∀ v ∈ (Value.sortByKey (vs.zip ks)).map Prod.fst, Value.HasType td v t := by
@@ -1633,18 +1444,11 @@ public theorem Value.hasType_sortByKey {td : TypeDecls} {vs ks : List Value} {t 
   obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hv
   exact hvs p.1 (List.of_mem_zip (Value.mem_sortByKey.mp hp)).1
 
-/-- The same of a sort by a comparison, and shorter still: there are no keys paired with the elements
-to be dropped on the way out, so every element of the result is already one of the list's own. -/
-public theorem Value.hasType_sortWith {td : TypeDecls} {cmp : Value → Value → Bool}
-    {vs : List Value} {t : Ty} (hvs : ∀ v ∈ vs, Value.HasType td v t) :
-    ∀ v ∈ Value.sortWith cmp vs, Value.HasType td v t :=
-  fun v hv => hvs v (Value.mem_sortWith.mp hv)
-
 /-- What it takes for a hashmap value to have a type: the type is a hashmap type, and the two halves
 of it are what the keys and the values are held to.
 
 Both are existential, and both stay that way for an empty map — nothing in the value constrains
-either — which is exactly why `Expression.hashmapEmpty` carries two annotations where
+either — which is exactly why `hashmap(k, v)` carries two type arguments where
 `Expression.optionNone` carries one. -/
 @[simp] public theorem Value.hasType_hashmap_iff {td : TypeDecls} {kvs : List (Value × Value)}
     {t : Ty} :
@@ -1657,43 +1461,6 @@ either — which is exactly why `Expression.hashmapEmpty` carries two annotation
     | hashmap hkeys hvals => exact ⟨_, _, hkeys, hvals, rfl⟩
   · rintro ⟨kt, vt, hkeys, hvals, rfl⟩
     exact .hashmap hkeys hvals
-
-/-- The bindings a mapping produces are typed by the map it was given and by the values its function
-returned: every key is one that map bound, and every value is what the function returned for the
-binding in that position.
-
-The two clauses `Value.HasType`'s hashmap case takes, rather than the judgement itself, because that
-is the shape a proof builds one from.  They are two unrelated conditions here as they are there: the
-keys are the map's own — which is what `kvs.map Prod.fst = kvs'.map Prod.fst` says, and it is the
-whole of what carries the map's key type to the new map — while the values are the function's
-results, and nothing relates a key to the value beside it.
-
-The values are reached through the zip, so the binding at a position and the value produced for it
-are a pair the premise already speaks for: the keys agreeing says the two lists are as long as each
-other, which is what makes every binding of the result one such pair. -/
-public theorem KeyValues.hasType_map {td : TypeDecls} {kvs kvs' : KeyValues} {kt vt : Ty}
-    (hkeys : kvs.map Prod.fst = kvs'.map Prod.fst) (hk : ∀ p ∈ kvs, Value.HasType td p.1 kt)
-    (hv : ∀ p ∈ kvs.zip kvs', Value.HasType td p.2.2 vt) :
-    (∀ p ∈ kvs', Value.HasType td p.1 kt) ∧ ∀ p ∈ kvs', Value.HasType td p.2 vt := by
-  induction kvs generalizing kvs' with
-  | nil =>
-      obtain rfl : kvs' = [] := by simpa using hkeys.symm
-      simp
-  | cons q kvs ih =>
-      cases kvs' with
-      | nil => simp
-      | cons q' kvs' =>
-          simp only [List.map_cons, List.cons.injEq] at hkeys
-          obtain ⟨hkey, hkeys'⟩ := hkeys
-          obtain ⟨ihk, ihv⟩ := ih hkeys' (fun p hp => hk p (List.mem_cons_of_mem _ hp))
-            fun p hp => hv p (by simp [hp])
-          refine ⟨fun p hp => ?_, fun p hp => ?_⟩
-          · rcases List.mem_cons.mp hp with rfl | hp'
-            · exact hkey ▸ hk q (List.mem_cons_self ..)
-            · exact ihk p hp'
-          · rcases List.mem_cons.mp hp with rfl | hp'
-            · exact hv (q, p) (by simp)
-            · exact ihv p hp'
 
 /-- What it takes for a tuple value to have a type: the type is a tuple type of as many types as the
 value has values, each of which the value in that position has.
@@ -1792,7 +1559,7 @@ since a base type is carried by exactly one constructor. -/
 
 The same direction as those above — the type is given and the value's shape is the unknown — for
 the one compound type whose bindings a reader of the value need not be told anything about: what a
-proof building an `Eval.EHashmapGet` needs of the map is the `KeyValues` the rule matches on, and
+proof building an `Eval.hashmapGet_intro` needs of the map is the `KeyValues` the rule matches on, and
 the types its keys and values stand at are `Value.hasType_hashmap_iff`'s business rather than this
 read's.  An `∃` rather than an `iff` for that reason: the converse would have to produce those
 types, which is the clause this deliberately drops. -/
@@ -2133,7 +1900,7 @@ negates one of these: `¬v.IsBool` is what leaves a conditional stuck on a condi
 `EIteTrue` nor `EIteFalse` accepts. -/
 
 /-- `v` is a `bool`: what a conditional asks of its condition, `boolAnd` and `boolOr` of their
-operands, `listSortBy` of what its comparison answered, and `listFilter` and `listFindIndex` of what
+operands, `List.sortBy` of what its comparison answered, and `listFilter` and `listFindIndex` of what
 their predicates answered. -/
 @[expose] public def Value.IsBool (v : Value) : Prop := ∃ b, v = .bool b
 
@@ -2476,6 +2243,175 @@ public theorem KeyValues.erase?_of_comparable {td : TypeDecls} {kt : Ty} (hK : V
     cases b with
     | true => exact ⟨r, by simp [KeyValues.erase?, hb, hr]⟩
     | false => exact ⟨(a, w) :: r, by simp [KeyValues.erase?, hb, hr]⟩
+
+/-- Two lists compare wherever the pairs at their common positions do: those are all
+`Value.beqList?` looks at before one runs out. -/
+public theorem Value.beqList?_isSome : ∀ {as bs : List Value},
+    (∀ p ∈ as.zip bs, (Value.beq? p.1 p.2).isSome) → (Value.beqList? as bs).isSome
+  | [], [], _ | [], _ :: _, _ | _ :: _, [], _ => by simp [Value.beqList?]
+  | a :: as, b :: bs, h => by
+    obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (h (a, b) (by simp))
+    obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp
+      (Value.beqList?_isSome (as := as) (bs := bs) fun p hp => h p (by simp [hp]))
+    simp [Value.beqList?, hx, hy]
+
+/-- A pair at a common position of two lists typed position by position by `ts` is typed alike. -/
+private theorem Value.zip_zip_mem {α β γ : Type} :
+    ∀ {as : List α} {bs : List β} {ts : List γ}, as.length = ts.length → bs.length = ts.length →
+      ∀ p ∈ as.zip bs, ∃ t, (p.1, t) ∈ as.zip ts ∧ (p.2, t) ∈ bs.zip ts ∧ t ∈ ts
+  | [], _, _, _, _, _, hp | _ :: _, [], _, _, _, _, hp => by simp at hp
+  | _ :: _, _ :: _, [], h, _, _, _ => by simp at h
+  | a :: as, b :: bs, t :: ts, h₁, h₂, p, hp => by
+    rcases List.mem_cons.mp hp with rfl | hp
+    · exact ⟨t, by simp, by simp, by simp⟩
+    · obtain ⟨u, hu₁, hu₂, hu⟩ :=
+        Value.zip_zip_mem (by simpa using h₁) (by simpa using h₂) p hp
+      exact ⟨u, by simp [hu₁], by simp [hu₂], by simp [hu]⟩
+
+/-- The induction behind `Value.beq?_isSome_of_comparable`, over a type the walk accepts at every
+budget, which is what survives entering a declaration. -/
+private theorem Value.beq?_isSome_of_comparableWith {td : TypeDecls}
+    {v : Value} {t : Ty} (hv : v.HasType td t) :
+    (∀ n, Ty.comparableWith (td.structComparable n) (td.indComparable n) t = true) →
+      ∀ w, w.HasType td t → (Value.beq? v w).isSome := by
+  induction hv with
+  | bool | int | string => intro _ w hw; cases hw; simp [Value.beq?]
+  | list _ ih =>
+    intro hc w hw
+    obtain ⟨ws, rfl, hall⟩ := Value.eq_list_of_hasType hw
+    simpa [Value.beq?] using Value.beqList?_isSome fun p hp =>
+      ih p.1 (List.of_mem_zip hp).1 hc p.2 (hall p.2 (List.of_mem_zip hp).2)
+  | @array vs _ _ ih =>
+    intro hc w hw
+    obtain ⟨ws, rfl, hall⟩ := Value.eq_array_of_hasType hw
+    obtain ⟨vs⟩ := vs
+    obtain ⟨ws⟩ := ws
+    simpa [Value.beq?] using Value.beqList?_isSome fun p hp =>
+      ih p.1 (List.of_mem_zip hp).1 hc p.2 (hall p.2 (List.of_mem_zip hp).2)
+  | hashmap | closure => intro hc; simp [Ty.comparableWith] at hc
+  | @tuple vs ts hlen _ ih =>
+    intro hc w hw
+    cases hw with
+    | tuple hlen' hall' =>
+      simpa [Value.beq?] using Value.beqList?_isSome fun p hp => by
+        obtain ⟨u, hu₁, hu₂, hu⟩ := Value.zip_zip_mem hlen hlen' p hp
+        refine ih (p.1, u) hu₁ (fun n => ?_) p.2 (hall' _ hu₂)
+        have := hc n
+        simp only [Ty.comparableWith, Ty.comparableWithList_eq_all, List.all_eq_true] at this
+        exact this u hu
+  | optionNone => intro _ w hw; cases hw <;> simp [Value.beq?]
+  | optionSome _ ih =>
+    intro hc w hw
+    cases hw with
+    | optionNone => simp [Value.beq?]
+    | optionSome hw' => simpa [Value.beq?] using ih hc _ hw'
+  | exceptOk _ ih =>
+    intro hc w hw
+    cases hw with
+    | exceptOk hw' =>
+      simpa [Value.beq?] using ih (fun n => by
+        have := hc n
+        simp only [Ty.comparableWith, Bool.and_eq_true] at this
+        exact this.2) _ hw'
+    | exceptError => simp [Value.beq?]
+  | exceptError _ ih =>
+    intro hc w hw
+    cases hw with
+    | exceptOk => simp [Value.beq?]
+    | exceptError hw' =>
+      simpa [Value.beq?] using ih (fun n => by
+        have := hc n
+        simp only [Ty.comparableWith, Bool.and_eq_true] at this
+        exact this.1) _ hw'
+  | @struct name sd fas hsd hna _ ih =>
+    intro hc w hw
+    have hfc : ∀ n, (sd.fields.map Prod.fst).Nodup ∧ ∀ p ∈ sd.fields,
+        Ty.comparableWith (td.structComparable n) (td.indComparable n) p.2 = true := by
+      intro n
+      have := hc (n + 1)
+      simp only [Ty.comparableWith, TypeDecls.structComparable_succ, hsd, Option.map_some,
+        Option.getD_some, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at this
+      exact this
+    obtain ⟨fbs, rfl⟩ := Value.eq_struct_of_hasType hw
+    obtain ⟨sd', hsd', hnb, htb, -⟩ := Value.hasType_struct_iff.mp hw
+    obtain rfl : sd' = sd := Option.some.inj (hsd'.symm.trans hsd)
+    have hnodup := (hfc 0).1
+    have hnda : (fas.map Prod.fst).Nodup := hna.nodup_iff.mpr hnodup
+    have hndb : (fbs.map Prod.fst).Nodup := hnb.nodup_iff.mpr hnodup
+    have hx := Value.beqFields?_isSome hnda (hna.trans hnb.symm) fun f a b ha' hb' => by
+      have hfm : f ∈ sd'.fields.map Prod.fst := hna.subset (List.mem_map_of_mem (f := Prod.fst) ha')
+      obtain ⟨⟨g, u⟩, hgu, rfl⟩ := List.mem_map.mp hfm
+      have hu := List.lookup_of_mem_nodup hnodup hgu
+      exact Option.isSome_iff_exists.mp (ih g u a hu (List.lookup_of_mem_nodup hnda ha')
+        (fun n => (hfc n).2 _ hgu) b (htb g u b hu (List.lookup_of_mem_nodup hndb hb')))
+    obtain ⟨x, hx⟩ := hx
+    simp [Value.beq?, hx]
+  | @ind name d c ts vs hd hc' hlen _ ih =>
+    intro hc w hw
+    cases hw with
+    | @ind _ d' c' ts' ws hd' hc'' hlen' hall' =>
+      obtain rfl : d' = d := Option.some.inj (hd'.symm.trans hd)
+      by_cases hcc : c = c'
+      · subst hcc
+        obtain rfl : ts' = ts := Option.some.inj (hc''.symm.trans hc')
+        have hx := Value.beqList?_isSome fun p hp => by
+          obtain ⟨u, hu₁, hu₂, hu⟩ := Value.zip_zip_mem hlen hlen' p hp
+          refine ih (p.1, u) hu₁ (fun n => ?_) p.2 (hall' _ hu₂)
+          have := hc (n + 1)
+          simp only [Ty.comparableWith, TypeDecls.indComparable_succ, hd, Option.map_some,
+            Option.getD_some, List.all_eq_true] at this
+          exact this (c, ts') (List.mem_of_lookup hc') u hu
+        simpa [Value.beq?] using hx
+      · simp [Value.beq?, hcc]
+
+/-- Any two values of one `Ty.comparable` type have an answer from `Value.beq?`.
+
+`Value.HasType` constrains only the first binding of a repeated field name, so a second one may hold
+a closure; `TypeDecls.structComparable` turns such structures down, which is what this relies on. -/
+public theorem Value.beq?_isSome_of_comparable {td : TypeDecls}
+    {v w : Value} {t : Ty} (hv : v.HasType td t) (hw : w.HasType td t)
+    (ht : Ty.comparable td t = true) : (Value.beq? v w).isSome :=
+  Value.beq?_isSome_of_comparableWith hv (Ty.comparableWith_of_comparable ht) w hw
+
+/-- The same in the form `KeyValues.lookup?_of_comparable` and `KeyValues.erase?_of_comparable`
+take. -/
+public theorem Value.comparable_of_comparable {td : TypeDecls}
+    {t : Ty} (ht : Ty.comparable td t = true) : Value.Comparable td t := fun _ _ hv hw =>
+  Option.isSome_iff_exists.mp (Value.beq?_isSome_of_comparable hv hw ht)
+
+/-- Two lists compare lexicographically wherever the pairs at their common positions do. -/
+public theorem Value.cmpList?_isSome : ∀ {as bs : List Value},
+    (∀ p ∈ as.zip bs, (Value.cmp? p.1 p.2).isSome) → (Value.cmpList? as bs).isSome
+  | [], [], _ | [], _ :: _, _ | _ :: _, [], _ => by simp [Value.cmpList?]
+  | a :: as, b :: bs, h => by
+    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp (h (a, b) (by simp))
+    have ih := Value.cmpList?_isSome (as := as) (bs := bs) fun p hp => h p (by simp [hp])
+    rw [Value.cmpList?, ho]
+    cases o <;> simp [ih]
+
+/-- Any two values of one `Ty.orderable` type have an answer from `Value.cmp?`. -/
+public theorem Value.cmp?_isSome_of_orderable {td : TypeDecls} {v w : Value} {t : Ty}
+    (hv : v.HasType td t) (hw : w.HasType td t) (ht : Ty.orderable t = true) :
+    (Value.cmp? v w).isSome := by
+  induction hv generalizing w with
+  | int | string => cases hw; simp [Value.cmp?]
+  | bool | array | hashmap | exceptOk | exceptError | closure | struct | ind => simp at ht
+  | list _ ih =>
+    obtain ⟨ws, rfl, hall⟩ := Value.eq_list_of_hasType hw
+    simpa [Value.cmp?] using Value.cmpList?_isSome fun p hp =>
+      ih p.1 (List.of_mem_zip hp).1 (hall p.2 (List.of_mem_zip hp).2) ht
+  | tuple hlen _ ih =>
+    cases hw with
+    | tuple hlen' hall' =>
+      simpa [Value.cmp?] using Value.cmpList?_isSome fun p hp => by
+        obtain ⟨u, hu₁, hu₂, hu⟩ := Value.zip_zip_mem hlen hlen' p hp
+        simp only [Ty.orderable_tuple, List.all_eq_true] at ht
+        exact ih (p.1, u) hu₁ (hall' _ hu₂) (ht u hu)
+  | optionNone => cases hw <;> simp [Value.cmp?]
+  | optionSome _ ih =>
+    cases hw with
+    | optionNone => simp [Value.cmp?]
+    | optionSome hw' => simpa [Value.cmp?] using ih hw' ht
 
 /-- An update of a well-typed struct value at declared fields of their declared types is well typed. -/
 public theorem Value.hasType_struct_update {td : TypeDecls} {name : String} {sd : StructDecl}

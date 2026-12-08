@@ -23,18 +23,12 @@ where
   | .varRef x => if !locals.contains x && globals.contains x then [x] else []
   | .lam ps b => go (ps.map (·.1) ++ locals) b
   | .app f as => go locals f ++ as.flatMap (go locals)
-  | .boolLit _ | .intLit _ | .stringLit _ | .optionNone _ | .lnil _ | .hashmapEmpty .. |
-    .unreachable .. => []
+  | .boolLit _ | .intLit _ | .stringLit _ | .optionNone _ | .lnil _ | .unreachable .. => []
   | .ite c a b => go locals c ++ go locals a ++ go locals b
   | .boolAnd a b | .boolOr a b | .equals a b | .lt a b | .le a b | .plus a b | .minus a b |
-    .min a b | .max a b | .lcons a b | .listIndex a b | .listFilter a b | .listMap a b |
-    .listFlatMap a b | .listFindIndex a b | .listSortOn a b | .listSortBy a b | .hashmapGet a b |
-    .hashmapMap a b | .arrayIndex a b => go locals a ++ go locals b
-  | .boolNot a | .stringLength a | .optionSome a | .exceptOk _ a | .exceptError _ a |
-    .listLength a | .listReverse a | .hashmapToList a | .structGet a _ | .tupleGet a _ |
-    .arrayToList a | .arrayFromList a | .filePathFileName a =>
+    .lcons a b => go locals a ++ go locals b
+  | .boolNot a | .optionSome a | .exceptOk _ a | .exceptError _ a | .structGet a _ | .tupleGet a _ =>
     go locals a
-  | .hashmapPut m k v | .listFoldl m k v => go locals m ++ go locals k ++ go locals v
   | .let_ y v b => go locals v ++ go (y :: locals) b
   | .structNew _ fes => fes.flatMap (go locals ·.2)
   | .structUpdate s fes => go locals s ++ fes.flatMap (go locals ·.2)
@@ -44,6 +38,7 @@ where
   | .optionMatch s n y b => go locals s ++ go locals n ++ go (y :: locals) b
   | .exceptMatch s y eb z ob => go locals s ++ go (y :: locals) eb ++ go (z :: locals) ob
   | .listMatch s n h t b => go locals s ++ go locals n ++ go (h :: t :: locals) b
+  | .prim _ _ as => as.flatMap (go locals)
 
 /-- Each function of `p` with the functions it refers to, in program order. -/
 def callGraph (p : Program) : List (String × List String) :=

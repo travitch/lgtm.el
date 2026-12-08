@@ -115,7 +115,7 @@ strings and integers agrees with `Value.beq?`.
    automatically.
 2. Syntax `@[lgtm, public_api] def | structure | inductive ...`, spelled like `@[lgtm, forward]`
    (`"@[" &"lgtm" ", " &"public_api" "] "`, because `@[lgtm]` is a single token).  Turn the bodies of
-   the three existing `elab_rules` into `meta def`s taking `isPublic`, shared by both spellings.  The
+   the existing `elab_rules` into `meta def`s taking `isPublic`, shared by both spellings.  The
    generated literal sets `isPublic := true`.  `private` (Lean visibility) is orthogonal.
 3. Mark `cancelCommentCreation` and `completeCommentWithContent`.  Types are *not* public unless
    marked; `lgtm.el` today uses `lgtm--state-...` accessors, which stay valid.
@@ -137,7 +137,7 @@ strings and integers agrees with `Value.beq?`.
     renamed.
   - An injectivity check per namespace (globals plus tags; fields within a struct; locals within a
     scope) makes extraction fail when two IR names collide.  As implemented, the top level is
-    three elisp namespaces checked separately, prelude names included: functions (functions,
+    split into elisp namespaces checked separately, prelude names included: functions (functions,
     struct constructors, predicates and accessors), variables (constants, `cl-struct-*-tags`) and
     symbols used as data (constructor and except tags, struct type names).  One combined namespace
     rejects the model: the accessor of `Comment.ref` and the struct `CommentRef` are both
@@ -328,7 +328,7 @@ struct fields and constructor arguments.  The escape rule does not follow a clos
 `ExtractOptions.checkGuarantees := false` turns them off for the test driver (never for `lake exe
 extract`).
 
-**Coverage, as revised.**  Calls within a function's own SCC (self-calls included) are ignored, and
+**Coverage, as implemented.**  Calls within a function's own SCC (self-calls included) are ignored, and
 an SCC is judged as a unit.  Its *entries* are its callers outside it and its members that are
 roots.  `f` is covered if it has both theorems, or it is not a root and its SCC has at least one
 entry and every entry is covered.  SCCs are visited callers first, which is the least fixpoint over
@@ -336,7 +336,7 @@ the condensation, so a group with no covered entry cannot justify itself.  Sound
 members happens inside an evaluation that entered the SCC through an entry, and a covered entry's
 evaluation produces a value.  The checks only see the functions reachable from the roots (§4.4).
 
-With this, the model passes (`lake exe extract` succeeds).  The eight functions with `unreachable`
+With this, the model passes (`lake exe extract` succeeds).  The functions with `unreachable`
 and no covered callers (`CommentThreads.asAlist`, `rootComments`, `nextThread`, `linkReplies`, ...)
 are not reachable from the public functions, so they are not extracted.  The only reachable function
 containing `unreachable` is `CommentThreads.addComment`, which is guarded.

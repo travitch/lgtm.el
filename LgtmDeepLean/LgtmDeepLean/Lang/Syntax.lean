@@ -459,7 +459,7 @@ under `List.filter`, a key apiece under `List.sortOn`, and the comparison itself
 A call is what each of them is written as rather than what each of them *is*: no form of the grammar
 is any of them — the call above is the form and the name is what says which operation it is — so
 how many operands each takes is nothing the parser imposes, and a list's mapping is
-`Expression.listMap` however a hashmap's is written.  Being written as a call means they bind as
+`Expression.prim (.builtin .listMap)` however a hashmap's is written.  Being written as a call means they bind as
 tightly as one and nest as one: `List.length(xs) + 1`, `List.map(List.reverse(xs), f)` and
 `x :: List.sortOn(xs, f)` need no parentheses, and an operand that is a whole function needs none
 either, since a comma or the closing parenthesis is what ends it:
@@ -642,7 +642,7 @@ syntax :max &"hashmap" "(" lgtmTy ", " lgtmTy ")" : lgtmExpr
 
 /-- `m[k]` is what `k` is bound to in `m`, and `xs[i]` the element of `xs` at the position `i`.
 
-One form over several readings — `hashmapGet`, `listIndex` and `arrayIndex` — told apart by the type
+One form over several readings — the builtins `Map.get?`, `List.get?` and `Array.get?` — told apart by the type
 inferred for what is indexed: a `list` or an `array` is an index and anything else a lookup.  Each
 produces an `option`, of the map's value type or of the sequence's element type, so neither a key the map does not bind nor a
 position the list has no element at is an error, and
@@ -685,13 +685,14 @@ There is no form of the grammar for any of them, which is what it costs for them
 calls: `List.map(xs, f)` is the call form above over the dotted identifier `List.map`, since a
 keyword that is spelled as an identifier is one the identifier wins — so these names are told
 from a call of anything else where a name is read rather than where one is parsed, in
-`namedOpOf?` and the call's case of `elabLgtmExprCore`.  What that costs in turn is those names as
+`Builtin.ofName?` and the call's case of `elabLgtmExprCore`.  What that costs in turn is those names as
 *callees*: `List.map(xs, f)` is the mapping whatever is declared, and a declaration named `List.map`
 is reachable only as `var "List.map"(xs, f)`.
 
 What the operations are *not* is functions.  Nothing binds `List.map`, it has no `Ty`, and
-`List.map(xs, f)` is an `Expression.listMap` rather than an `Expression.app` of anything: they are
-forms of the language and only their spelling is a library's.
+`List.map(xs, f)` is an `Expression.prim` of the builtin of that name (`Builtin.ofName?`) rather than
+an `Expression.app` of anything: they are operations of the language and only their spelling is a
+library's.
 
 `List.reverse(xs)` is the elements of `xs` in the opposite order.  What comes back is a list of the
 same type and the same length — the one list operation that asks nothing of any type beyond its
@@ -812,7 +813,7 @@ apart.
 `min` and `max` are ordinary DSL variable names.  There is no form of the grammar for either of
 the two, for the reason there is none for the list operations: `Comparable.min(a, b)` is the call
 form above over the dotted identifier `Comparable.min`, so the two names are told from a call of
-anything else where a name is read rather than where one is parsed, in `namedOpOf?` and the call's
+anything else where a name is read rather than where one is parsed, in `Builtin.ofName?` and the call's
 case of `elabLgtmExprCore`.  What that costs is a *call* of a declaration named `Comparable.min`,
 which `var "Comparable.min"(a, b)` is the escape hatch for; `Comparable.min` with nothing after it
 is the field `min` read off a variable `Comparable`.
@@ -1148,40 +1149,6 @@ private meta def checkCallArity (ref : Syntax) (f : Expression) (arity : Nat) : 
     reportAt ref
       s!"'{name}' takes {d.parameters.length} argument(s), but {arity} are given here"
 
-/-- The operation for the given `name` (if any).  This covers the operations that are function-like. -/
-private meta def namedOpOf? (name : String) :
-    Option ((Expression → Expression) ⊕ (Expression → Expression → Expression) ⊕
-      (Expression → Expression → Expression → Expression)) :=
-  match name with
-  | "List.reverse" => some (.inl .listReverse)
-  | "List.length" => some (.inl .listLength)
-  | "List.map" => some (.inr (.inl .listMap))
-  | "List.flatMap" => some (.inr (.inl .listFlatMap))
-  | "List.filter" => some (.inr (.inl .listFilter))
-  | "List.findIndex" => some (.inr (.inl .listFindIndex))
-  | "List.sortOn" => some (.inr (.inl .listSortOn))
-  | "List.sortBy" => some (.inr (.inl .listSortBy))
-  | "List.foldl" => some (.inr (.inr .listFoldl))
-  | "Map.insert" => some (.inr (.inr .hashmapPut))
-  | "Map.map" => some (.inr (.inl .hashmapMap))
-  | "Map.toList" => some (.inl .hashmapToList)
-  | "Array.toList" => some (.inl .arrayToList)
-  | "Array.fromList" => some (.inl .arrayFromList)
-  | "Comparable.min" => some (.inr (.inl .min))
-  | "Comparable.max" => some (.inr (.inl .max))
-  | "String.length" => some (.inl .stringLength)
-  | "FilePath.fileName" => some (.inl .filePathFileName)
-  | _ => none
-
-/-- How many operands the operation `op` takes, for the report when a call of one is given another
-number. -/
-private meta def namedOpArity :
-    (Expression → Expression) ⊕ (Expression → Expression → Expression) ⊕
-      (Expression → Expression → Expression → Expression) → Nat
-  | .inl _ => 1
-  | .inr (.inl _) => 2
-  | .inr (.inr _) => 3
-
 /-- Record on the name that binds it the type a binder stands at.
 
 The expressions of a declaration are recorded by `addNodeTyInfo`, which has nothing to say about a
@@ -1280,20 +1247,18 @@ meta partial def elabLgtmExprCore (ctx : Context) (stx : TSyntax `lgtmExpr) :
       -- hashmap and `int` operations are calls as far as the parser is concerned, over names it
       -- reads as identifiers, so which of the two a call is is settled here and by the name alone.
       if let `(lgtmExpr| $n:ident) := f then
-        if let some op := namedOpOf? n.getId.toString then
-          match op, args.getElems with
-          | .inl mk, #[l] => return mk (← elabLgtmExpr ctx l)
-          | .inr (.inl mk), #[l, g] => return mk (← elabLgtmExpr ctx l) (← elabLgtmExpr ctx g)
-          | .inr (.inr mk), #[l, g, h] =>
-              return mk (← elabLgtmExpr ctx l) (← elabLgtmExpr ctx g) (← elabLgtmExpr ctx h)
-          | op, as =>
-              -- Reported rather than thrown, the way every other count a form imposes is, so that
-              -- the two passes over a declaration describe it once.  What is built is the call the
-              -- form was written as, which is what nothing else could read it as and is not type
-              -- checked, since reporting is what stops that.
-              reportAt stx
-                s!"'{n.getId}' takes {namedOpArity op} argument(s), but {as.size} are given here"
-              return .app (.varRef n.getId.toString) (← elabList as)
+        -- A builtin primitive is looked up by its surface name, and takes as many operands as its
+        -- scheme has parameters.
+        if let some b := Builtin.ofName? n.getId.toString then
+          let as := args.getElems
+          let arity := b.sig.scheme.params.length
+          if as.size == arity then
+            return .prim (.builtin b) [] (← elabList as)
+          -- Reported rather than thrown, the way every other count a form imposes is, so that the
+          -- two passes over a declaration describe it once.  What is built is the call the form was
+          -- written as, which is not type checked, since reporting is what stops that.
+          reportAt stx s!"'{n.getId}' takes {arity} argument(s), but {as.size} are given here"
+          return .app (.varRef n.getId.toString) (← elabList as)
       let f' ← elabLgtmExpr ctx f
       let as ← elabList args.getElems
       checkCallArity stx f' as.length
@@ -1342,7 +1307,8 @@ meta partial def elabLgtmExprCore (ctx : Context) (stx : TSyntax `lgtmExpr) :
       let as ← elabList args
       checkCtorArity c ty.getString c.getString as.length
       return .indNew ty.getString c.getString as
-  | `(lgtmExpr| hashmap($k, $v)) => return .hashmapEmpty (← elabLgtmTy k) (← elabLgtmTy v)
+  | `(lgtmExpr| hashmap($k, $v)) =>
+      return .prim (.builtin .hashmapEmpty) [← elabLgtmTy k, ← elabLgtmTy v] []
   | `(lgtmExpr| $m[$k]) => do
       -- One form over several readings, told apart by the type inferred for what is indexed: a list
       -- or an array is an index and anything else a lookup.  An operand with no type is a lookup
@@ -1350,9 +1316,9 @@ meta partial def elabLgtmExprCore (ctx : Context) (stx : TSyntax `lgtmExpr) :
       let m ← elabLgtmExpr ctx m
       let k ← elabLgtmExpr ctx k
       match ← inferredTy ctx m with
-      | .list _ => return .listIndex m k
-      | .array _ => return .arrayIndex m k
-      | _ => return .hashmapGet m k
+      | .list _ => return .prim (.builtin .listIndex) [] [m, k]
+      | .array _ => return .prim (.builtin .arrayIndex) [] [m, k]
+      | _ => return .prim (.builtin .hashmapGet) [] [m, k]
   | `(lgtmExpr| tuple($es,*)) => return .tupleNew (← elabList es.getElems)
   | `(lgtmExpr| $e.$i:num) => return .tupleGet (← elabLgtmExpr ctx e) i.getNat
   | `(lgtmExpr| some($e)) => return .optionSome (← elabLgtmExpr ctx e)

@@ -117,11 +117,13 @@ partial def _root_.Value.toLit (td : TypeDecls) : Ty → Value → Except String
   | .except e a, .except (.ok v) => do return .exceptOk e (← Value.toLit td a v)
   | .except e a, .except (.error v) => do return .exceptError a (← Value.toLit td e v)
   | .list t, .list vs => vs.foldrM (fun v acc => do return .lcons (← Value.toLit td t v) acc) (.lnil t)
-  | .array t, .array vs => do return .arrayFromList (← Value.toLit td (.list t) (.list vs.toList))
+  | .array t, .array vs => do
+    return .prim (.builtin .arrayFromList) [] [← Value.toLit td (.list t) (.list vs.toList)]
   | .hashmap kt vt, .hashmap kvs =>
     -- Put oldest first: a put conses its binding on the front.
     kvs.reverse.foldlM (fun m (k, v) => do
-      return .hashmapPut m (← Value.toLit td kt k) (← Value.toLit td vt v)) (.hashmapEmpty kt vt)
+      return .prim (.builtin .hashmapPut) [] [m, ← Value.toLit td kt k, ← Value.toLit td vt v])
+      (.prim (.builtin .hashmapEmpty) [kt, vt] [])
   | .tuple ts, .tuple vs =>
     if ts.length != vs.length then .error "tuple of the wrong length"
     else do return .tupleNew (← (ts.zip vs).mapM fun (t, v) => Value.toLit td t v)

@@ -5,6 +5,7 @@ public import LgtmDeepLean.Extract.Names
 public import LgtmDeepLean.Extract.Options
 public import LgtmDeepLean.Extract.Repr
 public import LgtmDeepLean.Extract.SExpr
+public import LgtmDeepLean.Extract.Stdlib
 
 /-! # Translating expressions to elisp
 
@@ -39,12 +40,6 @@ def fresh : ExtractM String :=
 def liftExcept {α : Type} (r : Except String α) : ExtractM α :=
   StateT.lift r
 
-/-- `"'s"`, a quoted symbol. -/
-def quoted (s : String) : SExpr := .atom ("'" ++ s)
-
-/-- `"#'s"`, a function reference. -/
-def fnRef (s : String) : SExpr := .atom ("#'" ++ s)
-
 /-- `(KW BINDS BODY)` for `let` or `let*`, one binding per line. -/
 def letForm (kw : String) (binds : List SExpr) (body : SExpr) : SExpr :=
   let bl := match binds with
@@ -77,18 +72,12 @@ def unusedName (x : String) : String :=
 partial def _root_.Expression.mentions (x : String) : Expression → Bool
   | .lam ps b => !(ps.any (·.1 == x)) && b.mentions x
   | .app f as => f.mentions x || as.any (·.mentions x)
-  | .boolLit _ | .intLit _ | .stringLit _ | .optionNone _ | .lnil _ | .hashmapEmpty .. |
-    .unreachable .. => false
+  | .boolLit _ | .intLit _ | .stringLit _ | .optionNone _ | .lnil _ | .unreachable .. => false
   | .ite c a b => c.mentions x || a.mentions x || b.mentions x
   | .boolAnd a b | .boolOr a b | .equals a b | .lt a b | .le a b | .plus a b | .minus a b |
-    .min a b | .max a b | .lcons a b | .listIndex a b | .listFilter a b | .listMap a b |
-    .listFlatMap a b | .listFindIndex a b | .listSortOn a b | .listSortBy a b | .hashmapGet a b |
-    .hashmapMap a b | .arrayIndex a b => a.mentions x || b.mentions x
-  | .boolNot a | .stringLength a | .optionSome a | .exceptOk _ a | .exceptError _ a |
-    .listLength a | .listReverse a | .hashmapToList a | .structGet a _ | .tupleGet a _ |
-    .arrayToList a | .arrayFromList a | .filePathFileName a =>
+    .lcons a b => a.mentions x || b.mentions x
+  | .boolNot a | .optionSome a | .exceptOk _ a | .exceptError _ a | .structGet a _ | .tupleGet a _ =>
     a.mentions x
-  | .hashmapPut m k v | .listFoldl m k v => m.mentions x || k.mentions x || v.mentions x
   | .let_ y e b => e.mentions x || (y != x && b.mentions x)
   | .varRef y => y == x
   | .structNew _ fes => fes.any (·.2.mentions x)
@@ -100,22 +89,19 @@ partial def _root_.Expression.mentions (x : String) : Expression → Bool
   | .exceptMatch s y eb z ob =>
     s.mentions x || (y != x && eb.mentions x) || (z != x && ob.mentions x)
   | .listMatch s n h t b => s.mentions x || n.mentions x || (h != x && t != x && b.mentions x)
+  | .prim _ _ as => as.any (·.mentions x)
 
 /-- Every name an expression binds, anywhere in it. -/
 partial def _root_.Expression.binders : Expression → List String
   | .lam ps b => ps.map (·.1) ++ b.binders
   | .app f as => f.binders ++ as.flatMap (·.binders)
-  | .boolLit _ | .intLit _ | .stringLit _ | .optionNone _ | .lnil _ | .hashmapEmpty .. |
-    .unreachable .. | .varRef _ => []
+  | .boolLit _ | .intLit _ | .stringLit _ | .optionNone _ | .lnil _ | .unreachable .. |
+    .varRef _ => []
   | .ite c a b => c.binders ++ a.binders ++ b.binders
   | .boolAnd a b | .boolOr a b | .equals a b | .lt a b | .le a b | .plus a b | .minus a b |
-    .min a b | .max a b | .lcons a b | .listIndex a b | .listFilter a b | .listMap a b |
-    .listFlatMap a b | .listFindIndex a b | .listSortOn a b | .listSortBy a b | .hashmapGet a b |
-    .hashmapMap a b | .arrayIndex a b => a.binders ++ b.binders
-  | .boolNot a | .stringLength a | .optionSome a | .exceptOk _ a | .exceptError _ a |
-    .listLength a | .listReverse a | .hashmapToList a | .structGet a _ | .tupleGet a _ |
-    .arrayToList a | .arrayFromList a | .filePathFileName a => a.binders
-  | .hashmapPut m k v | .listFoldl m k v => m.binders ++ k.binders ++ v.binders
+    .lcons a b => a.binders ++ b.binders
+  | .boolNot a | .optionSome a | .exceptOk _ a | .exceptError _ a | .structGet a _ | .tupleGet a _ =>
+    a.binders
   | .let_ y e b => y :: e.binders ++ b.binders
   | .structNew _ fes => fes.flatMap (·.2.binders)
   | .structUpdate e fes => e.binders ++ fes.flatMap (·.2.binders)
@@ -125,6 +111,7 @@ partial def _root_.Expression.binders : Expression → List String
   | .optionMatch s n y b => s.binders ++ n.binders ++ y :: b.binders
   | .exceptMatch s y eb z ob => s.binders ++ y :: eb.binders ++ z :: ob.binders
   | .listMatch s n h t b => s.binders ++ n.binders ++ h :: t :: b.binders
+  | .prim _ _ as => as.flatMap (·.binders)
 
 def _root_.Expression.isUnreachable : Expression → Bool
   | .unreachable .. => true
@@ -156,8 +143,8 @@ def binderNames (xs : List String) (body : Expression) : ExtractM (List String) 
 receives one form per operand in the same order.  `order` lists the operands in the order the
 elisp form `build` makes evaluates them.  If that would evaluate the non-atomic operands in another
 order, or not exactly once each, they are bound first with `let*` in evaluation order. -/
-def sequenced (ops : List (SExpr × Bool)) (order : List Nat) (build : List SExpr → SExpr) :
-    ExtractM SExpr := do
+def sequencedM (ops : List (SExpr × Bool)) (order : List Nat)
+    (build : List SExpr → ExtractM SExpr) : ExtractM SExpr := do
   let nonAtomic := (List.range ops.length).filter fun i => !(ops[i]?.map (·.2)).getD true
   -- A local that `build` drops would be an unused variable to the byte-compiler.
   let dropped := ((List.range ops.length).zip ops).filterMap fun (i, (s, atomic)) =>
@@ -169,7 +156,7 @@ def sequenced (ops : List (SExpr × Bool)) (order : List Nat) (build : List SExp
   let use (b : SExpr) : SExpr :=
     if dropped.isEmpty then b else .list [.atom "progn", .list (.atom "ignore" :: dropped), b]
   if order.filter nonAtomic.contains == nonAtomic then
-    return use (build (ops.map (·.1)))
+    return use (← build (ops.map (·.1)))
   let mut binds := #[]
   let mut forms := #[]
   for (i, (s, atomic)) in (List.range ops.length).zip ops do
@@ -180,7 +167,12 @@ def sequenced (ops : List (SExpr × Bool)) (order : List Nat) (build : List SExp
       let name := if order.contains i then t else "_" ++ t
       binds := binds.push (binding name s)
       forms := forms.push (.atom name)
-  return letStar binds.toList (use (build forms.toList))
+  return letStar binds.toList (use (← build forms.toList))
+
+/-- `sequencedM` with a `build` that cannot fail. -/
+def sequenced (ops : List (SExpr × Bool)) (order : List Nat) (build : List SExpr → SExpr) :
+    ExtractM SExpr :=
+  sequencedM ops order fun forms => pure (build forms)
 
 def structElispName (td : TypeDecls) (name : String) : Except String String :=
   match td.ss.lookup name with
@@ -191,20 +183,6 @@ def indElispName (td : TypeDecls) (name : String) : Except String String :=
   match td.is.lookup name with
   | some d => .ok (globalName d.isPublic d.name)
   | none => .error s!"no inductive named '{name}' is declared"
-
-/-- The prelude three-way comparator for an orderable type, as a function value. -/
-partial def cmpFn : Ty → Except String SExpr
-  | .int => .ok (fnRef "lgtm--cmp-int")
-  | .string => .ok (fnRef "lgtm--cmp-string")
-  | .option t => do
-    let c ← cmpFn t
-    .ok (.list [.atom "apply-partially", fnRef "lgtm--cmp-option",
-      .atom (if t.optionBoxed then "t" else "nil"), c])
-  | .list t => do .ok (.list [.atom "apply-partially", fnRef "lgtm--cmp-list", ← cmpFn t])
-  | .tuple ts => do
-    .ok (.list [.atom "apply-partially", fnRef "lgtm--cmp-tuple",
-      .list (.atom "list" :: (← ts.mapM cmpFn))])
-  | t => .error s!"values of type {t} cannot be ordered"
 
 /-- A three-way comparison of `a` and `b` at an orderable type. -/
 def cmpCall (t : Ty) (a b : SExpr) : Except String SExpr :=
@@ -306,9 +284,6 @@ partial def extractExpr (opts : ExtractOptions) (td : TypeDecls) (ctx : Context)
     else match scope.globals.lookup x with
       | some el => return fnRef el
       | none => throw s!"no variable named '{x}' is in scope"
-  | .stringLength a => call "length" [a]
-  -- `option string` is unboxed: `nil` or the string.
-  | .filePathFileName a => call "lgtm--file-path-file-name" [a]
   | .structNew name fes => do
     let sd ← liftExcept (match td.ss.lookup name with
       | some sd => .ok sd | none => .error s!"no struct named '{name}' is declared")
@@ -392,8 +367,6 @@ partial def extractExpr (opts : ExtractOptions) (td : TypeDecls) (ctx : Context)
   | .intLit n => return .number n
   | .plus a b => call "+" [a, b]
   | .minus a b => call "-" [a, b]
-  | .min a b => call "min" [a, b]
-  | .max a b => call "max" [a, b]
   | .stringLit s => return .string s
   | .optionNone _ => return .atom "nil"
   | .optionSome a => do
@@ -476,56 +449,19 @@ partial def extractExpr (opts : ExtractOptions) (td : TypeDecls) (ctx : Context)
       let cb := if binds.isEmpty then cb else letForm "let" binds cb
       return wrap (.block [.atom "if", sv] 4 [cb, nb])
     | t => throw s!"a list match needs a list, but its scrutinee has type {t}"
-  | .listIndex l i => do
-    match ← infer l with
-    | .list t =>
-      let r ← call "lgtm--list-index" [l, i]
-      return if t.optionBoxed then r else .list [.atom "car", r]
-    | t => throw s!"a list index needs a list, but what is indexed here has type {t}"
-  | .listFilter l f | .listMap l f | .listFlatMap l f => do
-    let ops := [(← go l, l.isAtomic), (← go f, f.isAtomic)]
-    sequenced ops [1, 0] fun
-      | [fl, ff] => match e with
-        | .listFilter .. => .list [.atom "seq-filter", ff, fl]
-        | .listMap .. => .list [.atom "mapcar", ff, fl]
-        | _ => .list [.atom "apply", fnRef "append", .list [.atom "mapcar", ff, fl]]
-      | _ => .atom "nil"
-  | .listLength l => call "length" [l]
-  | .listFindIndex l f => call "lgtm--list-find-idx" [l, f]
-  | .listReverse l => call "reverse" [l]
-  | .listSortOn l f => do
-    match ← infer f with
-    | .fn _ r => return .list [.atom "lgtm--sort-on", ← go l, ← go f, ← liftExcept (cmpFn r)]
-    | t => throw s!"`sortOn` needs a projection, but its second operand has type {t}"
-  -- `EListSortBy` evaluates the comparison on every pair; error mode does too, so that one
-  -- reaching `unreachable` signals.
-  | .listSortBy l f =>
-    call (if opts.unreachableAsError then "lgtm--sort-by-checked" else "lgtm--sort-by") [l, f]
-  -- `seq-reduce` calls its function with the accumulator first, as `EListFoldl` does.
-  | .listFoldl l i f => do
-    let ops := [(← go l, l.isAtomic), (← go i, i.isAtomic), (← go f, f.isAtomic)]
-    sequenced ops [2, 0, 1] fun
-      | [fl, fi, ff] => .list [.atom "seq-reduce", ff, fl, fi]
-      | _ => .atom "nil"
-  | .arrayIndex a i => do
-    match ← infer a with
-    | .array t =>
-      let r ← call "lgtm--array-index" [a, i]
-      return if t.optionBoxed then r else .list [.atom "car", r]
-    | t => throw s!"an array index needs an array, but what is indexed here has type {t}"
-  | .arrayToList a => return .list [.atom "append", ← go a, .atom "nil"]
-  | .arrayFromList l => call "vconcat" [l]
-  | .hashmapEmpty .. => return .list [.atom "make-hash-table", .atom ":test", fnRef "equal"]
-  | .hashmapPut m k v => call "lgtm--hash-map-insert" [m, k, v]
-  | .hashmapGet m k => do
-    match ← infer m with
-    | .hashmap _ vt =>
-      call (if vt.optionBoxed then "lgtm--hash-map-get-boxed" else "lgtm--hash-map-get") [m, k]
-    | t => throw s!"`m[k]` needs a hashmap, but what is looked up in here has type {t}"
-  | .hashmapMap m f => call "lgtm--hash-map-map" [m, f]
-  | .hashmapToList m => call "lgtm--hash-map-to-list" [m]
   | .tupleNew es => call "vector" es
   | .tupleGet a i => return .list [.atom "aref", ← go a, .number i]
+  -- A primitive's operands are translated in order and handed to its elisp (Extract/Stdlib.lean),
+  -- with what the scheme's type variables stand for here.
+  | .prim r tys args => do
+    let b ← match r with
+      | .builtin b => pure b
+      | .extern n => throw s!"no primitive named '{n}' is declared"
+    let ts ← args.mapM infer
+    let inst ← liftExcept (b.sig.scheme.instantiate b.sig.name tys ts)
+    let ops ← args.mapM fun a => do return (← go a, a.isAtomic)
+    sequencedM ops (b.elisp.evalOrder.getD (List.range args.length)) fun forms =>
+      liftExcept (b.elisp.emit opts inst forms)
   | .unreachable _ why =>
     if drop then
       throw s!"`unreachable` (\"{why}\") is not a branch of a match or `if`, so it cannot be \

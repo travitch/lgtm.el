@@ -38,8 +38,8 @@ each gives a rule here:
 
 A rule of `Eval` whose premises are all evaluations and whose result is built by a function
 therefore has propagation rules and no mismatch rule: `structNew`, `indNew` and `tupleNew` are
-stuck only where a field, an argument or an element is, and `lam`, the literals, `lnil`,
-`optionNone` and `hashmapEmpty` are never stuck at all.
+stuck only where a field, an argument or an element is, and `lam`, the literals, `lnil` and
+`optionNone` are never stuck at all.
 
 Some rules are deliberately *not* here.  `Expression.unreachable` has none, for the reason it has
 no rule in `Eval`: reaching one is something a proof rules out, not something the type checker did.
@@ -55,8 +55,9 @@ have a comparison; `Stuck.eval_pairEquals` is such a pair.
 
 What a proof of the theorem still needs is canonical forms for `Value.HasType`, `ArgsHaveType`
 rebuilt from the argument types, and the totality of the two comparisons on the types their forms
-insist on.  `Value.cmp?` on a `Ty.orderable` type is in reach; `Value.beq?` on a `Ty.comparable` one
-rests on `TypeDecls.budget` being enough fuel to walk the declarations, which nothing has proved. -/
+insist on.  `Value.cmp?_isSome_of_orderable` is the ordering's and `Value.beq?_isSome_of_comparable`
+equality's.  A primitive needs neither directly: `Stuck.not_prim_of_infer` reads `PrimSpec.safe`
+for a well-typed one, leaving only the closure bodies it calls. -/
 
 /-- `Stuck td env e`: evaluating `e` under `env` reaches a form no rule of `Eval` can fire on.
 
@@ -117,13 +118,6 @@ rules over one operand can be.  No short circuit to read as a failure, unlike `a
 is no second operand for a value to make unreachable. -/
   | boolNotOperand : Stuck td env e → Stuck td env (.boolNot e)
   | boolNotNotBool : Eval td env e v → ¬v.IsBool → Stuck td env (.boolNot e)
-  /-- A string length is stuck in its operand or on an operand that is not a `string`. -/
-  | stringLengthOperand : Stuck td env e → Stuck td env (.stringLength e)
-  | stringLengthNotString : Eval td env e v → ¬v.IsString → Stuck td env (.stringLength e)
-  /-- A file name is stuck where a string length is. -/
-  | filePathFileNameOperand : Stuck td env e → Stuck td env (.filePathFileName e)
-  | filePathFileNameNotString :
-    Eval td env e v → ¬v.IsString → Stuck td env (.filePathFileName e)
   /-- A comparison is stuck in either operand — both are always evaluated, so neither rule mentions
 the other operand — or on a pair of values `Value.beq?` has no answer for.  That is a closure on
 either side, or two values that disagree about the type they carry, and `Ty.comparable` is the type
@@ -208,16 +202,6 @@ always evaluated, so each rule mentions one operand only. -/
   | minusLeftNotInt : Eval td env e₁ v → ¬v.IsInt → Stuck td env (.minus e₁ e₂)
   | minusRight : Stuck td env e₂ → Stuck td env (.minus e₁ e₂)
   | minusRightNotInt : Eval td env e₂ v → ¬v.IsInt → Stuck td env (.minus e₁ e₂)
-  /-- A minimum and a maximum are stuck exactly where arithmetic is, and for the same reason: both
-operands are evaluated and an `int` is asked of each. -/
-  | minLeft : Stuck td env e₁ → Stuck td env (.min e₁ e₂)
-  | minLeftNotInt : Eval td env e₁ v → ¬v.IsInt → Stuck td env (.min e₁ e₂)
-  | minRight : Stuck td env e₂ → Stuck td env (.min e₁ e₂)
-  | minRightNotInt : Eval td env e₂ v → ¬v.IsInt → Stuck td env (.min e₁ e₂)
-  | maxLeft : Stuck td env e₁ → Stuck td env (.max e₁ e₂)
-  | maxLeftNotInt : Eval td env e₁ v → ¬v.IsInt → Stuck td env (.max e₁ e₂)
-  | maxRight : Stuck td env e₂ → Stuck td env (.max e₁ e₂)
-  | maxRightNotInt : Eval td env e₂ v → ¬v.IsInt → Stuck td env (.max e₁ e₂)
   /-- An option holding a value is stuck exactly where that value is.  An empty one is never
 stuck. -/
   | optionSomeInner : Stuck td env e → Stuck td env (.optionSome e)
@@ -283,300 +267,6 @@ case adds is the second name in the environment its body is stuck under. -/
     Eval td env scrut (.list (w :: ws)) →
       Stuck td ⟨(hd, w) :: (tl, .list ws) :: env.bindings, env.globals⟩ cbody →
       Stuck td env (.listMatch scrut nbody hd tl cbody)
-  /-- An index is stuck in either operand, on a first operand that is not a list, or on a second that
-is not an `int`.  Both are always evaluated, so each rule mentions one operand only.
-
-An index the list has no element at is not among the failures: that is the empty option, which is a
-value like any other — the same thing a key the map does not bind is to `hashmapGet`.  And where a get
-has a rule for a lookup with no answer, this has none: `Value.index?` compares nothing, so there
-is no `Ty.comparable` for its typing rule to impose and nothing for it to give up on. -/
-  | listIndexOperand : Stuck td env l → Stuck td env (.listIndex l i)
-  | listIndexNotList : Eval td env l v → ¬v.IsList → Stuck td env (.listIndex l i)
-  | listIndexIndex : Stuck td env i → Stuck td env (.listIndex l i)
-  | listIndexIndexNotInt : Eval td env i v → ¬v.IsInt → Stuck td env (.listIndex l i)
-  /-- A filter is stuck in either operand, on an operand of the wrong shape, in one of the calls it
-makes — an element that does not fit the closure's parameter, a function of the wrong arity among
-them, or a call whose body is stuck — or on a call that answered with something other than a `bool`.
-
-That last rule is `listFindIndex`'s and `listSortBy`'s too, since each holds its function to a
-`bool`.  The calls are made about every element, so `w ∈ vs` is all the call rules need: each
-element is either kept or dropped, so unlike a search there is none a filter does not reach.
-
-A list the predicate accepts nothing in is not among the failures.  That is the empty list, which is
-a value like any other. -/
-  | listFilterOperand : Stuck td env e → Stuck td env (.listFilter e f)
-  | listFilterNotList : Eval td env e v → ¬v.IsList → Stuck td env (.listFilter e f)
-  | listFilterFn : Stuck td env f → Stuck td env (.listFilter e f)
-  | listFilterFnNotClosure : Eval td env f v → ¬v.IsClosure → Stuck td env (.listFilter e f)
-  |
-  listFilterArg :
-    Eval td env e (.list vs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      w ∈ vs → ¬ArgsHaveType td ps [w] → Stuck td env (.listFilter e f)
-  |
-  listFilterCall :
-    Eval td env e (.list vs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      w ∈ vs →
-      ArgsHaveType td ps [w] →
-      Stuck td (Env.extend ⟨cbindings, cglobals⟩ ps [w]) body → Stuck td env (.listFilter e f)
-  |
-  listFilterCallNotBool :
-    Eval td env e (.list vs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      w ∈ vs →
-      ArgsHaveType td ps [w] →
-      Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [w]) body w' →
-      ¬w'.IsBool → Stuck td env (.listFilter e f)
-  /-- A mapping is stuck in either operand, on an operand of the wrong shape, or in one of the calls
-it makes: an element that does not fit the closure's parameter — a function of the wrong arity among
-them — or a call whose body is stuck.
-
-The call rules speak of one element rather than of the whole list, which is where they part company
-with `Eval`'s premises over the zip: a mapping is stuck as soon as one call is, and which element
-that was is the whole of what has to be said. -/
-  | listMapOperand : Stuck td env e → Stuck td env (.listMap e f)
-  | listMapNotList : Eval td env e v → ¬v.IsList → Stuck td env (.listMap e f)
-  | listMapFn : Stuck td env f → Stuck td env (.listMap e f)
-  | listMapFnNotClosure : Eval td env f v → ¬v.IsClosure → Stuck td env (.listMap e f)
-  |
-  listMapArg :
-    Eval td env e (.list vs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      w ∈ vs → ¬ArgsHaveType td ps [w] → Stuck td env (.listMap e f)
-  |
-  listMapCall :
-    Eval td env e (.list vs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      w ∈ vs →
-      ArgsHaveType td ps [w] →
-      Stuck td (Env.extend ⟨cbindings, cglobals⟩ ps [w]) body → Stuck td env (.listMap e f)
-  /-- A flat mapping is a mapping's rules and one more: a call that produced something other
-than a list, which is the one thing it asks of what its function returned. -/
-  | listFlatMapOperand : Stuck td env e → Stuck td env (.listFlatMap e f)
-  | listFlatMapNotList : Eval td env e v → ¬v.IsList → Stuck td env (.listFlatMap e f)
-  | listFlatMapFn : Stuck td env f → Stuck td env (.listFlatMap e f)
-  | listFlatMapFnNotClosure : Eval td env f v → ¬v.IsClosure → Stuck td env (.listFlatMap e f)
-  |
-  listFlatMapArg :
-    Eval td env e (.list vs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      w ∈ vs → ¬ArgsHaveType td ps [w] → Stuck td env (.listFlatMap e f)
-  |
-  listFlatMapCall :
-    Eval td env e (.list vs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      w ∈ vs →
-      ArgsHaveType td ps [w] →
-      Stuck td (Env.extend ⟨cbindings, cglobals⟩ ps [w]) body → Stuck td env (.listFlatMap e f)
-  |
-  listFlatMapCallNotList :
-    Eval td env e (.list vs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      w ∈ vs →
-      ArgsHaveType td ps [w] →
-      Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [w]) body w' →
-      ¬w'.IsList → Stuck td env (.listFlatMap e f)
-  /-- A length and a reversal are stuck in their operand or on an operand that is not a list, and
-that is all either of them can be: neither looks at an element. -/
-  | listLengthOperand : Stuck td env e → Stuck td env (.listLength e)
-  | listLengthNotList : Eval td env e v → ¬v.IsList → Stuck td env (.listLength e)
-  /-- A search is a mapping's rules with one more for an answer that is not a `bool` — which
-`listSortBy` has too, since both hold their function to a `bool` — and with the elements its calls
-are made about the ones it reaches rather than all of them.
-
-That is what `pre` is for in the call rules.  A search stops at the first element the predicate
-accepts, so an element is handed to it only when every element before that one answered `false`, and
-the rules say so: an element the search never reaches contributes no way to be stuck, exactly as the
-branch a conditional did not take contributes none.  Everywhere else a call per element is made about
-every element, so `w ∈ vs` is all those rules need.
-
-A list the predicate accepts nothing in is not among the failures.  That is the empty option, which
-is a value like any other — the same thing a key the map does not bind is to `hashmapGet`. -/
-  | listFindIndexOperand : Stuck td env e → Stuck td env (.listFindIndex e f)
-  | listFindIndexNotList : Eval td env e v → ¬v.IsList → Stuck td env (.listFindIndex e f)
-  | listFindIndexFn : Stuck td env f → Stuck td env (.listFindIndex e f)
-  | listFindIndexFnNotClosure : Eval td env f v → ¬v.IsClosure → Stuck td env (.listFindIndex e f)
-  |
-  listFindIndexArg :
-    Eval td env e (.list (pre ++ w :: post)) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      (∀ u ∈ pre, ArgsHaveType td ps [u]) →
-      (∀ u ∈ pre, Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [u]) body (.bool false)) →
-      ¬ArgsHaveType td ps [w] → Stuck td env (.listFindIndex e f)
-  |
-  listFindIndexCall :
-    Eval td env e (.list (pre ++ w :: post)) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      (∀ u ∈ pre, ArgsHaveType td ps [u]) →
-      (∀ u ∈ pre, Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [u]) body (.bool false)) →
-      ArgsHaveType td ps [w] →
-      Stuck td (Env.extend ⟨cbindings, cglobals⟩ ps [w]) body → Stuck td env (.listFindIndex e f)
-  |
-  listFindIndexCallNotBool :
-    Eval td env e (.list (pre ++ w :: post)) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      (∀ u ∈ pre, ArgsHaveType td ps [u]) →
-      (∀ u ∈ pre, Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [u]) body (.bool false)) →
-      ArgsHaveType td ps [w] →
-      Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [w]) body w' →
-      ¬w'.IsBool → Stuck td env (.listFindIndex e f)
-  | listReverseOperand : Stuck td env e → Stuck td env (.listReverse e)
-  | listReverseNotList : Eval td env e v → ¬v.IsList → Stuck td env (.listReverse e)
-  /-- A sort by a key is a mapping's rules with one more for the ordering: two keys the
-projection produced that `Value.cmp?` has no answer for, which is what `Ty.orderable` on the
-projection's result type rules out.
-
-That rule is over two elements and the keys their calls produced, rather than over the whole
-list of keys the way `Eval`'s premise is: a sort is stuck as soon as one pair of keys cannot be
-compared. -/
-  | listSortOnOperand : Stuck td env e → Stuck td env (.listSortOn e f)
-  | listSortOnNotList : Eval td env e v → ¬v.IsList → Stuck td env (.listSortOn e f)
-  | listSortOnFn : Stuck td env f → Stuck td env (.listSortOn e f)
-  | listSortOnFnNotClosure : Eval td env f v → ¬v.IsClosure → Stuck td env (.listSortOn e f)
-  |
-  listSortOnArg :
-    Eval td env e (.list vs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      w ∈ vs → ¬ArgsHaveType td ps [w] → Stuck td env (.listSortOn e f)
-  |
-  listSortOnCall :
-    Eval td env e (.list vs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      w ∈ vs →
-      ArgsHaveType td ps [w] →
-      Stuck td (Env.extend ⟨cbindings, cglobals⟩ ps [w]) body → Stuck td env (.listSortOn e f)
-  |
-  listSortOnKeys :
-    Eval td env e (.list vs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      a ∈ vs →
-      b ∈ vs →
-      ArgsHaveType td ps [a] →
-      ArgsHaveType td ps [b] →
-      Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [a]) body ka →
-      Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [b]) body kb →
-      Value.cmp? ka kb = none → Stuck td env (.listSortOn e f)
-  /-- A sort by a comparison is the same shape with the calls taking two elements rather than one,
-and with the ordering asked of the comparison rather than of a key: an answer that is not a `bool`
-is where it is stuck, in place of a pair of keys with no comparison.
-
-So there is no rule here corresponding to `listSortOnKeys` — nothing is compared but what the
-comparison answered — which is `Ty.orderable` not appearing in this form's typing rule read as a
-failure. -/
-  | listSortByOperand : Stuck td env e → Stuck td env (.listSortBy e f)
-  | listSortByNotList : Eval td env e v → ¬v.IsList → Stuck td env (.listSortBy e f)
-  | listSortByFn : Stuck td env f → Stuck td env (.listSortBy e f)
-  | listSortByFnNotClosure : Eval td env f v → ¬v.IsClosure → Stuck td env (.listSortBy e f)
-  |
-  listSortByArgs :
-    Eval td env e (.list vs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      a ∈ vs → b ∈ vs → ¬ArgsHaveType td ps [a, b] → Stuck td env (.listSortBy e f)
-  |
-  listSortByCall :
-    Eval td env e (.list vs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      a ∈ vs →
-      b ∈ vs →
-      ArgsHaveType td ps [a, b] →
-      Stuck td (Env.extend ⟨cbindings, cglobals⟩ ps [a, b]) body → Stuck td env (.listSortBy e f)
-  |
-  listSortByCallNotBool :
-    Eval td env e (.list vs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      a ∈ vs →
-      b ∈ vs →
-      ArgsHaveType td ps [a, b] →
-      Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [a, b]) body w →
-      ¬w.IsBool → Stuck td env (.listSortBy e f)
-  /-- A fold is stuck in any of its three operands, on a list or a step of the wrong shape, or in
-the call it reaches once the calls over `pre` have answered: the accumulator so far and the next
-element not fitting the closure's parameters, or the call's body stuck.  Nothing is asked of what a
-call answers, since the accumulator may be of any type. -/
-  | listFoldlOperand : Stuck td env e → Stuck td env (.listFoldl e i f)
-  | listFoldlNotList : Eval td env e v → ¬v.IsList → Stuck td env (.listFoldl e i f)
-  | listFoldlInit : Stuck td env i → Stuck td env (.listFoldl e i f)
-  | listFoldlFn : Stuck td env f → Stuck td env (.listFoldl e i f)
-  | listFoldlFnNotClosure : Eval td env f v → ¬v.IsClosure → Stuck td env (.listFoldl e i f)
-  |
-  listFoldlArgs :
-    Eval td env e (.list (pre ++ x :: post)) →
-      Eval td env i a →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      pre.length = accs.length →
-      (∀ p ∈ List.foldSteps a pre accs, ArgsHaveType td ps [p.1.1, p.1.2]) →
-      (∀ p ∈ List.foldSteps a pre accs,
-        Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [p.1.1, p.1.2]) body p.2) →
-      ¬ArgsHaveType td ps [accs.getLastD a, x] → Stuck td env (.listFoldl e i f)
-  |
-  listFoldlCall :
-    Eval td env e (.list (pre ++ x :: post)) →
-      Eval td env i a →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      pre.length = accs.length →
-      (∀ p ∈ List.foldSteps a pre accs, ArgsHaveType td ps [p.1.1, p.1.2]) →
-      (∀ p ∈ List.foldSteps a pre accs,
-        Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [p.1.1, p.1.2]) body p.2) →
-      ArgsHaveType td ps [accs.getLastD a, x] →
-      Stuck td (Env.extend ⟨cbindings, cglobals⟩ ps [accs.getLastD a, x]) body →
-      Stuck td env (.listFoldl e i f)
-  /-- A put is stuck in any of its three operands, on a first operand that is not a hashmap, or on a
-key the map carries that the new key cannot be compared with — which is `KeyValues.erase?` having no
-answer, and what `Ty.comparable` on the key type rules out.  All three operands are always
-evaluated, so the three propagation rules mention nothing but their own. -/
-  | hashmapPutMap : Stuck td env m → Stuck td env (.hashmapPut m k v)
-  | hashmapPutMapNotHashmap : Eval td env m w → ¬w.IsHashmap → Stuck td env (.hashmapPut m k v)
-  | hashmapPutKey : Stuck td env k → Stuck td env (.hashmapPut m k v)
-  | hashmapPutValue : Stuck td env v → Stuck td env (.hashmapPut m k v)
-  |
-  hashmapPutIncomparable :
-    Eval td env m (.hashmap kvs) →
-      Eval td env k vk → KeyValues.erase? kvs vk = none → Stuck td env (.hashmapPut m k v)
-  /-- A get is the same, one operand fewer, with `KeyValues.lookup?` in place of
-`KeyValues.erase?`.  A key the map does not bind is not among the failures: that is the empty
-option, which is a value like any other. -/
-  | hashmapGetMap : Stuck td env m → Stuck td env (.hashmapGet m k)
-  | hashmapGetMapNotHashmap : Eval td env m w → ¬w.IsHashmap → Stuck td env (.hashmapGet m k)
-  | hashmapGetKey : Stuck td env k → Stuck td env (.hashmapGet m k)
-  |
-  hashmapGetIncomparable :
-    Eval td env m (.hashmap kvs) →
-      Eval td env k vk → KeyValues.lookup? kvs vk = none → Stuck td env (.hashmapGet m k)
-  /-- A mapping over a hashmap is a mapping over a list's rules with the calls taking a binding
-— the key beside the value it is bound to — as their two arguments.  Nothing is compared, so there
-is no `KeyValues` rule here: a mapping rebinds no key. -/
-  | hashmapMapMap : Stuck td env m → Stuck td env (.hashmapMap m f)
-  | hashmapMapMapNotHashmap : Eval td env m w → ¬w.IsHashmap → Stuck td env (.hashmapMap m f)
-  | hashmapMapFn : Stuck td env f → Stuck td env (.hashmapMap m f)
-  | hashmapMapFnNotClosure : Eval td env f w → ¬w.IsClosure → Stuck td env (.hashmapMap m f)
-  |
-  hashmapMapArgs {kvs : KeyValues} {q : Value × Value} :
-    Eval td env m (.hashmap kvs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      q ∈ kvs → ¬ArgsHaveType td ps [q.1, q.2] → Stuck td env (.hashmapMap m f)
-  |
-  hashmapMapCall {kvs : KeyValues} {q : Value × Value} :
-    Eval td env m (.hashmap kvs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      q ∈ kvs →
-      ArgsHaveType td ps [q.1, q.2] →
-      Stuck td (Env.extend ⟨cbindings, cglobals⟩ ps [q.1, q.2]) body →
-      Stuck td env (.hashmapMap m f)
-  /-- A conversion is stuck in its operand or on an operand that is not a hashmap, and that is all:
-the bindings are already the list it hands back. -/
-  | hashmapToListOperand : Stuck td env m → Stuck td env (.hashmapToList m)
-  | hashmapToListNotHashmap : Eval td env m w → ¬w.IsHashmap → Stuck td env (.hashmapToList m)
-  /-- An array index is stuck where `listIndex` is, with an array in place of the list. -/
-  | arrayIndexOperand : Stuck td env a → Stuck td env (.arrayIndex a i)
-  | arrayIndexNotArray : Eval td env a v → ¬v.IsArray → Stuck td env (.arrayIndex a i)
-  | arrayIndexIndex : Stuck td env i → Stuck td env (.arrayIndex a i)
-  | arrayIndexIndexNotInt : Eval td env i v → ¬v.IsInt → Stuck td env (.arrayIndex a i)
-  /-- The conversions are stuck in their operand or on an operand of the wrong shape. -/
-  | arrayToListOperand : Stuck td env a → Stuck td env (.arrayToList a)
-  | arrayToListNotArray : Eval td env a v → ¬v.IsArray → Stuck td env (.arrayToList a)
-  | arrayFromListOperand : Stuck td env l → Stuck td env (.arrayFromList l)
-  | arrayFromListNotList : Eval td env l v → ¬v.IsList → Stuck td env (.arrayFromList l)
   /-- Building a tuple is stuck exactly where one of its elements is.  How many elements there are
 is not checked against anything, so there is nothing else it could be. -/
   |
@@ -588,6 +278,48 @@ is a fact about the value's length alone. -/
   | tupleGetOperand : Stuck td env e → Stuck td env (.tupleGet e i)
   | tupleGetNotTuple : Eval td env e v → ¬v.IsTuple → Stuck td env (.tupleGet e i)
   | tupleGetIndex : Eval td env e (.tuple vs) → vs[i]? = none → Stuck td env (.tupleGet e i)
+  /-- A primitive is stuck when it resolves to no spec, in an operand, or wherever its implementation
+goes wrong once the operands have values: a run along calls that answered reaches a dead end, a call
+of something that is not a closure, a call whose arguments do not fit, or a call whose body is
+stuck.  The calls before that point are `EPrim`'s premises, so the run is one `Eval` could take. -/
+  | primUnresolved : r.spec? = none → Stuck td env (.prim r tys args)
+  | primArg {args : List Expression} {arg : Expression} :
+    arg ∈ args → Stuck td env arg → Stuck td env (.prim r tys args)
+  |
+  primStuck :
+    r.spec? = some s →
+      args.length = vs.length →
+      (∀ p ∈ args.zip vs, Eval td env p.1 p.2) →
+      (∀ c ∈ tr, ArgsHaveType td c.ps c.args) →
+      (∀ c ∈ tr, Eval td (Env.extend ⟨c.cb, c.cg⟩ c.ps c.args) c.body c.res) →
+      (s.impl vs).Reaches tr .stuck → Stuck td env (.prim r tys args)
+  |
+  primCallNotClosure :
+    r.spec? = some s →
+      args.length = vs.length →
+      (∀ p ∈ args.zip vs, Eval td env p.1 p.2) →
+      (∀ c ∈ tr, ArgsHaveType td c.ps c.args) →
+      (∀ c ∈ tr, Eval td (Env.extend ⟨c.cb, c.cg⟩ c.ps c.args) c.body c.res) →
+      (s.impl vs).Reaches tr (.call g xs k) → ¬g.IsClosure → Stuck td env (.prim r tys args)
+  |
+  primCallArgs :
+    r.spec? = some s →
+      args.length = vs.length →
+      (∀ p ∈ args.zip vs, Eval td env p.1 p.2) →
+      (∀ c ∈ tr, ArgsHaveType td c.ps c.args) →
+      (∀ c ∈ tr, Eval td (Env.extend ⟨c.cb, c.cg⟩ c.ps c.args) c.body c.res) →
+      (s.impl vs).Reaches tr (.call (.closure cb cg ps body) xs k) →
+      ¬ArgsHaveType td ps xs → Stuck td env (.prim r tys args)
+  |
+  primCallBody :
+    r.spec? = some s →
+      args.length = vs.length →
+      (∀ p ∈ args.zip vs, Eval td env p.1 p.2) →
+      (∀ c ∈ tr, ArgsHaveType td c.ps c.args) →
+      (∀ c ∈ tr, Eval td (Env.extend ⟨c.cb, c.cg⟩ c.ps c.args) c.body c.res) →
+      (s.impl vs).Reaches tr (.call (.closure cb cg ps body) xs k) →
+      ArgsHaveType td ps xs →
+      Stuck td (Env.extend ⟨cb, cg⟩ ps xs) body → Stuck td env (.prim r tys args)
 
 /-- An `unreachable` is not stuck, and the omission is deliberate.
 
@@ -603,24 +335,15 @@ public theorem Stuck.not_unreachable {td : TypeDecls} {env : Env} {t : Ty} {why 
   rintro h
   cases h
 
-/-- The element a stuck search reached is one a successful search already answered for, or the match
-it stopped at.
-
-`Stuck`'s `listFindIndex` rules reach their element only once every element before it answered
-`false`, and `EListFindIndexSome` says the same of its own prefix and match.  Two such
-decompositions of one list therefore either agree on where the match is, or the successful search's
-match sits inside the stuck one's prefix — and that is the case `Eval.unique` rules out, since that
-element would have to answer both `true` and `false`. -/
-private theorem Stuck.mem_pre_or_eq_of_findIndex {td : TypeDecls} {cenv : Env} {ps : Context}
-    {body : Expression} {pre post pre' post' : List Value} {w w' : Value}
-    (hlists : pre ++ w :: post = pre' ++ w' :: post')
-    (hpre' : ∀ u ∈ pre', Eval td (Env.extend cenv ps [u]) body (.bool false))
-    (hw : Eval td (Env.extend cenv ps [w]) body (.bool true)) : w' ∈ pre ∨ w' = w := by
-  rcases Nat.lt_trichotomy pre'.length pre.length with hlt | heq | hgt
-  · exact .inl (List.mem_of_append_cons_eq hlists.symm hlt)
-  · obtain ⟨-, hcons⟩ := List.append_inj hlists heq.symm
-    exact .inr (List.cons.inj hcons).1.symm
-  · exact absurd (Eval.unique hw (hpre' _ (List.mem_of_append_cons_eq hlists hgt))) (by simp)
+/-- Two runs whose calls all evaluated agree on every call they share: `Eval.unique` at the body. -/
+private theorem Stuck.callsAgree {td : TypeDecls} {tr tr' : List CallRec}
+    (h : ∀ c ∈ tr, Eval td (Env.extend ⟨c.cb, c.cg⟩ c.ps c.args) c.body c.res)
+    (h' : ∀ c ∈ tr', Eval td (Env.extend ⟨c.cb, c.cg⟩ c.ps c.args) c.body c.res) :
+    Prog.CallsAgree tr tr' := fun c hc c' hc' hfn hargs => by
+  obtain ⟨h₁, h₂, h₃, h₄⟩ := Value.closure.inj hfn
+  have := h' c' hc'
+  rw [← h₁, ← h₂, ← h₃, ← h₄, ← hargs] at this
+  exact Eval.unique (h c hc) this
 
 /-- Having a value excludes being stuck: an expression that evaluates to something does not reach a
 form no rule of `Eval` can fire on.
@@ -638,18 +361,15 @@ refuted two different ways:
 * a *propagation* rule speaks of a subexpression that must be evaluated, so there is a
   subderivation, and the induction hypothesis is exactly its refutation.  Where `Eval`'s premise
   runs over a `List.zip` — one evaluation per element — the induction hypothesis does too, and
-  `List.exists_mem_zip_left` is what reads it back at the one element `Stuck` names.  Where it runs
-  over a prefix, as `EListFindIndexSome`'s does, the induction hypothesis is prefixed the same way,
-  which is exactly what `Stuck.listFindIndexCall` asks for.
+  `List.exists_mem_zip_left` is what reads it back at the one element `Stuck` names.
 * a *mismatch* rule carries an `Eval` premise of its own for the value it then objects to, and
   `Eval.unique` identifies that value with the one the derivation at hand produced.  That is the
   whole of what determinism buys here, and it is why these cases are one line apiece.
 
-The `listFindIndex` rules are the one place more is needed: the element `Stuck` names is reached
-only when every element before it answered `false`, so it either falls inside the prefix this
-derivation already answered for or it is the match itself — `Stuck.mem_pre_or_eq_of_findIndex` is
-that case split, and the remaining case is a derivation that reached *past* the match, which
-`Eval.unique` refutes. -/
+The `prim` rules are the one place more is needed: a run of the implementation that went wrong did
+so along calls that agree with the ones this derivation replayed (`Eval.unique` at each body), so
+the replay carries on from where it went wrong (`Prog.Reaches.replays`), which no replay can do from
+a dead end. -/
 public theorem Eval.not_stuck {td : TypeDecls} {env : Env} {e : Expression} {v : Value}
     (h : Eval td env e v) : ¬Stuck td env e := by
   induction h with
@@ -813,31 +533,7 @@ public theorem Eval.not_stuck {td : TypeDecls} {env : Env} {e : Expression} {v :
     | minusLeftNotInt hev hn => obtain rfl := Eval.unique h₁ hev; exact hn ⟨_, rfl⟩
     | minusRight h => exact ih₂ h
     | minusRightNotInt hev hn => obtain rfl := Eval.unique h₂ hev; exact hn ⟨_, rfl⟩
-  | EMin e₁ e₂ h₁ h₂ ih₁ ih₂ =>
-    rintro hs
-    cases hs with
-    | minLeft h => exact ih₁ h
-    | minLeftNotInt hev hn => obtain rfl := Eval.unique h₁ hev; exact hn ⟨_, rfl⟩
-    | minRight h => exact ih₂ h
-    | minRightNotInt hev hn => obtain rfl := Eval.unique h₂ hev; exact hn ⟨_, rfl⟩
-  | EMax e₁ e₂ h₁ h₂ ih₁ ih₂ =>
-    rintro hs
-    cases hs with
-    | maxLeft h => exact ih₁ h
-    | maxLeftNotInt hev hn => obtain rfl := Eval.unique h₁ hev; exact hn ⟨_, rfl⟩
-    | maxRight h => exact ih₂ h
-    | maxRightNotInt hev hn => obtain rfl := Eval.unique h₂ hev; exact hn ⟨_, rfl⟩
   | EStringLit s => rintro hs; cases hs
-  | EStringLength e he ihe =>
-    rintro hs
-    cases hs with
-    | stringLengthOperand h => exact ihe h
-    | stringLengthNotString hev hn => obtain rfl := Eval.unique he hev; exact hn ⟨_, rfl⟩
-  | EFilePathFileName e he ihe =>
-    rintro hs
-    cases hs with
-    | filePathFileNameOperand h => exact ihe h
-    | filePathFileNameNotString hev hn => obtain rfl := Eval.unique he hev; exact hn ⟨_, rfl⟩
   | ENone ty => rintro hs; cases hs
   | ESome e he ihe =>
     rintro hs
@@ -908,272 +604,6 @@ public theorem Eval.not_stuck {td : TypeDecls} {env : Env} {e : Expression} {v :
     | listMatchCons hev h =>
       obtain ⟨rfl, rfl⟩ := List.cons.inj (Value.list.inj (Eval.unique hscrut hev))
       exact ihcbody h
-  | EListIndex l i hl hi ihl ihi =>
-    rintro hs
-    cases hs with
-    | listIndexOperand h => exact ihl h
-    | listIndexNotList hev hn => obtain rfl := Eval.unique hl hev; exact hn ⟨_, rfl⟩
-    | listIndexIndex h => exact ihi h
-    | listIndexIndexNotInt hev hn => obtain rfl := Eval.unique hi hev; exact hn ⟨_, rfl⟩
-  | EListFilter e f he hf hat hev ihe ihf ihev =>
-    rintro hs
-    cases hs with
-    | listFilterOperand h => exact ihe h
-    | listFilterNotList hev' hn => obtain rfl := Eval.unique he hev'; exact hn ⟨_, rfl⟩
-    | listFilterFn h => exact ihf h
-    | listFilterFnNotClosure hev' hn =>
-      obtain rfl := Eval.unique hf hev'; exact hn ⟨_, _, _, _, rfl⟩
-    | listFilterArg hel hfl hmem hnat =>
-      obtain rfl := Value.list.inj (Eval.unique he hel)
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      exact hnat (hat _ hmem)
-    | listFilterCall hel hfl hmem _ h =>
-      obtain rfl := Value.list.inj (Eval.unique he hel)
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      exact ihev _ hmem h
-    | listFilterCallNotBool hel hfl hmem _ hev' hn =>
-      obtain rfl := Value.list.inj (Eval.unique he hel)
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      obtain rfl := Eval.unique (hev _ hmem) hev'
-      exact hn ⟨_, rfl⟩
-  | EListMap e f he hf hlen hat hev ihe ihf ihev =>
-    rintro hs
-    cases hs with
-    | listMapOperand h => exact ihe h
-    | listMapNotList hev' hn => obtain rfl := Eval.unique he hev'; exact hn ⟨_, rfl⟩
-    | listMapFn h => exact ihf h
-    | listMapFnNotClosure hev' hn =>
-      obtain rfl := Eval.unique hf hev'; exact hn ⟨_, _, _, _, rfl⟩
-    | listMapArg hel hfl hmem hnat =>
-      obtain rfl := Value.list.inj (Eval.unique he hel)
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      obtain ⟨_, hb⟩ := List.exists_mem_zip_left hlen hmem
-      exact hnat (hat _ hb)
-    | listMapCall hel hfl hmem _ h =>
-      obtain rfl := Value.list.inj (Eval.unique he hel)
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      obtain ⟨_, hb⟩ := List.exists_mem_zip_left hlen hmem
-      exact ihev _ hb h
-  | EListFlatMap e f he hf hlen hat hev ihe ihf ihev =>
-    rintro hs
-    cases hs with
-    | listFlatMapOperand h => exact ihe h
-    | listFlatMapNotList hev' hn => obtain rfl := Eval.unique he hev'; exact hn ⟨_, rfl⟩
-    | listFlatMapFn h => exact ihf h
-    | listFlatMapFnNotClosure hev' hn =>
-      obtain rfl := Eval.unique hf hev'; exact hn ⟨_, _, _, _, rfl⟩
-    | listFlatMapArg hel hfl hmem hnat =>
-      obtain rfl := Value.list.inj (Eval.unique he hel)
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      obtain ⟨_, hb⟩ := List.exists_mem_zip_left hlen hmem
-      exact hnat (hat _ hb)
-    | listFlatMapCall hel hfl hmem _ h =>
-      obtain rfl := Value.list.inj (Eval.unique he hel)
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      obtain ⟨_, hb⟩ := List.exists_mem_zip_left hlen hmem
-      exact ihev _ hb h
-    | listFlatMapCallNotList hel hfl hmem _ hev' hn =>
-      obtain rfl := Value.list.inj (Eval.unique he hel)
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      obtain ⟨_, hb⟩ := List.exists_mem_zip_left hlen hmem
-      obtain rfl := Eval.unique (hev _ hb) hev'
-      exact hn ⟨_, rfl⟩
-  | EListLength e he ihe =>
-    rintro hs
-    cases hs with
-    | listLengthOperand h => exact ihe h
-    | listLengthNotList hev hn => obtain rfl := Eval.unique he hev; exact hn ⟨_, rfl⟩
-  | EListFindIndexSome e f he hf hatpre hpre hatw hw ihe ihf ihpre ihw =>
-    rintro hs
-    cases hs with
-    | listFindIndexOperand h => exact ihe h
-    | listFindIndexNotList hev hn => obtain rfl := Eval.unique he hev; exact hn ⟨_, rfl⟩
-    | listFindIndexFn h => exact ihf h
-    | listFindIndexFnNotClosure hev hn =>
-      obtain rfl := Eval.unique hf hev; exact hn ⟨_, _, _, _, rfl⟩
-    | listFindIndexArg hel hfl _ hpre' hnat =>
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      rcases Stuck.mem_pre_or_eq_of_findIndex (Value.list.inj (Eval.unique he hel)) hpre' hw with
-        hmem | rfl
-      · exact hnat (hatpre _ hmem)
-      · exact hnat hatw
-    | listFindIndexCall hel hfl _ hpre' _ h =>
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      rcases Stuck.mem_pre_or_eq_of_findIndex (Value.list.inj (Eval.unique he hel)) hpre' hw with
-        hmem | rfl
-      · exact ihpre _ hmem h
-      · exact ihw h
-    | listFindIndexCallNotBool hel hfl _ hpre' _ hev hn =>
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      rcases Stuck.mem_pre_or_eq_of_findIndex (Value.list.inj (Eval.unique he hel)) hpre' hw with
-        hmem | rfl
-      · obtain rfl := Eval.unique (hpre _ hmem) hev
-        exact hn ⟨_, rfl⟩
-      · obtain rfl := Eval.unique hw hev
-        exact hn ⟨_, rfl⟩
-  | EListFindIndexNone e f he hf hat hall ihe ihf ihall =>
-    rintro hs
-    cases hs with
-    | listFindIndexOperand h => exact ihe h
-    | listFindIndexNotList hev hn => obtain rfl := Eval.unique he hev; exact hn ⟨_, rfl⟩
-    | listFindIndexFn h => exact ihf h
-    | listFindIndexFnNotClosure hev hn =>
-      obtain rfl := Eval.unique hf hev; exact hn ⟨_, _, _, _, rfl⟩
-    | listFindIndexArg hel hfl _ _ hnat =>
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      obtain rfl := Value.list.inj (Eval.unique he hel)
-      exact hnat (hat _ (by simp))
-    | listFindIndexCall hel hfl _ _ _ h =>
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      obtain rfl := Value.list.inj (Eval.unique he hel)
-      exact ihall _ (by simp) h
-    | listFindIndexCallNotBool hel hfl _ _ _ hev hn =>
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      obtain rfl := Value.list.inj (Eval.unique he hel)
-      obtain rfl := Eval.unique (hall _ (by simp)) hev
-      exact hn ⟨_, rfl⟩
-  | EListReverse e he ihe =>
-    rintro hs
-    cases hs with
-    | listReverseOperand h => exact ihe h
-    | listReverseNotList hev hn => obtain rfl := Eval.unique he hev; exact hn ⟨_, rfl⟩
-  | EListSortOn e f he hf hlen hat hev hcmp ihe ihf ihev =>
-    rintro hs
-    cases hs with
-    | listSortOnOperand h => exact ihe h
-    | listSortOnNotList hev' hn => obtain rfl := Eval.unique he hev'; exact hn ⟨_, rfl⟩
-    | listSortOnFn h => exact ihf h
-    | listSortOnFnNotClosure hev' hn =>
-      obtain rfl := Eval.unique hf hev'; exact hn ⟨_, _, _, _, rfl⟩
-    | listSortOnArg hel hfl hmem hnat =>
-      obtain rfl := Value.list.inj (Eval.unique he hel)
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      obtain ⟨_, hb⟩ := List.exists_mem_zip_left hlen hmem
-      exact hnat (hat _ hb)
-    | listSortOnCall hel hfl hmem _ h =>
-      obtain rfl := Value.list.inj (Eval.unique he hel)
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      obtain ⟨_, hb⟩ := List.exists_mem_zip_left hlen hmem
-      exact ihev _ hb h
-    | listSortOnKeys hel hfl ha hb _ _ hka hkb hnone =>
-      obtain rfl := Value.list.inj (Eval.unique he hel)
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      obtain ⟨_, hza⟩ := List.exists_mem_zip_left hlen ha
-      obtain ⟨_, hzb⟩ := List.exists_mem_zip_left hlen hb
-      obtain rfl := Eval.unique (hev _ hza) hka
-      obtain rfl := Eval.unique (hev _ hzb) hkb
-      have := hcmp _ (List.of_mem_zip hza).2 _ (List.of_mem_zip hzb).2
-      simp [hnone] at this
-  | EListSortBy e f he hf hat hev ihe ihf ihev =>
-    rintro hs
-    cases hs with
-    | listSortByOperand h => exact ihe h
-    | listSortByNotList hev' hn => obtain rfl := Eval.unique he hev'; exact hn ⟨_, rfl⟩
-    | listSortByFn h => exact ihf h
-    | listSortByFnNotClosure hev' hn =>
-      obtain rfl := Eval.unique hf hev'; exact hn ⟨_, _, _, _, rfl⟩
-    | listSortByArgs hel hfl ha hb hnat =>
-      obtain rfl := Value.list.inj (Eval.unique he hel)
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      exact hnat (hat _ ha _ hb)
-    | listSortByCall hel hfl ha hb _ h =>
-      obtain rfl := Value.list.inj (Eval.unique he hel)
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      exact ihev _ ha _ hb h
-    | listSortByCallNotBool hel hfl ha hb _ hev' hn =>
-      obtain rfl := Value.list.inj (Eval.unique he hel)
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      obtain rfl := Eval.unique (hev _ ha _ hb) hev'
-      exact hn ⟨_, rfl⟩
-  | EListFoldl e i f he hi hf hlen hat hev _ ihe ihi ihf ihev =>
-    rintro hs
-    cases hs with
-    | listFoldlOperand h => exact ihe h
-    | listFoldlNotList hev' hn => obtain rfl := Eval.unique he hev'; exact hn ⟨_, rfl⟩
-    | listFoldlInit h => exact ihi h
-    | listFoldlFn h => exact ihf h
-    | listFoldlFnNotClosure hev' hn =>
-      obtain rfl := Eval.unique hf hev'; exact hn ⟨_, _, _, _, rfl⟩
-    | listFoldlArgs hel hil hfl hlen' _ hpre hnat =>
-      obtain rfl := Value.list.inj (Eval.unique he hel)
-      obtain rfl := Eval.unique hi hil
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      obtain ⟨_, hc⟩ :=
-        List.foldSteps_prefix (R := fun acc x c => Eval td (Env.extend _ _ [acc, x]) _ c) hlen hlen'
-          (fun p hp _ hc => (Eval.unique (hev p hp) hc).symm) hpre
-      exact hnat (hat _ hc)
-    | listFoldlCall hel hil hfl hlen' _ hpre _ h =>
-      obtain rfl := Value.list.inj (Eval.unique he hel)
-      obtain rfl := Eval.unique hi hil
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      obtain ⟨_, hc⟩ :=
-        List.foldSteps_prefix (R := fun acc x c => Eval td (Env.extend _ _ [acc, x]) _ c) hlen hlen'
-          (fun p hp _ hc => (Eval.unique (hev p hp) hc).symm) hpre
-      exact ihev _ hc h
-  | EHashmapEmpty kt vt => rintro hs; cases hs
-  | EHashmapPut m k val hm hk hval herase ihm ihk ihval =>
-    rintro hs
-    cases hs with
-    | hashmapPutMap h => exact ihm h
-    | hashmapPutMapNotHashmap hev hn => obtain rfl := Eval.unique hm hev; exact hn ⟨_, rfl⟩
-    | hashmapPutKey h => exact ihk h
-    | hashmapPutValue h => exact ihval h
-    | hashmapPutIncomparable hev hkev hnone =>
-      obtain rfl := Value.hashmap.inj (Eval.unique hm hev)
-      obtain rfl := Eval.unique hk hkev
-      simp [herase] at hnone
-  | EHashmapGet m k hm hk hlookup ihm ihk =>
-    rintro hs
-    cases hs with
-    | hashmapGetMap h => exact ihm h
-    | hashmapGetMapNotHashmap hev hn => obtain rfl := Eval.unique hm hev; exact hn ⟨_, rfl⟩
-    | hashmapGetKey h => exact ihk h
-    | hashmapGetIncomparable hev hkev hnone =>
-      obtain rfl := Value.hashmap.inj (Eval.unique hm hev)
-      obtain rfl := Eval.unique hk hkev
-      simp [hlookup] at hnone
-  | EHashmapMap m f hm hf hkeys hat hev ihm ihf ihev =>
-    rintro hs
-    cases hs with
-    | hashmapMapMap h => exact ihm h
-    | hashmapMapMapNotHashmap hev' hn => obtain rfl := Eval.unique hm hev'; exact hn ⟨_, rfl⟩
-    | hashmapMapFn h => exact ihf h
-    | hashmapMapFnNotClosure hev' hn =>
-      obtain rfl := Eval.unique hf hev'; exact hn ⟨_, _, _, _, rfl⟩
-    | hashmapMapArgs hml hfl hmem hnat =>
-      obtain rfl := Value.hashmap.inj (Eval.unique hm hml)
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      obtain ⟨_, hb⟩ :=
-        List.exists_mem_zip_left (by simpa using congrArg List.length hkeys) hmem
-      exact hnat (hat _ hb)
-    | hashmapMapCall hml hfl hmem _ h =>
-      obtain rfl := Value.hashmap.inj (Eval.unique hm hml)
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := Value.closure.inj (Eval.unique hf hfl)
-      obtain ⟨_, hb⟩ :=
-        List.exists_mem_zip_left (by simpa using congrArg List.length hkeys) hmem
-      exact ihev _ hb h
-  | EHashmapToList m hm ihm =>
-    rintro hs
-    cases hs with
-    | hashmapToListOperand h => exact ihm h
-    | hashmapToListNotHashmap hev hn => obtain rfl := Eval.unique hm hev; exact hn ⟨_, rfl⟩
-  | EArrayIndex a i ha hi iha ihi =>
-    rintro hs
-    cases hs with
-    | arrayIndexOperand h => exact iha h
-    | arrayIndexNotArray hev hn => obtain rfl := Eval.unique ha hev; exact hn ⟨_, rfl⟩
-    | arrayIndexIndex h => exact ihi h
-    | arrayIndexIndexNotInt hev hn => obtain rfl := Eval.unique hi hev; exact hn ⟨_, rfl⟩
-  | EArrayToList a ha iha =>
-    rintro hs
-    cases hs with
-    | arrayToListOperand h => exact iha h
-    | arrayToListNotArray hev hn => obtain rfl := Eval.unique ha hev; exact hn ⟨_, rfl⟩
-  | EArrayFromList l hl ihl =>
-    rintro hs
-    cases hs with
-    | arrayFromListOperand h => exact ihl h
-    | arrayFromListNotList hev hn => obtain rfl := Eval.unique hl hev; exact hn ⟨_, rfl⟩
   | ETupleNew es hlen hev ihev =>
     rintro hs
     cases hs with
@@ -1188,6 +618,41 @@ public theorem Eval.not_stuck {td : TypeDecls} {env : Env} {e : Expression} {v :
     | tupleGetIndex hev hnone =>
       obtain rfl := Value.tuple.inj (Eval.unique he hev)
       simp [hi] at hnone
+  | @EPrim s vs env trace v r tys args hs hlen hargs hat hcalls hrep ihargs ihcalls =>
+    -- Each rule that runs the implementation reaches a point along calls that agree with the ones
+    -- this derivation replayed, so the replay carries on from that point — which no replay can do
+    -- from a dead end or a call of a non-closure, and which makes the call one this derivation made.
+    have hrun : ∀ {s' : PrimSpec} {vs' : List Value} {tr : List CallRec} {q : Prog Value},
+        r.spec? = some s' → args.length = vs'.length → (∀ p ∈ args.zip vs', Eval td env p.1 p.2) →
+        (∀ c ∈ tr, Eval td (Env.extend ⟨c.cb, c.cg⟩ c.ps c.args) c.body c.res) →
+        (s'.impl vs').Reaches tr q → ∃ tr', q.Replays tr' v ∧ ∀ c ∈ tr', c ∈ trace := by
+      intro s' vs' tr q hs' hlen' hargs' hcalls' hreach
+      rw [hs, Option.some.injEq] at hs'
+      subst hs'
+      obtain rfl := List.eq_of_zip_unique hlen hlen'
+        fun p hp q hq hpq => Eval.unique (hargs p hp) (by rw [hpq]; exact hargs' q hq)
+      exact hreach.replays hrep (Stuck.callsAgree hcalls' hcalls)
+    rintro hst
+    cases hst with
+    | primUnresolved hn => rw [hs] at hn; cases hn
+    | primArg hmem h =>
+      obtain ⟨_, hb⟩ := List.exists_mem_zip_left hlen hmem
+      exact ihargs _ hb h
+    | primStuck hs' hlen' hargs' _ hcalls' hreach =>
+      obtain ⟨_, hq, -⟩ := hrun hs' hlen' hargs' hcalls' hreach
+      cases hq
+    | primCallNotClosure hs' hlen' hargs' _ hcalls' hreach hn =>
+      obtain ⟨_, hq, -⟩ := hrun hs' hlen' hargs' hcalls' hreach
+      cases hq
+      exact hn ⟨_, _, _, _, rfl⟩
+    | primCallArgs hs' hlen' hargs' _ hcalls' hreach hn =>
+      obtain ⟨_, hq, hsub⟩ := hrun hs' hlen' hargs' hcalls' hreach
+      cases hq
+      exact hn (hat _ (hsub _ List.mem_cons_self))
+    | primCallBody hs' hlen' hargs' _ hcalls' hreach _ h =>
+      obtain ⟨_, hq, hsub⟩ := hrun hs' hlen' hargs' hcalls' hreach
+      cases hq
+      exact ihcalls _ (hsub _ List.mem_cons_self) h
 
 /-! ## Refuting a derivation, form by form
 
@@ -1336,8 +801,8 @@ public theorem Stuck.not_app_global {td : TypeDecls} {env : Env} {x : String} {d
     (by rw [Env.lookup_of_globals hb, hd, Option.map_some]; rfl) hargs hat hbody
 
 /-- A comparison is not stuck where neither operand is and every pair of values they can produce has
-an answer.  `Ty.comparable` is the type checker's side of that third hypothesis; nothing here
-derives one from the other, so a caller supplies it about the values it has. -/
+an answer.  `Ty.comparable` is the type checker's side of that third hypothesis, and
+`Value.beq?_isSome_of_comparable` derives it for typed values. -/
 public theorem Stuck.not_equals {td : TypeDecls} {env : Env} {l r : Expression}
     (hl : ¬Stuck td env l) (hr : ¬Stuck td env r)
     (hcmp : ∀ v₁ v₂, Eval td env l v₁ → Eval td env r v₂ → (Value.beq? v₁ v₂).isSome) :
@@ -1387,19 +852,8 @@ public theorem Stuck.not_minus {td : TypeDecls} {env : Env} {e₁ e₂ : Express
   | minusRight h => exact h₂ h
   | minusRightNotInt hev hn => exact hn (hi₂ _ hev)
 
-public theorem Stuck.not_min {td : TypeDecls} {env : Env} {e₁ e₂ : Expression}
-    (h₁ : ¬Stuck td env e₁) (h₂ : ¬Stuck td env e₂)
-    (hi₁ : ∀ v, Eval td env e₁ v → v.IsInt) (hi₂ : ∀ v, Eval td env e₂ v → v.IsInt) :
-    ¬Stuck td env (.min e₁ e₂) := by
-  rintro hs
-  cases hs with
-  | minLeft h => exact h₁ h
-  | minLeftNotInt hev hn => exact hn (hi₁ _ hev)
-  | minRight h => exact h₂ h
-  | minRightNotInt hev hn => exact hn (hi₂ _ hev)
-
 /-- A negation is not stuck where its operand is not stuck and produces `bool`s, and that is all
-either of its rules can be — `Stuck.not_listLength`'s shape over `bool` rather than `list`. -/
+either of its rules can be. -/
 public theorem Stuck.not_boolNot {td : TypeDecls} {env : Env} {e : Expression}
     (he : ¬Stuck td env e) (hb : ∀ v, Eval td env e v → v.IsBool) :
     ¬Stuck td env (.boolNot e) := by
@@ -1407,24 +861,6 @@ public theorem Stuck.not_boolNot {td : TypeDecls} {env : Env} {e : Expression}
   cases hs with
   | boolNotOperand h => exact he h
   | boolNotNotBool hev hn => exact hn (hb _ hev)
-
-/-- A string length is not stuck where its operand is not stuck and produces `string`s. -/
-public theorem Stuck.not_stringLength {td : TypeDecls} {env : Env} {e : Expression}
-    (he : ¬Stuck td env e) (hs : ∀ v, Eval td env e v → v.IsString) :
-    ¬Stuck td env (.stringLength e) := by
-  rintro h
-  cases h with
-  | stringLengthOperand h => exact he h
-  | stringLengthNotString hev hn => exact hn (hs _ hev)
-
-/-- A file name is not stuck where its operand is not stuck and produces `string`s. -/
-public theorem Stuck.not_filePathFileName {td : TypeDecls} {env : Env} {e : Expression}
-    (he : ¬Stuck td env e) (hs : ∀ v, Eval td env e v → v.IsString) :
-    ¬Stuck td env (.filePathFileName e) := by
-  rintro h
-  cases h with
-  | filePathFileNameOperand h => exact he h
-  | filePathFileNameNotString hev hn => exact hn (hs _ hev)
 
 /-- A match on an option whose empty case is an `unreachable` is not stuck where its scrutinee is not
 stuck, produces options, and leaves the other case not stuck under whatever it bound.
@@ -1494,196 +930,89 @@ public theorem Stuck.not_lcons {td : TypeDecls} {env : Env} {e₁ e₂ : Express
   | lconsTail h => exact h₂ h
   | lconsTailNotList hev hn => exact hn (hl _ hev)
 
-/-- A length is not stuck where its operand is not stuck and produces lists, and that is all either
-of its rules can be. -/
-public theorem Stuck.not_listLength {td : TypeDecls} {env : Env} {e : Expression}
-    (he : ¬Stuck td env e) (hl : ∀ v, Eval td env e v → v.IsList) :
-    ¬Stuck td env (.listLength e) := by
-  rintro hs
-  cases hs with
-  | listLengthOperand h => exact he h
-  | listLengthNotList hev hn => exact hn (hl _ hev)
+/-- A primitive is not stuck where it resolves, no operand is stuck, and every run of its
+implementation over the operands' values, along calls that fit and answered, is at an answer or at a
+call of a closure that fits and is not stuck.
 
-/-- An index is not stuck where neither operand is, the first produces lists and the second `int`s.
-An index the list has no element at is not among its rules — that is the empty option, which is a
-value like any other — so nothing is asked about the position. -/
-public theorem Stuck.not_listIndex {td : TypeDecls} {env : Env} {l i : Expression}
-    (hl : ¬Stuck td env l) (hi : ¬Stuck td env i)
-    (hlist : ∀ v, Eval td env l v → v.IsList) (hint : ∀ v, Eval td env i v → v.IsInt) :
-    ¬Stuck td env (.listIndex l i) := by
-  rintro hs
-  cases hs with
-  | listIndexOperand h => exact hl h
-  | listIndexNotList hev hn => exact hn (hlist _ hev)
-  | listIndexIndex h => exact hi h
-  | listIndexIndexNotInt hev hn => exact hn (hint _ hev)
+The generic refutation every primitive goes through: what a caller proves about a particular one is
+the last hypothesis, read off its implementation. -/
+public theorem Stuck.not_prim {td : TypeDecls} {env : Env} {r : PrimRef} {tys : List Ty}
+    {args : List Expression} {s : PrimSpec} (hs : r.spec? = some s)
+    (hargs : ∀ a ∈ args, ¬Stuck td env a)
+    (hrun : ∀ vs tr q, args.length = vs.length → (∀ p ∈ args.zip vs, Eval td env p.1 p.2) →
+      (∀ c ∈ tr, ArgsHaveType td c.ps c.args) →
+      (∀ c ∈ tr, Eval td (Env.extend ⟨c.cb, c.cg⟩ c.ps c.args) c.body c.res) →
+      (s.impl vs).Reaches tr q →
+      (∃ a, q = .ret a) ∨ ∃ cb cg ps body xs k, q = .call (.closure cb cg ps body) xs k ∧
+        ArgsHaveType td ps xs ∧ ¬Stuck td (Env.extend ⟨cb, cg⟩ ps xs) body) :
+    ¬Stuck td env (.prim r tys args) := by
+  rintro hst
+  cases hst with
+  | primUnresolved hn => rw [hs] at hn; cases hn
+  | primArg hmem h => exact hargs _ hmem h
+  | primStuck hs' hlen hargs' hat hcalls hreach =>
+    rw [hs, Option.some.injEq] at hs'
+    subst hs'
+    rcases hrun _ _ _ hlen hargs' hat hcalls hreach with ⟨_, h⟩ | ⟨_, _, _, _, _, _, h, -⟩ <;>
+      cases h
+  | primCallNotClosure hs' hlen hargs' hat hcalls hreach hn =>
+    rw [hs, Option.some.injEq] at hs'
+    subst hs'
+    rcases hrun _ _ _ hlen hargs' hat hcalls hreach with ⟨_, h⟩ | ⟨_, _, _, _, _, _, h, -⟩
+    · cases h
+    · cases h; exact hn ⟨_, _, _, _, rfl⟩
+  | primCallArgs hs' hlen hargs' hat hcalls hreach hn =>
+    rw [hs, Option.some.injEq] at hs'
+    subst hs'
+    rcases hrun _ _ _ hlen hargs' hat hcalls hreach with ⟨_, h⟩ | ⟨_, _, _, _, _, _, h, hfit, -⟩
+    · cases h
+    · cases h; exact hn hfit
+  | primCallBody hs' hlen hargs' hat hcalls hreach _ hb =>
+    rw [hs, Option.some.injEq] at hs'
+    subst hs'
+    rcases hrun _ _ _ hlen hargs' hat hcalls hreach with ⟨_, h⟩ | ⟨_, _, _, _, _, _, h, -, hns⟩
+    · cases h
+    · cases h; exact hns hb
 
-/-- `Stuck.not_listIndex` over an array. -/
-public theorem Stuck.not_arrayIndex {td : TypeDecls} {env : Env} {a i : Expression}
-    (ha : ¬Stuck td env a) (hi : ¬Stuck td env i)
-    (harr : ∀ v, Eval td env a v → v.IsArray) (hint : ∀ v, Eval td env i v → v.IsInt) :
-    ¬Stuck td env (.arrayIndex a i) := by
-  rintro hs
-  cases hs with
-  | arrayIndexOperand h => exact ha h
-  | arrayIndexNotArray hev hn => exact hn (harr _ hev)
-  | arrayIndexIndex h => exact hi h
-  | arrayIndexIndexNotInt hev hn => exact hn (hint _ hev)
-
-public theorem Stuck.not_arrayToList {td : TypeDecls} {env : Env} {a : Expression}
-    (ha : ¬Stuck td env a) (harr : ∀ v, Eval td env a v → v.IsArray) :
-    ¬Stuck td env (.arrayToList a) := by
-  rintro hs
-  cases hs with
-  | arrayToListOperand h => exact ha h
-  | arrayToListNotArray hev hn => exact hn (harr _ hev)
-
-public theorem Stuck.not_arrayFromList {td : TypeDecls} {env : Env} {l : Expression}
-    (hl : ¬Stuck td env l) (hlist : ∀ v, Eval td env l v → v.IsList) :
-    ¬Stuck td env (.arrayFromList l) := by
-  rintro hs
-  cases hs with
-  | arrayFromListOperand h => exact hl h
-  | arrayFromListNotList hev hn => exact hn (hlist _ hev)
-
-/-- A get on a hashmap is not stuck where neither operand is, the first produces hashmaps, and every
-key the second can produce has an answer in them.  A key the map does not bind is not among its
-rules: that is the empty option, so what the last hypothesis rules out is a key that cannot be
-*compared*. -/
-public theorem Stuck.not_hashmapGet {td : TypeDecls} {env : Env} {m k : Expression}
-    (hm : ¬Stuck td env m) (hk : ¬Stuck td env k)
-    (hmap : ∀ v, Eval td env m v → v.IsHashmap)
-    (hlookup : ∀ kvs vk, Eval td env m (.hashmap kvs) → Eval td env k vk →
-      (KeyValues.lookup? kvs vk).isSome) :
-    ¬Stuck td env (.hashmapGet m k) := by
-  rintro hs
-  cases hs with
-  | hashmapGetMap h => exact hm h
-  | hashmapGetMapNotHashmap hev hn => exact hn (hmap _ hev)
-  | hashmapGetKey h => exact hk h
-  | hashmapGetIncomparable hev hkev hnone =>
-    have := hlookup _ _ hev hkev
-    simp [hnone] at this
-
-/-- A mapping is not stuck where neither operand is, the first produces lists, the second closures,
-and every call it makes fits the closure and is not stuck.
-
-`hcall` is the one hypothesis the call rules share, and it is stated per element: a mapping is
-stuck as soon as one call is, so which element that was is the whole of what those rules say. -/
-public theorem Stuck.not_listMap {td : TypeDecls} {env : Env} {e f : Expression}
-    (he : ¬Stuck td env e) (hf : ¬Stuck td env f)
-    (hlist : ∀ v, Eval td env e v → v.IsList)
-    (hclosure : ∀ v, Eval td env f v → v.IsClosure)
-    (hcall : ∀ (vs : List Value) (cb : Bindings) (cg : Globals) (ps : Context) (body : Expression),
-      Eval td env e (.list vs) → Eval td env f (.closure cb cg ps body) → ∀ w ∈ vs,
-        ArgsHaveType td ps [w] ∧ ¬Stuck td (Env.extend ⟨cb, cg⟩ ps [w]) body) :
-    ¬Stuck td env (.listMap e f) := by
-  rintro hs
-  cases hs with
-  | listMapOperand h => exact he h
-  | listMapNotList hev hn => exact hn (hlist _ hev)
-  | listMapFn h => exact hf h
-  | listMapFnNotClosure hev hn => exact hn (hclosure _ hev)
-  | listMapArg hel hfl hmem hnat => exact hnat (hcall _ _ _ _ _ hel hfl _ hmem).1
-  | listMapCall hel hfl hmem _ h => exact (hcall _ _ _ _ _ hel hfl _ hmem).2 h
-
-/-- A flat mapping is a mapping's hypotheses with one more clause on each call: what it produced is
-a list, which is the one thing this form asks of a call's result. -/
-public theorem Stuck.not_listFlatMap {td : TypeDecls} {env : Env} {e f : Expression}
-    (he : ¬Stuck td env e) (hf : ¬Stuck td env f)
-    (hlist : ∀ v, Eval td env e v → v.IsList)
-    (hclosure : ∀ v, Eval td env f v → v.IsClosure)
-    (hcall : ∀ (vs : List Value) (cb : Bindings) (cg : Globals) (ps : Context) (body : Expression),
-      Eval td env e (.list vs) → Eval td env f (.closure cb cg ps body) → ∀ w ∈ vs,
-        ArgsHaveType td ps [w] ∧ ¬Stuck td (Env.extend ⟨cb, cg⟩ ps [w]) body ∧
-          ∀ u, Eval td (Env.extend ⟨cb, cg⟩ ps [w]) body u → u.IsList) :
-    ¬Stuck td env (.listFlatMap e f) := by
-  rintro hs
-  cases hs with
-  | listFlatMapOperand h => exact he h
-  | listFlatMapNotList hev hn => exact hn (hlist _ hev)
-  | listFlatMapFn h => exact hf h
-  | listFlatMapFnNotClosure hev hn => exact hn (hclosure _ hev)
-  | listFlatMapArg hel hfl hmem hnat => exact hnat (hcall _ _ _ _ _ hel hfl _ hmem).1
-  | listFlatMapCall hel hfl hmem _ h => exact (hcall _ _ _ _ _ hel hfl _ hmem).2.1 h
-  | listFlatMapCallNotList hel hfl hmem _ hev hn =>
-    exact hn ((hcall _ _ _ _ _ hel hfl _ hmem).2.2 _ hev)
-
-/-- A search is a flat mapping's hypotheses with a `bool` asked of each call in place of a list, and
-with the calls spoken for over the whole list rather than over the elements the search reaches.
-
-That is weaker than the rules allow — an element after the first match is never handed to the
-predicate — and it is what a caller can supply: which elements were reached depends on what the
-calls answered, so a hypothesis about all of them is the one that does not have to know. -/
-public theorem Stuck.not_listFindIndex {td : TypeDecls} {env : Env} {e f : Expression}
-    (he : ¬Stuck td env e) (hf : ¬Stuck td env f)
-    (hlist : ∀ v, Eval td env e v → v.IsList)
-    (hclosure : ∀ v, Eval td env f v → v.IsClosure)
-    (hcall : ∀ (vs : List Value) (cb : Bindings) (cg : Globals) (ps : Context) (body : Expression),
-      Eval td env e (.list vs) → Eval td env f (.closure cb cg ps body) → ∀ w ∈ vs,
-        ArgsHaveType td ps [w] ∧ ¬Stuck td (Env.extend ⟨cb, cg⟩ ps [w]) body ∧
-          ∀ u, Eval td (Env.extend ⟨cb, cg⟩ ps [w]) body u → u.IsBool) :
-    ¬Stuck td env (.listFindIndex e f) := by
-  rintro hs
-  cases hs with
-  | listFindIndexOperand h => exact he h
-  | listFindIndexNotList hev hn => exact hn (hlist _ hev)
-  | listFindIndexFn h => exact hf h
-  | listFindIndexFnNotClosure hev hn => exact hn (hclosure _ hev)
-  | listFindIndexArg hel hfl _ _ hnat =>
-    exact hnat (hcall _ _ _ _ _ hel hfl _ (by simp)).1
-  | listFindIndexCall hel hfl _ _ _ h =>
-    exact (hcall _ _ _ _ _ hel hfl _ (by simp)).2.1 h
-  | listFindIndexCallNotBool hel hfl _ _ _ hev hn =>
-    exact hn ((hcall _ _ _ _ _ hel hfl _ (by simp)).2.2 _ hev)
-
-/-- A filter is a search's hypotheses unchanged — the same predicate, asked for the same `bool` at
-every element.
-
-What differs is that here the hypothesis is no stronger than the rules: a search's calls are made
-only about the elements it reaches, so asking about all of them gives away something, while a filter
-asks about every element anyway. -/
-public theorem Stuck.not_listFilter {td : TypeDecls} {env : Env} {e f : Expression}
-    (he : ¬Stuck td env e) (hf : ¬Stuck td env f)
-    (hlist : ∀ v, Eval td env e v → v.IsList)
-    (hclosure : ∀ v, Eval td env f v → v.IsClosure)
-    (hcall : ∀ (vs : List Value) (cb : Bindings) (cg : Globals) (ps : Context) (body : Expression),
-      Eval td env e (.list vs) → Eval td env f (.closure cb cg ps body) → ∀ w ∈ vs,
-        ArgsHaveType td ps [w] ∧ ¬Stuck td (Env.extend ⟨cb, cg⟩ ps [w]) body ∧
-          ∀ u, Eval td (Env.extend ⟨cb, cg⟩ ps [w]) body u → u.IsBool) :
-    ¬Stuck td env (.listFilter e f) := by
-  rintro hs
-  cases hs with
-  | listFilterOperand h => exact he h
-  | listFilterNotList hev hn => exact hn (hlist _ hev)
-  | listFilterFn h => exact hf h
-  | listFilterFnNotClosure hev hn => exact hn (hclosure _ hev)
-  | listFilterArg hel hfl hmem hnat => exact hnat (hcall _ _ _ _ _ hel hfl _ hmem).1
-  | listFilterCall hel hfl hmem _ h => exact (hcall _ _ _ _ _ hel hfl _ hmem).2.1 h
-  | listFilterCallNotBool hel hfl hmem _ hev hn =>
-    exact hn ((hcall _ _ _ _ _ hel hfl _ hmem).2.2 _ hev)
-
-/-- A sort by a comparison is a search's hypotheses with the calls taking two elements rather than
-one: the comparison is asked about a pair, so `hcall` is over two elements of the list. -/
-public theorem Stuck.not_listSortBy {td : TypeDecls} {env : Env} {e f : Expression}
-    (he : ¬Stuck td env e) (hf : ¬Stuck td env f)
-    (hlist : ∀ v, Eval td env e v → v.IsList)
-    (hclosure : ∀ v, Eval td env f v → v.IsClosure)
-    (hcall : ∀ (vs : List Value) (cb : Bindings) (cg : Globals) (ps : Context) (body : Expression),
-      Eval td env e (.list vs) → Eval td env f (.closure cb cg ps body) → ∀ a ∈ vs, ∀ b ∈ vs,
-        ArgsHaveType td ps [a, b] ∧ ¬Stuck td (Env.extend ⟨cb, cg⟩ ps [a, b]) body ∧
-          ∀ u, Eval td (Env.extend ⟨cb, cg⟩ ps [a, b]) body u → u.IsBool) :
-    ¬Stuck td env (.listSortBy e f) := by
-  rintro hs
-  cases hs with
-  | listSortByOperand h => exact he h
-  | listSortByNotList hev hn => exact hn (hlist _ hev)
-  | listSortByFn h => exact hf h
-  | listSortByFnNotClosure hev hn => exact hn (hclosure _ hev)
-  | listSortByArgs hel hfl ha hb hnat => exact hnat (hcall _ _ _ _ _ hel hfl _ ha _ hb).1
-  | listSortByCall hel hfl ha hb _ h => exact (hcall _ _ _ _ _ hel hfl _ ha _ hb).2.1 h
-  | listSortByCallNotBool hel hfl ha hb _ hev hn =>
-    exact hn ((hcall _ _ _ _ _ hel hfl _ ha _ hb).2.2 _ hev)
+/-- A well-typed primitive is not stuck where no operand is and no closure body its implementation
+reaches is: `PrimSpec.safe` rules out the dead ends, the calls of non-closures and the calls with
+arguments that do not fit, leaving only the bodies to the caller. -/
+public theorem Stuck.not_prim_of_infer {td : TypeDecls} {env : Env} {ctx : Context} {r : PrimRef}
+    {tys : List Ty} {args : List Expression} {t : Ty} {s : PrimSpec} (hs : r.spec? = some s)
+    (henv : Env.HasType td env ctx)
+    (ht : (Expression.prim r tys args).infer td (ctx ++ Globals.types env.globals) = some t)
+    (hargs : ∀ a ∈ args, ¬Stuck td env a)
+    (hbodies : ∀ vs tr cb cg ps body xs k, args.length = vs.length →
+      (∀ p ∈ args.zip vs, Eval td env p.1 p.2) →
+      (∀ c ∈ tr, ArgsHaveType td c.ps c.args) →
+      (∀ c ∈ tr, Eval td (Env.extend ⟨c.cb, c.cg⟩ c.ps c.args) c.body c.res) →
+      (s.impl vs).Reaches tr (.call (.closure cb cg ps body) xs k) → ArgsHaveType td ps xs →
+      ¬Stuck td (Env.extend ⟨cb, cg⟩ ps xs) body) :
+    ¬Stuck td env (.prim r tys args) := by
+  obtain ⟨sig, ts, hsig, hts, happ⟩ := Expression.infer_prim_eq_some.mp ht
+  rw [PrimRef.sig?_of_spec? hs, Option.some.injEq] at hsig
+  subst hsig
+  obtain ⟨σ, rfl, hholds, rfl⟩ := Scheme.apply_sound happ
+  refine Stuck.not_prim hs hargs fun vs tr q hlen hev hat hcalls hreach => ?_
+  obtain ⟨hvlen, hvall⟩ :=
+    Value.hasType_zip_of_inferList hlen hts fun p hp t' ht' => Eval.hasType (hev p hp) henv ht'
+  have hq := hreach.safe (_root_.PrimSpec.safe _ td σ _ hholds ⟨hvlen, hvall⟩) fun c hc ps r hf => by
+    obtain ⟨cctx, r', hcenv, hbody, heq⟩ := Value.hasType_closure_iff.mp hf
+    injection heq with _ hr
+    subst hr
+    exact Eval.hasType (hcalls c hc) (Env.hasType_extend (hat c hc) hcenv) (by simpa using hbody)
+  cases q with
+  | ret a => exact .inl ⟨a, rfl⟩
+  | stuck => exact hq.elim
+  | call g xs k =>
+    obtain ⟨ps', r', hg, hxs, -⟩ := hq
+    obtain ⟨cb, cg, ps, body, rfl⟩ := Value.eq_closure_of_hasType hg
+    obtain ⟨_, _, _, _, heq⟩ := Value.hasType_closure_iff.mp hg
+    injection heq with hps
+    subst hps
+    have hfit := ArgsHaveType.of_listHasType hxs
+    exact .inr ⟨cb, cg, ps, body, xs, k, rfl, hfit,
+      hbodies vs tr cb cg ps body xs k hlen hev hat hcalls hreach hfit⟩
 
 /-- Calling `f` on `vs` does not go wrong, where `f` is a closure: a hypothesis about a function
 value a body calls but does not define, such as one carried in a struct field. -/

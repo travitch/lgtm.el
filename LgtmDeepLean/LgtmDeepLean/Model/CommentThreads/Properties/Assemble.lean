@@ -778,12 +778,15 @@ private theorem linkReplies.eval_newRoots {td : TypeDecls} {gs : Globals}
           [("state0", threadsValue nodes sids roots), ("threadLoc", loc), ("comment", c)] [] →
         Eval.Yields td env
           (.optionMatch
-            (.hashmapGet (.structGet (.varRef "state0") "locationRoots") (.varRef "threadLoc"))
-            (.hashmapPut (.structGet (.varRef "state0") "locationRoots") (.varRef "threadLoc")
-              (.lcons (.structGet (.varRef "comment") "ref") (.lnil (.struct "CommentRef"))))
+            (.prim (.builtin .hashmapGet) []
+                [.structGet (.varRef "state0") "locationRoots", .varRef "threadLoc"])
+            (.prim (.builtin .hashmapPut) []
+                [.structGet (.varRef "state0") "locationRoots", .varRef "threadLoc",
+                 .lcons (.structGet (.varRef "comment") "ref") (.lnil (.struct "CommentRef"))])
             "refs"
-            (.hashmapPut (.structGet (.varRef "state0") "locationRoots") (.varRef "threadLoc")
-              (.lcons (.structGet (.varRef "comment") "ref") (.varRef "refs"))))
+            (.prim (.builtin .hashmapPut) []
+                [.structGet (.varRef "state0") "locationRoots", .varRef "threadLoc",
+                 .lcons (.structGet (.varRef "comment") "ref") (.varRef "refs")]))
           (.hashmap roots1)) ∧
       fr1 loc = some (.list (ref :: existing)) ∧
       (∀ w, fr loc = some w → w = .list existing) ∧

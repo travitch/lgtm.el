@@ -44,7 +44,8 @@ def CommentThreads.commentInThread.body (nextIndex : Expression) : Expression :=
       | some(idx) => idx;
     let nextIndex := ~(nextIndex);
     let nextCommentRef :=
-      match ~(Expression.listIndex (.varRef "linearizedCommentRefs") (.varRef "nextIndex")) with
+      match ~(Expression.prim (.builtin .listIndex) []
+          [.varRef "linearizedCommentRefs", .varRef "nextIndex"]) with
       | none => (unreachable "The next comment index must exist in the linearized comment list" : struct CommentRef)
       | some(r) => r;
     new SelectedComment { version = selection.version, thread = selection.thread, comment = nextCommentRef }]
@@ -395,16 +396,15 @@ theorem CommentThreads.previousCommentInThread.apply_inv {td : TypeDecls} {gs : 
       v.field? "comment" = some r :=
   CommentThreads.commentInThread.apply_inv (idxOf := fun _ i => max 0 (i - 1)) rfl rfl hDeclares
     (fun _ i _ _ _ hidx hev => by
-      cases hev with
-      | EMax _ _ h₁ h₂ =>
-        obtain ⟨a, b, ha, hb, e₂⟩ := Eval.minus_inv h₂
-        have e₁ := Eval.intLit_inv h₁
-        have ea := Eval.varRef_inv ha
-        have eb := Eval.intLit_inv hb
-        rw [hidx] at ea
-        simp only [Value.int.injEq, Option.some.injEq] at e₁ e₂ ea eb
-        subst e₁ e₂ ea eb
-        rfl)
+      obtain ⟨_, _, h₁, h₂, rfl⟩ := Eval.max_inv hev
+      obtain ⟨a, b, ha, hb, e₂⟩ := Eval.minus_inv h₂
+      have e₁ := Eval.intLit_inv h₁
+      have ea := Eval.varRef_inv ha
+      have eb := Eval.intLit_inv hb
+      rw [hidx] at ea
+      simp only [Value.int.injEq, Option.some.injEq] at e₁ e₂ ea eb
+      subst e₁ e₂ ea eb
+      rfl)
     h
 
 /-- A declaration answers a call with one value. -/
@@ -554,15 +554,15 @@ def CommentThreads.thread.body (idxName thrName : String)
     (.app (.varRef "CommentThreads.toThreadsOrdered") [.varRef "threads", .varRef "manager"])
     (.let_ "expectThreadAt"
       (.lam [("idx", .int)]
-        (.optionMatch (.listIndex (.varRef "orderedThreads") (.varRef "idx"))
+        (.optionMatch (.prim (.builtin .listIndex) [] [.varRef "orderedThreads", .varRef "idx"])
           (.unreachable (.struct "CommentThread") "Thread indexing is required to be total") "thread"
           (.varRef "thread")))
       (.ite (.equals (.varRef "version") (.structGet (.varRef "selection") "version"))
         (.optionMatch
-          (.listFindIndex (.varRef "orderedThreads")
-            (.lam [("thread", .struct "CommentThread")]
+          (.prim (.builtin .listFindIndex) [] [.varRef "orderedThreads",
+            .lam [("thread", .struct "CommentThread")]
               (.equals (.structGet (.varRef "thread") "value")
-                (.structGet (.structGet (.varRef "selection") "thread") "value"))))
+                (.structGet (.structGet (.varRef "selection") "thread") "value"))])
           (.optionNone (.struct "SelectedComment")) "currentIndex"
           (.let_ idxName nextIndex
             (.let_ thrName (.app (.varRef "expectThreadAt") [.varRef idxName])
@@ -932,7 +932,8 @@ theorem KeyValues.mem_of_lookup?_key {kvs : KeyValues} {k v : Value}
       exact ⟨k'', List.mem_cons_of_mem _ hk'', hb⟩
     · simp at h
 
-/-- `List.foldSteps_induct` with the elements folded so far in view. -/
+/-- A property every step preserves holds of where the fold ends up, with the elements folded so far
+in view. -/
 theorem List.foldSteps_induct_prefix {α β : Type} {P : List β → α → Prop} :
     ∀ {a : α} {vs : List β} {accs : List α} {d : List β}, vs.length = accs.length → P d a →
       (∀ p ∈ List.foldSteps a vs accs, ∀ d, P d p.1.1 → P (d ++ [p.1.2]) p.2) →
@@ -1151,42 +1152,51 @@ def CommentBatch.isWellFormed.step : Expression :=
   .optionMatch (.varRef "acc") (.optionNone (.struct "BatchScan")) "s"
     (.optionMatch (.structGet (.varRef "c") "backendId") (.optionNone (.struct "BatchScan")) "sid"
       (.optionMatch
-        (.hashmapGet (.structGet (.varRef "s") "seenRefs") (.structGet (.varRef "c") "ref"))
+        (.prim (.builtin .hashmapGet) []
+          [.structGet (.varRef "s") "seenRefs", .structGet (.varRef "c") "ref"])
         (.let_ "asParentOk"
-          (.optionMatch (.hashmapGet (.structGet (.varRef "s") "earliestReply") (.varRef "sid"))
+          (.optionMatch
+            (.prim (.builtin .hashmapGet) []
+              [.structGet (.varRef "s") "earliestReply", .varRef "sid"])
             (.boolLit true) "t"
             (.lt (.structGet (.varRef "c") "createdTimestamp") (.varRef "t")))
           (.let_ "s1"
             (.structUpdate (.varRef "s")
               [("seenRefs",
-                  .hashmapPut (.structGet (.varRef "s") "seenRefs")
-                    (.structGet (.varRef "c") "ref") (.boolLit true)),
+                  .prim (.builtin .hashmapPut) []
+                    [.structGet (.varRef "s") "seenRefs", .structGet (.varRef "c") "ref",
+                      .boolLit true]),
                 ("latestCreated",
-                  .hashmapPut (.structGet (.varRef "s") "latestCreated") (.varRef "sid")
-                    (.optionMatch
-                      (.hashmapGet (.structGet (.varRef "s") "latestCreated") (.varRef "sid"))
-                      (.structGet (.varRef "c") "createdTimestamp") "t"
-                      (.max (.varRef "t") (.structGet (.varRef "c") "createdTimestamp"))))])
+                  .prim (.builtin .hashmapPut) []
+                    [.structGet (.varRef "s") "latestCreated", .varRef "sid",
+                      .optionMatch
+                        (.prim (.builtin .hashmapGet) []
+                          [.structGet (.varRef "s") "latestCreated", .varRef "sid"])
+                        (.structGet (.varRef "c") "createdTimestamp") "t"
+                        (.prim (.builtin .intMax) []
+                          [.varRef "t", .structGet (.varRef "c") "createdTimestamp"])])])
             (.optionMatch (.structGet (.varRef "c") "parent")
               (.ite (.varRef "asParentOk") (.optionSome (.varRef "s1"))
                 (.optionNone (.struct "BatchScan")))
               "pid"
               (.let_ "asReplyOk"
                 (.optionMatch
-                  (.hashmapGet (.structGet (.varRef "s1") "latestCreated") (.varRef "pid"))
+                  (.prim (.builtin .hashmapGet) []
+                    [.structGet (.varRef "s1") "latestCreated", .varRef "pid"])
                   (.boolLit true) "t"
                   (.lt (.varRef "t") (.structGet (.varRef "c") "createdTimestamp")))
                 (.ite (.boolAnd (.varRef "asParentOk") (.varRef "asReplyOk"))
                   (.optionSome
                     (.structUpdate (.varRef "s1")
                       [("earliestReply",
-                          .hashmapPut (.structGet (.varRef "s1") "earliestReply") (.varRef "pid")
-                            (.optionMatch
-                              (.hashmapGet (.structGet (.varRef "s1") "earliestReply")
-                                (.varRef "pid"))
-                              (.structGet (.varRef "c") "createdTimestamp") "t"
-                              (.min (.varRef "t")
-                                (.structGet (.varRef "c") "createdTimestamp"))))]))
+                          .prim (.builtin .hashmapPut) []
+                            [.structGet (.varRef "s1") "earliestReply", .varRef "pid",
+                              .optionMatch
+                                (.prim (.builtin .hashmapGet) []
+                                  [.structGet (.varRef "s1") "earliestReply", .varRef "pid"])
+                                (.structGet (.varRef "c") "createdTimestamp") "t"
+                                (.prim (.builtin .intMin) []
+                                  [.varRef "t", .structGet (.varRef "c") "createdTimestamp"])])]))
                   (.optionNone (.struct "BatchScan")))))))
         "_b" (.optionNone (.struct "BatchScan"))))
 
@@ -1285,8 +1295,7 @@ theorem CommentBatch.isWellFormed.step_scan {td : TypeDecls} {env : Env} {p : Li
   simp only [List.zip_cons_cons, List.zip_nil_right, List.mem_cons, List.not_mem_nil,
     forall_eq_or_imp, or_false, forall_eq] at hus
   obtain ⟨hput1, hput2⟩ := hus
-  cases hput1 with
-  | @EHashmapPut _ _ _ _ R' _ _ _ hm hk hv her1 =>
+  obtain ⟨_, _, _, R', hm, hk, hv, her1, rfl⟩ := Eval.hashmapPut_inv hput1
   replace hm := Eval.field?_of_structGet_varRef (u := .struct name fvs) (by simp [lgtm_env]) hm
   rw [hR] at hm
   cases hm
@@ -1294,8 +1303,7 @@ theorem CommentBatch.isWellFormed.step_scan {td : TypeDecls} {env : Env} {p : Li
   rw [href] at hk
   cases hk
   cases hv
-  cases hput2 with
-  | @EHashmapPut _ _ _ nv L' _ _ _ hm hk hv her2 =>
+  obtain ⟨_, _, nv, L', hm, hk, hv, her2, rfl⟩ := Eval.hashmapPut_inv hput2
   replace hm := Eval.field?_of_structGet_varRef (u := .struct name fvs) (by simp [lgtm_env]) hm
   rw [hL] at hm
   cases hm
@@ -1327,18 +1335,17 @@ theorem CommentBatch.isWellFormed.step_scan {td : TypeDecls} {env : Env} {p : Li
       replace hk := Eval.varRef_inv hk
       simp [lgtm_env] at hk
       subst hk
-      cases hmax with
-      | EMax _ _ h1 h2 =>
-        replace h1 := Eval.varRef_inv h1
-        simp [lgtm_env] at h1
-        subst h1
-        replace h2 := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env, hcv]) h2
-        rw [hi] at h2
-        cases h2
-        refine ⟨_, rfl, Int.le_max_right _ _, fun t ht => ?_⟩
-        rw [ht] at hl
-        cases hl
-        exact Int.le_max_left _ _
+      obtain ⟨_, _, h1, h2, rfl⟩ := Eval.max_inv hmax
+      replace h1 := Eval.varRef_inv h1
+      simp [lgtm_env] at h1
+      subst h1
+      replace h2 := Eval.field?_of_structGet_varRef (u := c) (by simp [lgtm_env, hcv]) h2
+      rw [hi] at h2
+      cases h2
+      refine ⟨_, rfl, Int.le_max_right _ _, fun t ht => ?_⟩
+      rw [ht] at hl
+      cases hl
+      exact Int.le_max_left _ _
   -- The fields of `s1`.
   have hs1 : ∀ f, (Value.struct name (FieldValues.update fvs
       [("seenRefs", .hashmap ((ref, .bool true) :: R')),
@@ -1437,8 +1444,7 @@ theorem CommentBatch.isWellFormed.step_scan {td : TypeDecls} {env : Env} {p : Li
       exact ⟨u3, rfl⟩
     simp only [List.zip_cons_cons, List.zip_nil_right, List.mem_cons, List.not_mem_nil,
       or_false, forall_eq] at hus
-    cases hus with
-    | @EHashmapPut _ _ _ ev E' _ _ _ hm hk hv her3 =>
+    obtain ⟨_, _, ev, E', hm, hk, hv, her3, rfl⟩ := Eval.hashmapPut_inv hus
     replace hm := Eval.field?_of_structGet_varRef (by simp [lgtm_env]; rfl) hm
     rw [hs1E] at hm
     cases hm
@@ -1514,9 +1520,9 @@ theorem CommentBatch.wellFormed_of_isWellFormed {td : TypeDecls} {gs : Globals}
     simp only [List.zip_cons_cons, List.zip_nil_right, List.mem_cons, List.not_mem_nil,
       forall_eq_or_imp, or_false, forall_eq] at hfs
     obtain ⟨e1, e2, e3⟩ := hfs
-    cases e1
-    cases e2
-    cases e3
+    obtain rfl := Eval.hashmapEmpty_inv e1
+    obtain rfl := Eval.hashmapEmpty_inv e2
+    obtain rfl := Eval.hashmapEmpty_inv e3
     exact .inr ⟨_, [], [], [], rfl, rfl, rfl, rfl, CommentBatch.isWellFormed.Inv.nil⟩
   obtain ⟨vs, a, accs, cb, cg, ps, body, he, hi, hf, hlen, hev, rfl⟩ := Eval.listFoldl_inv h2
   have he := Eval.varRef_inv he

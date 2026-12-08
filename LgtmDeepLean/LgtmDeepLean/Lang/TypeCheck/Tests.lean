@@ -93,28 +93,30 @@ private def ctx : Context :=
 
 -- A minimum and a maximum ask what arithmetic asks and answer the same: two `int`s in, an `int`
 -- out, and nothing else accepted on either side.
-#guard (Expression.min (.varRef "n") (.intLit 1)).infer types ctx == some .int
+#guard (Expression.prim (.builtin .intMin) [] [.varRef "n", .intLit 1]).infer types ctx == some .int
 
-#guard (Expression.max (.varRef "n") (.intLit 1)).infer types ctx == some .int
+#guard (Expression.prim (.builtin .intMax) [] [.varRef "n", .intLit 1]).infer types ctx == some .int
 
 #guard
-  (Expression.min (.max (.intLit 1) (.intLit 2)) (.plus (.varRef "n") (.intLit 3))).infer types
+  (Expression.prim (.builtin .intMin) []
+      [.prim (.builtin .intMax) []
+          [(.intLit 1), (.intLit 2)], .plus (.varRef "n") (.intLit 3)]).infer types
       ctx ==
     some .int
 
-#guard (Expression.min (.varRef "s") (.intLit 1)).infer types ctx == none
+#guard (Expression.prim (.builtin .intMin) [] [.varRef "s", .intLit 1]).infer types ctx == none
 
-#guard (Expression.max (.intLit 1) (.varRef "xs")).infer types ctx == none
+#guard (Expression.prim (.builtin .intMax) [] [.intLit 1, .varRef "xs"]).infer types ctx == none
 
-#guard (Expression.min (.varRef "nope") (.intLit 1)).infer types ctx == none
+#guard (Expression.prim (.builtin .intMin) [] [.varRef "nope", .intLit 1]).infer types ctx == none
 
 -- Unlike `lt` and `le`, neither is polymorphic: an ordering a comparison reaches is still not one
 -- either of these is given, because what comes back is an operand rather than a `bool`.
 #guard (Expression.lt (.varRef "s") (.varRef "s")).infer types ctx == some .bool
 
-#guard (Expression.min (.varRef "s") (.varRef "s")).infer types ctx == none
+#guard (Expression.prim (.builtin .intMin) [] [.varRef "s", .varRef "s"]).infer types ctx == none
 
-#guard (Expression.max (.varRef "xs") (.varRef "xs")).infer types ctx == none
+#guard (Expression.prim (.builtin .intMax) [] [.varRef "xs", .varRef "xs"]).infer types ctx == none
 
 -- An empty list takes its type from its annotation, not from its context.
 #guard (Expression.lnil .int).infer types ctx == some (.list .int)
@@ -158,7 +160,8 @@ private def ctx : Context :=
     some .int
 
 #guard
-  (Expression.listMatch (.varRef "xs") (.intLit 0) "h" "t" (.listLength (.varRef "t"))).infer types
+  (Expression.listMatch (.varRef "xs") (.intLit 0) "h" "t" (.prim (.builtin .listLength) []
+      [.varRef "t"])).infer types
       ctx ==
     some .int
 
@@ -256,215 +259,259 @@ private def ctx : Context :=
     some .int
 
 #guard
-  (Expression.listMatch (.listReverse (.varRef "xs")) (.intLit 0) "h" "t" (.varRef "h")).infer types
+  (Expression.listMatch (.prim (.builtin .listReverse) []
+      [.varRef "xs"]) (.intLit 0) "h" "t" (.varRef "h")).infer types
       ctx ==
     some .int
 
 -- An index is an option of the list's element type: the element type is carried through, and the
 -- option is there because a position the list has no element at is a value rather than an error.
-#guard (Expression.listIndex (.varRef "xs") (.intLit 0)).infer types ctx == some (.option .int)
+#guard (Expression.prim (.builtin .listIndex) []
+    [.varRef "xs", .intLit 0]).infer types ctx == some (.option .int)
 
-#guard (Expression.listIndex (.lnil .string) (.intLit 0)).infer types ctx == some (.option .string)
+#guard (Expression.prim (.builtin .listIndex) []
+    [.lnil .string, .intLit 0]).infer types ctx == some (.option .string)
 
 #guard
-  (Expression.listIndex (.lnil (.list .int)) (.intLit 0)).infer types ctx ==
+  (Expression.prim (.builtin .listIndex) [] [.lnil (.list .int), .intLit 0]).infer types ctx ==
     some (.option (.list .int))
 
 #guard
-  (Expression.listIndex (.lnil (.struct "Point")) (.intLit 0)).infer types ctx ==
+  (Expression.prim (.builtin .listIndex) [] [.lnil (.struct "Point"), .intLit 0]).infer types ctx ==
     some (.option (.struct "Point"))
 
 -- The index is any `int`, and nothing about it is checked against the list: a position past the end
 -- is what the option answers for, so there is nothing here for a type to rule out.
-#guard (Expression.listIndex (.varRef "xs") (.varRef "n")).infer types ctx == some (.option .int)
+#guard (Expression.prim (.builtin .listIndex) []
+    [.varRef "xs", .varRef "n"]).infer types ctx == some (.option .int)
 
 #guard
-  (Expression.listIndex (.varRef "xs") (.plus (.varRef "n") (.intLit 1))).infer types ctx ==
+  (Expression.prim (.builtin .listIndex) []
+      [.varRef "xs", .plus (.varRef "n") (.intLit 1)]).infer types ctx ==
     some (.option .int)
 
 #guard
-  (Expression.listIndex (.varRef "xs") (.listLength (.varRef "xs"))).infer types ctx ==
+  (Expression.prim (.builtin .listIndex) []
+      [.varRef "xs", .prim (.builtin .listLength) [] [.varRef "xs"]]).infer types ctx ==
     some (.option .int)
 
 #guard
-  (Expression.listIndex (.varRef "xs") (.minus (.intLit 0) (.intLit 1))).infer types ctx ==
+  (Expression.prim (.builtin .listIndex) []
+      [.varRef "xs", .minus (.intLit 0) (.intLit 1)]).infer types ctx ==
     some (.option .int)
 
 -- Only a list can be indexed this way, so a hashmap, an option and an `int` are each ill typed here
 -- — a hashmap is read by `hashmapGet` instead, which asks a key of its second operand where this
 -- asks an `int`.
-#guard (Expression.listIndex (.varRef "m") (.intLit 0)).infer types ctx == none
+#guard (Expression.prim (.builtin .listIndex) [] [.varRef "m", .intLit 0]).infer types ctx == none
 
-#guard (Expression.listIndex (.varRef "o") (.intLit 0)).infer types ctx == none
+#guard (Expression.prim (.builtin .listIndex) [] [.varRef "o", .intLit 0]).infer types ctx == none
 
-#guard (Expression.listIndex (.varRef "n") (.intLit 0)).infer types ctx == none
+#guard (Expression.prim (.builtin .listIndex) [] [.varRef "n", .intLit 0]).infer types ctx == none
 
 -- Arrays: built from and read back into lists, and indexed like a list.
-#guard (Expression.arrayFromList (.varRef "xs")).infer types ctx == some (.array .int)
+#guard (Expression.prim (.builtin .arrayFromList) []
+    [.varRef "xs"]).infer types ctx == some (.array .int)
 
-#guard (Expression.arrayToList (.arrayFromList (.varRef "xs"))).infer types ctx == some (.list .int)
+#guard (Expression.prim (.builtin .arrayToList) []
+    [.prim (.builtin .arrayFromList) [] [(.varRef "xs")]]).infer types ctx == some (.list .int)
 
 #guard
-  (Expression.arrayIndex (.arrayFromList (.varRef "xs")) (.intLit 0)).infer types ctx ==
+  (Expression.prim (.builtin .arrayIndex) []
+      [.prim (.builtin .arrayFromList) [] [(.varRef "xs")], .intLit 0]).infer types ctx ==
     some (.option .int)
 
-#guard (Expression.arrayFromList (.arrayFromList (.varRef "xs"))).infer types ctx == none
+#guard (Expression.prim (.builtin .arrayFromList) []
+    [.prim (.builtin .arrayFromList) [] [(.varRef "xs")]]).infer types ctx == none
 
-#guard (Expression.arrayToList (.varRef "xs")).infer types ctx == none
+#guard (Expression.prim (.builtin .arrayToList) [] [.varRef "xs"]).infer types ctx == none
 
-#guard (Expression.arrayIndex (.varRef "xs") (.intLit 0)).infer types ctx == none
+#guard (Expression.prim (.builtin .arrayIndex) [] [.varRef "xs", .intLit 0]).infer types ctx == none
 
 #guard
-  (Expression.arrayIndex (.arrayFromList (.varRef "xs")) (.stringLit "0")).infer types ctx == none
+  (Expression.prim (.builtin .arrayIndex) []
+      [.prim (.builtin .arrayFromList) [] [(.varRef "xs")], .stringLit "0"]).infer types ctx == none
 
 -- Comparable when the elements are, and never ordered.
 #guard
-  (Expression.equals (.arrayFromList (.varRef "xs")) (.arrayFromList (.lnil .int))).infer types
+  (Expression.equals (.prim (.builtin .arrayFromList) []
+      [.varRef "xs"]) (.prim (.builtin .arrayFromList) [] [.lnil .int])).infer types
       ctx ==
     some .bool
 
 #guard
-  (Expression.lt (.arrayFromList (.varRef "xs")) (.arrayFromList (.lnil .int))).infer types ctx ==
+  (Expression.lt (.prim (.builtin .arrayFromList) []
+      [.varRef "xs"]) (.prim (.builtin .arrayFromList) [] [.lnil .int])).infer types ctx ==
     none
 
-#guard (Expression.listIndex (.varRef "f") (.intLit 0)).infer types ctx == none
+#guard (Expression.prim (.builtin .listIndex) [] [.varRef "f", .intLit 0]).infer types ctx == none
 
-#guard (Expression.listIndex (.varRef "tu") (.intLit 0)).infer types ctx == none
+#guard (Expression.prim (.builtin .listIndex) [] [.varRef "tu", .intLit 0]).infer types ctx == none
 
 -- And only an `int` can be the position: unlike a hashmap's key, which takes the type the map
 -- declares, this is one type whatever the list holds.
-#guard (Expression.listIndex (.varRef "xs") (.stringLit "a")).infer types ctx == none
+#guard (Expression.prim (.builtin .listIndex) []
+    [.varRef "xs", .stringLit "a"]).infer types ctx == none
 
-#guard (Expression.listIndex (.varRef "xs") (.varRef "s")).infer types ctx == none
+#guard (Expression.prim (.builtin .listIndex) []
+    [.varRef "xs", .varRef "s"]).infer types ctx == none
 
-#guard (Expression.listIndex (.varRef "xs") (.boolLit true)).infer types ctx == none
+#guard (Expression.prim (.builtin .listIndex) []
+    [.varRef "xs", .boolLit true]).infer types ctx == none
 
-#guard (Expression.listIndex (.varRef "xs") (.varRef "xs")).infer types ctx == none
+#guard (Expression.prim (.builtin .listIndex) []
+    [.varRef "xs", .varRef "xs"]).infer types ctx == none
 
-#guard (Expression.listIndex (.lnil .string) (.stringLit "a")).infer types ctx == none
+#guard (Expression.prim (.builtin .listIndex) []
+    [.lnil .string, .stringLit "a"]).infer types ctx == none
 
 -- An ill-typed part makes the whole index ill typed, in either position.
-#guard (Expression.listIndex (.varRef "nope") (.intLit 0)).infer types ctx == none
+#guard (Expression.prim (.builtin .listIndex) []
+    [.varRef "nope", .intLit 0]).infer types ctx == none
 
-#guard (Expression.listIndex (.varRef "xs") (.varRef "nope")).infer types ctx == none
+#guard (Expression.prim (.builtin .listIndex) []
+    [.varRef "xs", .varRef "nope"]).infer types ctx == none
 
-#guard (Expression.listIndex (.lcons (.intLit 1) (.lnil .string)) (.intLit 0)).infer types ctx == none
+#guard (Expression.prim (.builtin .listIndex) []
+    [.lcons (.intLit 1) (.lnil .string), .intLit 0]).infer types ctx == none
 
 -- What comes out is an option, so a match reads both cases and an index does not nest directly: an
 -- `option int` is not a list, which is where this parts company with `reverse`.
 #guard
-  (Expression.optionMatch (.listIndex (.varRef "xs") (.intLit 0)) (.intLit 0) "x"
+  (Expression.optionMatch (.prim (.builtin .listIndex) [] [.varRef "xs", .intLit 0]) (.intLit 0) "x"
           (.varRef "x")).infer
       types ctx ==
     some .int
 
 #guard
-  (Expression.listIndex (.listIndex (.varRef "xs") (.intLit 0)) (.intLit 0)).infer types ctx == none
+  (Expression.prim (.builtin .listIndex) []
+      [.prim (.builtin .listIndex) []
+          [(.varRef "xs"), (.intLit 0)], .intLit 0]).infer types ctx == none
 
 #guard
-  (Expression.equals (.listIndex (.varRef "xs") (.intLit 0)) (.optionNone .int)).infer types ctx ==
+  (Expression.equals (.prim (.builtin .listIndex) []
+      [.varRef "xs", .intLit 0]) (.optionNone .int)).infer types ctx ==
     some .bool
 
 -- A list the operand builds is indexed the same way one a name holds is, and the list forms compose
 -- on the way in.
 #guard
-  (Expression.listIndex (.lcons (.intLit 1) (.lnil .int)) (.intLit 0)).infer types ctx ==
+  (Expression.prim (.builtin .listIndex) []
+      [.lcons (.intLit 1) (.lnil .int), .intLit 0]).infer types ctx ==
     some (.option .int)
 
 #guard
-  (Expression.listIndex (.listReverse (.varRef "xs")) (.intLit 0)).infer types ctx ==
+  (Expression.prim (.builtin .listIndex) []
+      [.prim (.builtin .listReverse) [] [.varRef "xs"], .intLit 0]).infer types ctx ==
     some (.option .int)
 
 #guard
-  (Expression.listIndex (.listMap (.varRef "xs") (.lam [("x", .int)] (.stringLit "a")))
-          (.intLit 0)).infer
+  (Expression.prim (.builtin .listIndex) []
+      [.prim (.builtin .listMap) []
+          [.varRef "xs", .lam [("x", .int)] (.stringLit "a")], .intLit 0]).infer
       types ctx ==
     some (.option .string)
 
 -- Reversing a list keeps its type, whatever the element type is.
-#guard (Expression.listReverse (.varRef "xs")).infer types ctx == some (.list .int)
+#guard (Expression.prim (.builtin .listReverse) []
+    [.varRef "xs"]).infer types ctx == some (.list .int)
 
-#guard (Expression.listReverse (.lnil .string)).infer types ctx == some (.list .string)
+#guard (Expression.prim (.builtin .listReverse) []
+    [.lnil .string]).infer types ctx == some (.list .string)
 
 #guard
-  (Expression.listReverse (.lcons (.intLit 1) (.lnil .int))).infer types ctx == some (.list .int)
+  (Expression.prim (.builtin .listReverse) []
+      [.lcons (.intLit 1) (.lnil .int)]).infer types ctx == some (.list .int)
 
-#guard (Expression.listReverse (.lnil (.list .int))).infer types ctx == some (.list (.list .int))
+#guard (Expression.prim (.builtin .listReverse) []
+    [.lnil (.list .int)]).infer types ctx == some (.list (.list .int))
 
 -- Only a list can be reversed, so a non-list operand is ill typed rather than passed through.
-#guard (Expression.listReverse (.intLit 1)).infer types ctx == none
+#guard (Expression.prim (.builtin .listReverse) [] [.intLit 1]).infer types ctx == none
 
-#guard (Expression.listReverse (.stringLit "a")).infer types ctx == none
+#guard (Expression.prim (.builtin .listReverse) [] [.stringLit "a"]).infer types ctx == none
 
-#guard (Expression.listReverse (.varRef "n")).infer types ctx == none
+#guard (Expression.prim (.builtin .listReverse) [] [.varRef "n"]).infer types ctx == none
 
-#guard (Expression.listReverse (.varRef "f")).infer types ctx == none
+#guard (Expression.prim (.builtin .listReverse) [] [.varRef "f"]).infer types ctx == none
 
 -- An ill-typed operand makes the whole reversal ill typed.
-#guard (Expression.listReverse (.varRef "nope")).infer types ctx == none
+#guard (Expression.prim (.builtin .listReverse) [] [.varRef "nope"]).infer types ctx == none
 
-#guard (Expression.listReverse (.lcons (.intLit 1) (.lnil .string))).infer types ctx == none
+#guard (Expression.prim (.builtin .listReverse) []
+    [.lcons (.intLit 1) (.lnil .string)]).infer types ctx == none
 
 -- Reversals nest, since each one gives back a list.
-#guard (Expression.listReverse (.listReverse (.varRef "xs"))).infer types ctx == some (.list .int)
+#guard (Expression.prim (.builtin .listReverse) []
+    [.prim (.builtin .listReverse) [] [.varRef "xs"]]).infer types ctx == some (.list .int)
 
-#guard (Expression.listReverse (.listReverse (.intLit 1))).infer types ctx == none
+#guard (Expression.prim (.builtin .listReverse) []
+    [.prim (.builtin .listReverse) [] [.intLit 1]]).infer types ctx == none
 
 -- A length is an `int` whatever the elements are: the element type is counted, not inspected.
-#guard (Expression.listLength (.varRef "xs")).infer types ctx == some .int
+#guard (Expression.prim (.builtin .listLength) [] [.varRef "xs"]).infer types ctx == some .int
 
-#guard (Expression.listLength (.lnil .string)).infer types ctx == some .int
+#guard (Expression.prim (.builtin .listLength) [] [.lnil .string]).infer types ctx == some .int
 
-#guard (Expression.listLength (.lcons (.intLit 1) (.lnil .int))).infer types ctx == some .int
+#guard (Expression.prim (.builtin .listLength) []
+    [.lcons (.intLit 1) (.lnil .int)]).infer types ctx == some .int
 
-#guard (Expression.listLength (.lnil (.list .int))).infer types ctx == some .int
+#guard (Expression.prim (.builtin .listLength) [] [.lnil (.list .int)]).infer types ctx == some .int
 
 -- Only a list has a length, so a non-list operand is ill typed.
-#guard (Expression.listLength (.intLit 1)).infer types ctx == none
+#guard (Expression.prim (.builtin .listLength) [] [.intLit 1]).infer types ctx == none
 
-#guard (Expression.listLength (.stringLit "a")).infer types ctx == none
+#guard (Expression.prim (.builtin .listLength) [] [.stringLit "a"]).infer types ctx == none
 
-#guard (Expression.listLength (.varRef "n")).infer types ctx == none
+#guard (Expression.prim (.builtin .listLength) [] [.varRef "n"]).infer types ctx == none
 
-#guard (Expression.listLength (.varRef "f")).infer types ctx == none
+#guard (Expression.prim (.builtin .listLength) [] [.varRef "f"]).infer types ctx == none
 
 -- An ill-typed operand makes the whole length ill typed.
-#guard (Expression.listLength (.varRef "nope")).infer types ctx == none
+#guard (Expression.prim (.builtin .listLength) [] [.varRef "nope"]).infer types ctx == none
 
-#guard (Expression.listLength (.lcons (.intLit 1) (.lnil .string))).infer types ctx == none
+#guard (Expression.prim (.builtin .listLength) []
+    [.lcons (.intLit 1) (.lnil .string)]).infer types ctx == none
 
 -- A length composes with the `int` operations on the way out and with `reverse` on the way in,
 -- but lengths do not nest: what one gives back is not a list.
-#guard (Expression.plus (.listLength (.varRef "xs")) (.intLit 1)).infer types ctx == some .int
+#guard (Expression.plus (.prim (.builtin .listLength) []
+    [.varRef "xs"]) (.intLit 1)).infer types ctx == some .int
 
-#guard (Expression.listLength (.listReverse (.varRef "xs"))).infer types ctx == some .int
+#guard (Expression.prim (.builtin .listLength) []
+    [.prim (.builtin .listReverse) [] [.varRef "xs"]]).infer types ctx == some .int
 
-#guard (Expression.listLength (.listLength (.varRef "xs"))).infer types ctx == none
+#guard (Expression.prim (.builtin .listLength) []
+    [.prim (.builtin .listLength) [] [.varRef "xs"]]).infer types ctx == none
 
 -- A mapping takes its element type from what the function returns, so its result is a list of
 -- something other than its operand's elements: `reverse` passes the type through and `length`
 -- discards it, where this one replaces it.
 #guard
-  (Expression.listMap (.varRef "xs") (.lam [("x", .int)] (.varRef "x"))).infer types ctx ==
+  (Expression.prim (.builtin .listMap) []
+      [.varRef "xs", .lam [("x", .int)] (.varRef "x")]).infer types ctx ==
     some (.list .int)
 
 #guard
-  (Expression.listMap (.varRef "xs") (.lam [("x", .int)] (.plus (.varRef "x") (.intLit 1)))).infer
+  (Expression.prim (.builtin .listMap) []
+      [.varRef "xs", .lam [("x", .int)] (.plus (.varRef "x") (.intLit 1))]).infer
       types ctx ==
     some (.list .int)
 
 #guard
-  (Expression.listMap (.varRef "xs") (.lam [("x", .int)] (.stringLit "a"))).infer types ctx ==
+  (Expression.prim (.builtin .listMap) []
+      [.varRef "xs", .lam [("x", .int)] (.stringLit "a")]).infer types ctx ==
     some (.list .string)
 
 #guard
-  (Expression.listMap (.varRef "xs") (.lam [("x", .int)] (.optionSome (.varRef "x")))).infer types
+  (Expression.prim (.builtin .listMap) []
+      [.varRef "xs", .lam [("x", .int)] (.optionSome (.varRef "x"))]).infer types
       ctx ==
     some (.list (.option .int))
 
 #guard
-  (Expression.listMap (.lnil (.struct "Point"))
-          (.lam [("p", .struct "Point")] (.structGet (.varRef "p") "x"))).infer
+  (Expression.prim (.builtin .listMap) []
+      [.lnil (.struct "Point"), .lam [("p", .struct "Point")] (.structGet (.varRef "p") "x")]).infer
       types ctx ==
     some (.list .int)
 
@@ -472,349 +519,399 @@ private def ctx : Context :=
 -- wrong type is turned down by the same comparison `app` makes of an argument list, and a hashmap's
 -- two-parameter function is exactly what that turns down here.
 #guard
-  (Expression.listMap (.varRef "xs") (.lam [("x", .string)] (.varRef "x"))).infer types ctx == none
+  (Expression.prim (.builtin .listMap) []
+      [.varRef "xs", .lam [("x", .string)] (.varRef "x")]).infer types ctx == none
 
-#guard (Expression.listMap (.varRef "xs") (.lam [] (.intLit 1))).infer types ctx == none
+#guard (Expression.prim (.builtin .listMap) []
+    [.varRef "xs", .lam [] (.intLit 1)]).infer types ctx == none
 
 #guard
-  (Expression.listMap (.varRef "xs") (.lam [("x", .int), ("y", .int)] (.varRef "x"))).infer types
+  (Expression.prim (.builtin .listMap) []
+      [.varRef "xs", .lam [("x", .int), ("y", .int)] (.varRef "x")]).infer types
       ctx ==
     none
 
-#guard (Expression.listMap (.varRef "xs") (.varRef "f")).infer types ctx == none
+#guard (Expression.prim (.builtin .listMap) [] [.varRef "xs", .varRef "f"]).infer types ctx == none
 
 -- Either operand being the wrong kind of thing is enough: the first has to be a list and the second
 -- a function.  A hashmap under a list's mapping is turned down here, where the surface syntax would
 -- have deduced the hashmap's mapping from the same operand.
-#guard (Expression.listMap (.varRef "m") (.lam [("x", .int)] (.varRef "x"))).infer types ctx == none
+#guard (Expression.prim (.builtin .listMap) []
+    [.varRef "m", .lam [("x", .int)] (.varRef "x")]).infer types ctx == none
 
-#guard (Expression.listMap (.varRef "n") (.lam [("x", .int)] (.varRef "x"))).infer types ctx == none
+#guard (Expression.prim (.builtin .listMap) []
+    [.varRef "n", .lam [("x", .int)] (.varRef "x")]).infer types ctx == none
 
 #guard
-  (Expression.listMap (.varRef "nope") (.lam [("x", .int)] (.varRef "x"))).infer types ctx == none
+  (Expression.prim (.builtin .listMap) []
+      [.varRef "nope", .lam [("x", .int)] (.varRef "x")]).infer types ctx == none
 
-#guard (Expression.listMap (.varRef "xs") (.varRef "n")).infer types ctx == none
+#guard (Expression.prim (.builtin .listMap) [] [.varRef "xs", .varRef "n"]).infer types ctx == none
 
 -- An element type nothing can be compared at is no obstacle, unlike under the hashmap forms: a list
 -- compares nothing, so a function type on either side of a mapping is as mappable as any other.
 #guard
-  (Expression.listMap (.lnil (.fn [.int] .int)) (.lam [("g", .fn [.int] .int)] (.intLit 1))).infer
+  (Expression.prim (.builtin .listMap) []
+      [.lnil (.fn [.int] .int), .lam [("g", .fn [.int] .int)] (.intLit 1)]).infer
       types ctx ==
     some (.list .int)
 
 #guard
-  (Expression.listMap (.varRef "xs") (.lam [("x", .int)] (.lam [("y", .int)] (.varRef "x")))).infer
+  (Expression.prim (.builtin .listMap) []
+      [.varRef "xs", .lam [("x", .int)] (.lam [("y", .int)] (.varRef "x"))]).infer
       types ctx ==
     some (.list (.fn [.int] .int))
 
 -- What it produces is a list like any other, so the list forms nest into each other — and a
 -- conversion's list of tuples is one it reads as well.
 #guard
-  (Expression.listMap (.listMap (.varRef "xs") (.lam [("x", .int)] (.stringLit "a")))
-          (.lam [("s", .string)] (.intLit 0))).infer
+  (Expression.prim (.builtin .listMap) []
+      [.prim (.builtin .listMap) [] [.varRef "xs", .lam [("x", .int)] (.stringLit "a")],
+       .lam [("s", .string)] (.intLit 0)]).infer
       types ctx ==
     some (.list .int)
 
 #guard
-  (Expression.listLength (.listMap (.varRef "xs") (.lam [("x", .int)] (.stringLit "a")))).infer
+  (Expression.prim (.builtin .listLength) []
+      [.prim (.builtin .listMap) [] [.varRef "xs", .lam [("x", .int)] (.stringLit "a")]]).infer
       types ctx ==
     some .int
 
 #guard
-  (Expression.listReverse (.listMap (.varRef "xs") (.lam [("x", .int)] (.stringLit "a")))).infer
+  (Expression.prim (.builtin .listReverse) []
+      [.prim (.builtin .listMap) [] [.varRef "xs", .lam [("x", .int)] (.stringLit "a")]]).infer
       types ctx ==
     some (.list .string)
 
 #guard
-  (Expression.listMap (.hashmapToList (.varRef "m"))
-          (.lam [("p", .tuple [.string, .int])] (.tupleGet (.varRef "p") 1))).infer
+  (Expression.prim (.builtin .listMap) []
+      [.prim (.builtin .hashmapToList) [] [(.varRef "m")],
+       .lam [("p", .tuple [.string, .int])] (.tupleGet (.varRef "p") 1)]).infer
       types ctx ==
     some (.list .int)
 
 #guard
-  ((Expression.listMap (.varRef "xs") (.lam [("x", .int)] (.varRef "x"))).check types ctx
+  ((Expression.prim (.builtin .listMap) []
+      [.varRef "xs", .lam [("x", .int)] (.varRef "x")]).check types ctx
       (.list .int)).isOk
 
 #guard
-  !((Expression.listMap (.varRef "xs") (.lam [("x", .int)] (.varRef "x"))).check types ctx
+  !((Expression.prim (.builtin .listMap) []
+      [.varRef "xs", .lam [("x", .int)] (.varRef "x")]).check types ctx
         (.list .string)).isOk
 
 -- A flat mapping takes its element type from *inside* what the function returns, reading the result
 -- type a layer in rather than whole: the same function under `map` gives
 -- a list of lists where this gives the list those were run together into.
 #guard
-  (Expression.listFlatMap (.varRef "xs") (.lam [("x", .int)] (.lnil .string))).infer types ctx ==
+  (Expression.prim (.builtin .listFlatMap) []
+      [.varRef "xs", .lam [("x", .int)] (.lnil .string)]).infer types ctx ==
     some (.list .string)
 
 #guard
-  (Expression.listMap (.varRef "xs") (.lam [("x", .int)] (.lnil .string))).infer types ctx ==
+  (Expression.prim (.builtin .listMap) []
+      [.varRef "xs", .lam [("x", .int)] (.lnil .string)]).infer types ctx ==
     some (.list (.list .string))
 
 #guard
-  (Expression.listFlatMap (.varRef "xs")
-          (.lam [("x", .int)] (.lcons (.varRef "x") (.lnil .int)))).infer
+  (Expression.prim (.builtin .listFlatMap) []
+      [.varRef "xs", .lam [("x", .int)] (.lcons (.varRef "x") (.lnil .int))]).infer
       types ctx ==
     some (.list .int)
 
 #guard
-  (Expression.listFlatMap (.lnil (.struct "Point"))
-          (.lam [("p", .struct "Point")] (.lcons (.structGet (.varRef "p") "x") (.lnil .int)))).infer
+  (Expression.prim (.builtin .listFlatMap) []
+      [.lnil (.struct "Point"),
+       .lam [("p", .struct "Point")] (.lcons (.structGet (.varRef "p") "x") (.lnil .int))]).infer
       types ctx ==
     some (.list .int)
 
 -- A function returning a list of lists flattens one layer and no further, which is what makes this
 -- a form that can be written twice over the same operand.
 #guard
-  (Expression.listFlatMap (.varRef "xs") (.lam [("x", .int)] (.lnil (.list .string)))).infer types
+  (Expression.prim (.builtin .listFlatMap) []
+      [.varRef "xs", .lam [("x", .int)] (.lnil (.list .string))]).infer types
       ctx ==
     some (.list (.list .string))
 
 -- What the function returns has to be a list: that is the whole of what this asks over `map`,
 -- and it is asked of the function's result type rather than of any element.
 #guard
-  (Expression.listFlatMap (.varRef "xs") (.lam [("x", .int)] (.varRef "x"))).infer types ctx == none
+  (Expression.prim (.builtin .listFlatMap) []
+      [.varRef "xs", .lam [("x", .int)] (.varRef "x")]).infer types ctx == none
 
 #guard
-  (Expression.listFlatMap (.varRef "xs") (.lam [("x", .int)] (.optionSome (.varRef "x")))).infer
+  (Expression.prim (.builtin .listFlatMap) []
+      [.varRef "xs", .lam [("x", .int)] (.optionSome (.varRef "x"))]).infer
       types ctx ==
     none
 
 #guard
-  (Expression.listFlatMap (.varRef "xs") (.lam [("x", .int)] (.hashmapEmpty .string .int))).infer
+  (Expression.prim (.builtin .listFlatMap) []
+      [.varRef "xs", .lam [("x", .int)] (.prim (.builtin .hashmapEmpty) [.string, .int] [])]).infer
       types ctx ==
     none
 
 -- The function takes one parameter at the list's element type, as a mapping's does, and either
 -- operand being the wrong kind of thing is enough.
 #guard
-  (Expression.listFlatMap (.varRef "xs") (.lam [("x", .string)] (.lnil .int))).infer types ctx ==
+  (Expression.prim (.builtin .listFlatMap) []
+      [.varRef "xs", .lam [("x", .string)] (.lnil .int)]).infer types ctx ==
     none
 
-#guard (Expression.listFlatMap (.varRef "xs") (.lam [] (.lnil .int))).infer types ctx == none
+#guard (Expression.prim (.builtin .listFlatMap) []
+    [.varRef "xs", .lam [] (.lnil .int)]).infer types ctx == none
 
 #guard
-  (Expression.listFlatMap (.varRef "xs") (.lam [("x", .int), ("y", .int)] (.lnil .int))).infer types
+  (Expression.prim (.builtin .listFlatMap) []
+      [.varRef "xs", .lam [("x", .int), ("y", .int)] (.lnil .int)]).infer types
       ctx ==
     none
 
-#guard (Expression.listFlatMap (.varRef "xs") (.varRef "f")).infer types ctx == none
+#guard (Expression.prim (.builtin .listFlatMap) []
+    [.varRef "xs", .varRef "f"]).infer types ctx == none
 
 #guard
-  (Expression.listFlatMap (.varRef "m") (.lam [("x", .int)] (.lnil .int))).infer types ctx == none
+  (Expression.prim (.builtin .listFlatMap) []
+      [.varRef "m", .lam [("x", .int)] (.lnil .int)]).infer types ctx == none
 
 #guard
-  (Expression.listFlatMap (.varRef "n") (.lam [("x", .int)] (.lnil .int))).infer types ctx == none
+  (Expression.prim (.builtin .listFlatMap) []
+      [.varRef "n", .lam [("x", .int)] (.lnil .int)]).infer types ctx == none
 
 #guard
-  (Expression.listFlatMap (.varRef "nope") (.lam [("x", .int)] (.lnil .int))).infer types ctx ==
+  (Expression.prim (.builtin .listFlatMap) []
+      [.varRef "nope", .lam [("x", .int)] (.lnil .int)]).infer types ctx ==
     none
 
 -- What it produces is a list like any other, so the list forms nest into each other.
 #guard
-  (Expression.listLength (.listFlatMap (.varRef "xs") (.lam [("x", .int)] (.lnil .string)))).infer
+  (Expression.prim (.builtin .listLength) []
+      [.prim (.builtin .listFlatMap) []
+          [(.varRef "xs"), (.lam [("x", .int)] (.lnil .string))]]).infer
       types ctx ==
     some .int
 
 #guard
-  (Expression.listFlatMap (.hashmapToList (.varRef "m"))
-          (.lam [("q", .tuple [.string, .int])]
-            (.lcons (.tupleGet (.varRef "q") 1) (.lnil .int)))).infer
+  (Expression.prim (.builtin .listFlatMap) []
+      [(.prim (.builtin .hashmapToList) [] [(.varRef "m")]), (.lam [("q", .tuple [.string, .int])]
+            (.lcons (.tupleGet (.varRef "q") 1) (.lnil .int)))]).infer
       types ctx ==
     some (.list .int)
 
 #guard
-  ((Expression.listFlatMap (.varRef "xs") (.lam [("x", .int)] (.lnil .string))).check types ctx
+  ((Expression.prim (.builtin .listFlatMap) []
+      [.varRef "xs", .lam [("x", .int)] (.lnil .string)]).check types ctx
       (.list .string)).isOk
 
 #guard
-  !((Expression.listFlatMap (.varRef "xs") (.lam [("x", .int)] (.lnil .string))).check types ctx
+  !((Expression.prim (.builtin .listFlatMap) []
+      [.varRef "xs", .lam [("x", .int)] (.lnil .string)]).check types ctx
         (.list (.list .string))).isOk
 
 -- A sort passes its operand's type through, the way `reverse` does: the projection's result is the
 -- key each element is ordered by, so it goes into the ordering and not into the type.
 #guard
-  (Expression.listSortOn (.varRef "xs") (.lam [("x", .int)] (.varRef "x"))).infer types ctx ==
+  (Expression.prim (.builtin .listSortOn) []
+      [.varRef "xs", .lam [("x", .int)] (.varRef "x")]).infer types ctx ==
     some (.list .int)
 
 #guard
-  (Expression.listSortOn (.varRef "xs") (.lam [("x", .int)] (.stringLit "a"))).infer types ctx ==
+  (Expression.prim (.builtin .listSortOn) []
+      [.varRef "xs", .lam [("x", .int)] (.stringLit "a")]).infer types ctx ==
     some (.list .int)
 
 #guard
-  (Expression.listSortOn (.lnil (.struct "Point"))
-          (.lam [("p", .struct "Point")] (.structGet (.varRef "p") "x"))).infer
+  (Expression.prim (.builtin .listSortOn) []
+      [.lnil (.struct "Point"), .lam [("p", .struct "Point")] (.structGet (.varRef "p") "x")]).infer
       types ctx ==
     some (.list (.struct "Point"))
 
 -- The projection takes one parameter at the list's element type, which is the comparison a
 -- mapping's function is held to as well.
 #guard
-  (Expression.listSortOn (.varRef "xs") (.lam [("x", .string)] (.varRef "x"))).infer types ctx ==
+  (Expression.prim (.builtin .listSortOn) []
+      [.varRef "xs", .lam [("x", .string)] (.varRef "x")]).infer types ctx ==
     none
 
-#guard (Expression.listSortOn (.varRef "xs") (.lam [] (.intLit 1))).infer types ctx == none
+#guard (Expression.prim (.builtin .listSortOn) []
+    [.varRef "xs", .lam [] (.intLit 1)]).infer types ctx == none
 
 #guard
-  (Expression.listSortOn (.varRef "xs") (.lam [("x", .int), ("y", .int)] (.intLit 1))).infer types
+  (Expression.prim (.builtin .listSortOn) []
+      [.varRef "xs", .lam [("x", .int), ("y", .int)] (.intLit 1)]).infer types
       ctx ==
     none
 
-#guard (Expression.listSortOn (.varRef "xs") (.varRef "n")).infer types ctx == none
+#guard (Expression.prim (.builtin .listSortOn) []
+    [.varRef "xs", .varRef "n"]).infer types ctx == none
 
 #guard
-  (Expression.listSortOn (.varRef "m") (.lam [("x", .int)] (.varRef "x"))).infer types ctx == none
+  (Expression.prim (.builtin .listSortOn) []
+      [.varRef "m", .lam [("x", .int)] (.varRef "x")]).infer types ctx == none
 
 #guard
-  (Expression.listSortOn (.varRef "n") (.lam [("x", .int)] (.varRef "x"))).infer types ctx == none
+  (Expression.prim (.builtin .listSortOn) []
+      [.varRef "n", .lam [("x", .int)] (.varRef "x")]).infer types ctx == none
 
 -- The key has to be a type with an ordering, which is what sets this apart from every other list
 -- form: `Ty.orderable` accepts `int` and `string` and the formers that carry them, and turns
 -- down a `bool`, a declared type, a hashmap and a function exactly as it does under `lt`.
 #guard
-  (Expression.listSortOn (.varRef "xs") (.lam [("x", .int)] (.optionSome (.varRef "x")))).infer
+  (Expression.prim (.builtin .listSortOn) []
+      [.varRef "xs", .lam [("x", .int)] (.optionSome (.varRef "x"))]).infer
       types ctx ==
     some (.list .int)
 
 #guard
-  (Expression.listSortOn (.varRef "xs")
-          (.lam [("x", .int)] (.tupleNew [.varRef "x", .stringLit "a"]))).infer
+  (Expression.prim (.builtin .listSortOn) []
+      [.varRef "xs", .lam [("x", .int)] (.tupleNew [.varRef "x", .stringLit "a"])]).infer
       types ctx ==
     some (.list .int)
 
 #guard
-  (Expression.listSortOn (.varRef "xs")
-          (.lam [("x", .int)] (.lcons (.varRef "x") (.lnil .int)))).infer
+  (Expression.prim (.builtin .listSortOn) []
+      [.varRef "xs", .lam [("x", .int)] (.lcons (.varRef "x") (.lnil .int))]).infer
       types ctx ==
     some (.list .int)
 
 #guard
-  (Expression.listSortOn (.varRef "xs")
-          (.lam [("x", .int)] (.equals (.varRef "x") (.intLit 0)))).infer
+  (Expression.prim (.builtin .listSortOn) []
+      [.varRef "xs", .lam [("x", .int)] (.equals (.varRef "x") (.intLit 0))]).infer
       types ctx ==
     none
 
 #guard
-  (Expression.listSortOn (.lnil (.struct "Point"))
-          (.lam [("p", .struct "Point")] (.varRef "p"))).infer
+  (Expression.prim (.builtin .listSortOn) []
+      [.lnil (.struct "Point"), .lam [("p", .struct "Point")] (.varRef "p")]).infer
       types ctx ==
     none
 
 #guard
-  (Expression.listSortOn (.varRef "xs") (.lam [("x", .int)] (.varRef "c"))).infer types ctx == none
+  (Expression.prim (.builtin .listSortOn) []
+      [.varRef "xs", .lam [("x", .int)] (.varRef "c")]).infer types ctx == none
 
 #guard
-  (Expression.listSortOn (.varRef "xs") (.lam [("x", .int)] (.varRef "m"))).infer types ctx == none
+  (Expression.prim (.builtin .listSortOn) []
+      [.varRef "xs", .lam [("x", .int)] (.varRef "m")]).infer types ctx == none
 
 #guard
-  (Expression.listSortOn (.varRef "xs")
-          (.lam [("x", .int)] (.lam [("y", .int)] (.varRef "x")))).infer
+  (Expression.prim (.builtin .listSortOn) []
+      [.varRef "xs", .lam [("x", .int)] (.lam [("y", .int)] (.varRef "x"))]).infer
       types ctx ==
     none
 
 -- An element type with no ordering is no obstacle, which is the other half of the same point: it is
 -- the key that is compared, so a list of anything at all can be sorted by an `int` read off it.
 #guard
-  (Expression.listSortOn (.lnil (.fn [.int] .int))
-          (.lam [("g", .fn [.int] .int)] (.intLit 0))).infer
+  (Expression.prim (.builtin .listSortOn) []
+      [.lnil (.fn [.int] .int), .lam [("g", .fn [.int] .int)] (.intLit 0)]).infer
       types ctx ==
     some (.list (.fn [.int] .int))
 
 #guard
-  (Expression.listSortOn (.lnil (.hashmap .string .int))
-          (.lam [("m'", .hashmap .string .int)] (.intLit 0))).infer
+  (Expression.prim (.builtin .listSortOn) []
+      [.lnil (.hashmap .string .int), .lam [("m'", .hashmap .string .int)] (.intLit 0)]).infer
       types ctx ==
     some (.list (.hashmap .string .int))
 
 -- What it produces is a list like any other, so the list forms nest into each other here too.
 #guard
-  (Expression.listLength (.listSortOn (.varRef "xs") (.lam [("x", .int)] (.varRef "x")))).infer
+  (Expression.prim (.builtin .listLength) []
+      [.prim (.builtin .listSortOn) [] [(.varRef "xs"), (.lam [("x", .int)] (.varRef "x"))]]).infer
       types ctx ==
     some .int
 
 #guard
-  (Expression.listSortOn (.listMap (.varRef "xs") (.lam [("x", .int)] (.stringLit "a")))
-          (.lam [("s", .string)] (.varRef "s"))).infer
+  (Expression.prim (.builtin .listSortOn) []
+      [.prim (.builtin .listMap) [] [.varRef "xs", .lam [("x", .int)] (.stringLit "a")],
+       .lam [("s", .string)] (.varRef "s")]).infer
       types ctx ==
     some (.list .string)
 
 #guard
-  (Expression.listSortOn (.hashmapToList (.varRef "m"))
-          (.lam [("p", .tuple [.string, .int])] (.tupleGet (.varRef "p") 1))).infer
+  (Expression.prim (.builtin .listSortOn) []
+      [.prim (.builtin .hashmapToList) [] [(.varRef "m")],
+       .lam [("p", .tuple [.string, .int])] (.tupleGet (.varRef "p") 1)]).infer
       types ctx ==
     some (.list (.tuple [.string, .int]))
 
 #guard
-  ((Expression.listSortOn (.varRef "xs") (.lam [("x", .int)] (.varRef "x"))).check types ctx
+  ((Expression.prim (.builtin .listSortOn) []
+      [.varRef "xs", .lam [("x", .int)] (.varRef "x")]).check types ctx
       (.list .int)).isOk
 
 #guard
-  !((Expression.listSortOn (.varRef "xs") (.lam [("x", .int)] (.stringLit "a"))).check types ctx
+  !((Expression.prim (.builtin .listSortOn) []
+      [.varRef "xs", .lam [("x", .int)] (.stringLit "a")]).check types ctx
         (.list .string)).isOk
 
 -- A sort by a comparison passes its operand's type through as well, and the comparison's own type is
 -- fixed: two parameters at the element type, and a `bool` back.
 #guard
-  (Expression.listSortBy (.varRef "xs")
-          (.lam [("a", .int), ("b", .int)] (.le (.varRef "a") (.varRef "b")))).infer
+  (Expression.prim (.builtin .listSortBy) []
+      [.varRef "xs", .lam [("a", .int), ("b", .int)] (.le (.varRef "a") (.varRef "b"))]).infer
       types ctx ==
     some (.list .int)
 
 #guard
-  (Expression.listSortBy (.lnil (.struct "Point"))
-          (.lam [("p", .struct "Point"), ("q", .struct "Point")]
-            (.lt (.structGet (.varRef "p") "x") (.structGet (.varRef "q") "x")))).infer
+  (Expression.prim (.builtin .listSortBy) []
+      [.lnil (.struct "Point"), .lam [("p", .struct "Point"), ("q", .struct "Point")]
+            (.lt (.structGet (.varRef "p") "x") (.structGet (.varRef "q") "x"))]).infer
       types ctx ==
     some (.list (.struct "Point"))
 
 -- Two parameters, both at the element type: one is the arity a projection has, and either parameter
 -- at another type is the comparison of another list.
 #guard
-  (Expression.listSortBy (.varRef "xs") (.lam [("x", .int)] (.boolLit true))).infer types ctx ==
+  (Expression.prim (.builtin .listSortBy) []
+      [.varRef "xs", .lam [("x", .int)] (.boolLit true)]).infer types ctx ==
     none
 
 #guard
-  (Expression.listSortBy (.varRef "xs")
-          (.lam [("a", .int), ("b", .int), ("c", .int)] (.boolLit true))).infer
+  (Expression.prim (.builtin .listSortBy) []
+      [.varRef "xs", .lam [("a", .int), ("b", .int), ("c", .int)] (.boolLit true)]).infer
       types ctx ==
     none
 
 #guard
-  (Expression.listSortBy (.varRef "xs")
-          (.lam [("a", .int), ("b", .string)] (.boolLit true))).infer
+  (Expression.prim (.builtin .listSortBy) []
+      [.varRef "xs", .lam [("a", .int), ("b", .string)] (.boolLit true)]).infer
       types ctx ==
     none
 
 #guard
-  (Expression.listSortBy (.varRef "xs")
-          (.lam [("a", .string), ("b", .string)] (.boolLit true))).infer
+  (Expression.prim (.builtin .listSortBy) []
+      [.varRef "xs", .lam [("a", .string), ("b", .string)] (.boolLit true)]).infer
       types ctx ==
     none
 
-#guard (Expression.listSortBy (.varRef "xs") (.varRef "n")).infer types ctx == none
+#guard (Expression.prim (.builtin .listSortBy) []
+    [.varRef "xs", .varRef "n"]).infer types ctx == none
 
 #guard
-  (Expression.listSortBy (.varRef "m")
-          (.lam [("a", .int), ("b", .int)] (.boolLit true))).infer
+  (Expression.prim (.builtin .listSortBy) []
+      [.varRef "m", .lam [("a", .int), ("b", .int)] (.boolLit true)]).infer
       types ctx ==
     none
 
 #guard
-  (Expression.listSortBy (.varRef "n")
-          (.lam [("a", .int), ("b", .int)] (.boolLit true))).infer
+  (Expression.prim (.builtin .listSortBy) []
+      [.varRef "n", .lam [("a", .int), ("b", .int)] (.boolLit true)]).infer
       types ctx ==
     none
 
 -- The result has to be a `bool`, which is where the sorts part company: a comparison answering
 -- with an `int` is turned down where a projection returning one is exactly what `sortOn` wants.
 #guard
-  (Expression.listSortBy (.varRef "xs")
-          (.lam [("a", .int), ("b", .int)] (.plus (.varRef "a") (.varRef "b")))).infer
+  (Expression.prim (.builtin .listSortBy) []
+      [.varRef "xs", .lam [("a", .int), ("b", .int)] (.plus (.varRef "a") (.varRef "b"))]).infer
       types ctx ==
     none
 
 #guard
-  (Expression.listSortBy (.varRef "xs")
-          (.lam [("a", .int), ("b", .int)] (.optionSome (.boolLit true)))).infer
+  (Expression.prim (.builtin .listSortBy) []
+      [.varRef "xs", .lam [("a", .int), ("b", .int)] (.optionSome (.boolLit true))]).infer
       types ctx ==
     none
 
@@ -822,192 +919,212 @@ private def ctx : Context :=
 -- go into the comparison and nowhere else, so a list of the types no ordering reaches can be sorted
 -- where `sortOn` could only order it by a key read off it.
 #guard
-  (Expression.listSortBy (.lnil (.fn [.int] .int))
-          (.lam [("g", .fn [.int] .int), ("h", .fn [.int] .int)] (.boolLit true))).infer
+  (Expression.prim (.builtin .listSortBy) []
+      [.lnil (.fn [.int] .int),
+       .lam [("g", .fn [.int] .int), ("h", .fn [.int] .int)] (.boolLit true)]).infer
       types ctx ==
     some (.list (.fn [.int] .int))
 
 #guard
-  (Expression.listSortBy (.lnil (.hashmap .string .int))
-          (.lam [("m1", .hashmap .string .int), ("m2", .hashmap .string .int)]
-            (.boolLit true))).infer
+  (Expression.prim (.builtin .listSortBy) []
+      [.lnil (.hashmap .string .int), .lam [("m1", .hashmap .string .int), ("m2", .hashmap .string .int)]
+            (.boolLit true)]).infer
       types ctx ==
     some (.list (.hashmap .string .int))
 
 #guard
-  (Expression.listSortBy (.lnil .bool)
-          (.lam [("a", .bool), ("b", .bool)] (.varRef "a"))).infer
+  (Expression.prim (.builtin .listSortBy) []
+      [.lnil .bool, .lam [("a", .bool), ("b", .bool)] (.varRef "a")]).infer
       types ctx ==
     some (.list .bool)
 
 -- What it produces is a list like any other, so the list forms nest into each other here too — the
 -- sorts among them.
 #guard
-  (Expression.listSortBy (.listSortOn (.varRef "xs") (.lam [("x", .int)] (.varRef "x")))
-          (.lam [("a", .int), ("b", .int)] (.le (.varRef "a") (.varRef "b")))).infer
+  (Expression.prim (.builtin .listSortBy) []
+      [.prim (.builtin .listSortOn) [] [(.varRef "xs"), (.lam [("x", .int)] (.varRef "x"))],
+       .lam [("a", .int), ("b", .int)] (.le (.varRef "a") (.varRef "b"))]).infer
       types ctx ==
     some (.list .int)
 
 #guard
-  (Expression.listSortBy (.hashmapToList (.varRef "m"))
-          (.lam [("p", .tuple [.string, .int]), ("q", .tuple [.string, .int])]
-            (.le (.tupleGet (.varRef "p") 1) (.tupleGet (.varRef "q") 1)))).infer
+  (Expression.prim (.builtin .listSortBy) []
+      [.prim (.builtin .hashmapToList) [] [(.varRef "m")], .lam [("p", .tuple [.string, .int]), ("q", .tuple [.string, .int])]
+            (.le (.tupleGet (.varRef "p") 1) (.tupleGet (.varRef "q") 1))]).infer
       types ctx ==
     some (.list (.tuple [.string, .int]))
 
 #guard
-  ((Expression.listSortBy (.varRef "xs")
-        (.lam [("a", .int), ("b", .int)] (.le (.varRef "a") (.varRef "b")))).check types ctx
+  ((Expression.prim (.builtin .listSortBy) []
+      [.varRef "xs", .lam [("a", .int), ("b", .int)] (.le (.varRef "a") (.varRef "b"))]).check types ctx
       (.list .int)).isOk
 
 #guard
-  !((Expression.listSortBy (.varRef "xs")
-          (.lam [("a", .int), ("b", .int)] (.le (.varRef "a") (.varRef "b")))).check types ctx
+  !((Expression.prim (.builtin .listSortBy) []
+      [.varRef "xs", .lam [("a", .int), ("b", .int)] (.le (.varRef "a") (.varRef "b"))]).check types ctx
         (.list .bool)).isOk
 
 -- A filter holds its predicate to a search's: one parameter at the element type and a `bool` back.
 -- What comes out is the list's own type, as the sorts' is, since the elements that come back are
 -- the ones that went in.
 #guard
-  (Expression.listFilter (.varRef "xs")
-          (.lam [("x", .int)] (.equals (.varRef "x") (.intLit 0)))).infer
+  (Expression.prim (.builtin .listFilter) []
+      [.varRef "xs", .lam [("x", .int)] (.equals (.varRef "x") (.intLit 0))]).infer
       types ctx ==
     some (.list .int)
 
 #guard
-  (Expression.listFilter (.lnil (.struct "Point"))
-          (.lam [("p", .struct "Point")] (.lt (.structGet (.varRef "p") "x") (.intLit 0)))).infer
+  (Expression.prim (.builtin .listFilter) []
+      [.lnil (.struct "Point"),
+       .lam [("p", .struct "Point")] (.lt (.structGet (.varRef "p") "x") (.intLit 0))]).infer
       types ctx ==
     some (.list (.struct "Point"))
 
 -- One parameter, where a comparison takes two, and a `bool` back, where a projection's key may be
 -- anything with an ordering: the two conditions a search imposes, imposed here.
 #guard
-  (Expression.listFilter (.varRef "xs") (.lam [("a", .int), ("b", .int)] (.boolLit true))).infer
+  (Expression.prim (.builtin .listFilter) []
+      [.varRef "xs", .lam [("a", .int), ("b", .int)] (.boolLit true)]).infer
       types ctx ==
     none
 
-#guard (Expression.listFilter (.varRef "xs") (.lam [] (.boolLit true))).infer types ctx == none
+#guard (Expression.prim (.builtin .listFilter) []
+    [.varRef "xs", .lam [] (.boolLit true)]).infer types ctx == none
 
 #guard
-  (Expression.listFilter (.varRef "xs") (.lam [("x", .string)] (.boolLit true))).infer types ctx ==
+  (Expression.prim (.builtin .listFilter) []
+      [.varRef "xs", .lam [("x", .string)] (.boolLit true)]).infer types ctx ==
     none
 
 #guard
-  (Expression.listFilter (.varRef "xs") (.lam [("x", .int)] (.varRef "x"))).infer types ctx == none
+  (Expression.prim (.builtin .listFilter) []
+      [.varRef "xs", .lam [("x", .int)] (.varRef "x")]).infer types ctx == none
 
-#guard (Expression.listFilter (.varRef "xs") (.varRef "n")).infer types ctx == none
-
-#guard
-  (Expression.listFilter (.varRef "m") (.lam [("x", .int)] (.boolLit true))).infer types ctx == none
-
-#guard
-  (Expression.listFilter (.varRef "n") (.lam [("x", .int)] (.boolLit true))).infer types ctx == none
+#guard (Expression.prim (.builtin .listFilter) []
+    [.varRef "xs", .varRef "n"]).infer types ctx == none
 
 #guard
-  (Expression.listFilter (.varRef "nope") (.lam [("x", .int)] (.boolLit true))).infer types ctx ==
+  (Expression.prim (.builtin .listFilter) []
+      [.varRef "m", .lam [("x", .int)] (.boolLit true)]).infer types ctx == none
+
+#guard
+  (Expression.prim (.builtin .listFilter) []
+      [.varRef "n", .lam [("x", .int)] (.boolLit true)]).infer types ctx == none
+
+#guard
+  (Expression.prim (.builtin .listFilter) []
+      [.varRef "nope", .lam [("x", .int)] (.boolLit true)]).infer types ctx ==
     none
 
 -- And nothing is asked of the element type, for the reason a search asks nothing of it: the elements
 -- go into the predicate and nowhere else, so a list of the types no ordering reaches can be
 -- filtered — which is what `sortOn` turns down and `sortBy` does not.
 #guard
-  (Expression.listFilter (.lnil (.fn [.int] .int))
-          (.lam [("g", .fn [.int] .int)] (.boolLit true))).infer
+  (Expression.prim (.builtin .listFilter) []
+      [.lnil (.fn [.int] .int), .lam [("g", .fn [.int] .int)] (.boolLit true)]).infer
       types ctx ==
     some (.list (.fn [.int] .int))
 
 #guard
-  (Expression.listFilter (.lnil (.hashmap .string .int))
-          (.lam [("m'", .hashmap .string .int)] (.boolLit true))).infer
+  (Expression.prim (.builtin .listFilter) []
+      [.lnil (.hashmap .string .int), .lam [("m'", .hashmap .string .int)] (.boolLit true)]).infer
       types ctx ==
     some (.list (.hashmap .string .int))
 
 -- It reads a list and produces one, so it chains with every other list form in both directions.
 #guard
-  (Expression.listFilter (.hashmapToList (.varRef "m"))
-          (.lam [("p", .tuple [.string, .int])]
-            (.equals (.tupleGet (.varRef "p") 1) (.intLit 0)))).infer
+  (Expression.prim (.builtin .listFilter) []
+      [(.prim (.builtin .hashmapToList) [] [(.varRef "m")]), (.lam [("p", .tuple [.string, .int])]
+            (.equals (.tupleGet (.varRef "p") 1) (.intLit 0)))]).infer
       types ctx ==
     some (.list (.tuple [.string, .int]))
 
 #guard
-  (Expression.listLength
-          (.listFilter (.varRef "xs")
-            (.lam [("x", .int)] (.equals (.varRef "x") (.intLit 0))))).infer
+  (Expression.prim (.builtin .listLength) []
+      [.prim (.builtin .listFilter) []
+          [(.varRef "xs"), (.lam [("x", .int)] (.equals (.varRef "x") (.intLit 0)))]]).infer
       types ctx ==
     some .int
 
 #guard
-  (Expression.listFilter
-          (.listFilter (.varRef "xs") (.lam [("x", .int)] (.lt (.varRef "x") (.intLit 0))))
-          (.lam [("x", .int)] (.equals (.varRef "x") (.intLit 0)))).infer
+  (Expression.prim (.builtin .listFilter) []
+      [.prim (.builtin .listFilter) []
+          [(.varRef "xs"), (.lam [("x", .int)] (.lt (.varRef "x") (.intLit 0)))],
+       .lam [("x", .int)] (.equals (.varRef "x") (.intLit 0))]).infer
       types ctx ==
     some (.list .int)
 
 #guard
-  ((Expression.listFilter (.varRef "xs")
-        (.lam [("x", .int)] (.equals (.varRef "x") (.intLit 0)))).check types ctx
+  ((Expression.prim (.builtin .listFilter) []
+      [.varRef "xs", .lam [("x", .int)] (.equals (.varRef "x") (.intLit 0))]).check types ctx
       (.list .int)).isOk
 
 #guard
-  !((Expression.listFilter (.varRef "xs")
-          (.lam [("x", .int)] (.equals (.varRef "x") (.intLit 0)))).check types ctx
+  !((Expression.prim (.builtin .listFilter) []
+      [.varRef "xs", .lam [("x", .int)] (.equals (.varRef "x") (.intLit 0))]).check types ctx
         (.option .int)).isOk
 
 -- A search holds its predicate to one parameter at the element type and a `bool` back, and what
 -- comes out mentions neither: an `option int` whatever the list held.
 #guard
-  (Expression.listFindIndex (.varRef "xs")
-          (.lam [("x", .int)] (.equals (.varRef "x") (.intLit 0)))).infer
+  (Expression.prim (.builtin .listFindIndex) []
+      [.varRef "xs", .lam [("x", .int)] (.equals (.varRef "x") (.intLit 0))]).infer
       types ctx ==
     some (.option .int)
 
 #guard
-  (Expression.listFindIndex (.lnil (.struct "Point"))
-          (.lam [("p", .struct "Point")] (.lt (.structGet (.varRef "p") "x") (.intLit 0)))).infer
+  (Expression.prim (.builtin .listFindIndex) []
+      [.lnil (.struct "Point"),
+       .lam [("p", .struct "Point")] (.lt (.structGet (.varRef "p") "x") (.intLit 0))]).infer
       types ctx ==
     some (.option .int)
 
 -- One parameter, where a comparison takes two: the arity is what tells a predicate from a
 -- comparison, both of them answering with a `bool`.
 #guard
-  (Expression.listFindIndex (.varRef "xs")
-          (.lam [("a", .int), ("b", .int)] (.boolLit true))).infer
+  (Expression.prim (.builtin .listFindIndex) []
+      [.varRef "xs", .lam [("a", .int), ("b", .int)] (.boolLit true)]).infer
       types ctx ==
     none
 
-#guard (Expression.listFindIndex (.varRef "xs") (.lam [] (.boolLit true))).infer types ctx == none
+#guard (Expression.prim (.builtin .listFindIndex) []
+    [.varRef "xs", .lam [] (.boolLit true)]).infer types ctx == none
 
 #guard
-  (Expression.listFindIndex (.varRef "xs") (.lam [("x", .string)] (.boolLit true))).infer types
+  (Expression.prim (.builtin .listFindIndex) []
+      [.varRef "xs", .lam [("x", .string)] (.boolLit true)]).infer types
       ctx ==
     none
 
-#guard (Expression.listFindIndex (.varRef "xs") (.varRef "n")).infer types ctx == none
+#guard (Expression.prim (.builtin .listFindIndex) []
+    [.varRef "xs", .varRef "n"]).infer types ctx == none
 
 #guard
-  (Expression.listFindIndex (.varRef "m") (.lam [("x", .int)] (.boolLit true))).infer types ctx ==
+  (Expression.prim (.builtin .listFindIndex) []
+      [.varRef "m", .lam [("x", .int)] (.boolLit true)]).infer types ctx ==
     none
 
 #guard
-  (Expression.listFindIndex (.varRef "n") (.lam [("x", .int)] (.boolLit true))).infer types ctx ==
+  (Expression.prim (.builtin .listFindIndex) []
+      [.varRef "n", .lam [("x", .int)] (.boolLit true)]).infer types ctx ==
     none
 
 #guard
-  (Expression.listFindIndex (.varRef "nope") (.lam [("x", .int)] (.boolLit true))).infer types
+  (Expression.prim (.builtin .listFindIndex) []
+      [.varRef "nope", .lam [("x", .int)] (.boolLit true)]).infer types
       ctx ==
     none
 
 -- The result has to be a `bool`, as a comparison's does: a predicate answering with the element it
 -- was handed is turned down where `sortOn` would take it as a key.
 #guard
-  (Expression.listFindIndex (.varRef "xs") (.lam [("x", .int)] (.varRef "x"))).infer types ctx ==
+  (Expression.prim (.builtin .listFindIndex) []
+      [.varRef "xs", .lam [("x", .int)] (.varRef "x")]).infer types ctx ==
     none
 
 #guard
-  (Expression.listFindIndex (.varRef "xs")
-          (.lam [("x", .int)] (.optionSome (.boolLit true)))).infer
+  (Expression.prim (.builtin .listFindIndex) []
+      [.varRef "xs", .lam [("x", .int)] (.optionSome (.boolLit true))]).infer
       types ctx ==
     none
 
@@ -1015,47 +1132,49 @@ private def ctx : Context :=
 -- elements go into the predicate and nowhere else, so a list of the types no ordering reaches can
 -- be searched.
 #guard
-  (Expression.listFindIndex (.lnil (.fn [.int] .int))
-          (.lam [("g", .fn [.int] .int)] (.boolLit true))).infer
+  (Expression.prim (.builtin .listFindIndex) []
+      [.lnil (.fn [.int] .int), .lam [("g", .fn [.int] .int)] (.boolLit true)]).infer
       types ctx ==
     some (.option .int)
 
 #guard
-  (Expression.listFindIndex (.lnil (.hashmap .string .int))
-          (.lam [("m'", .hashmap .string .int)] (.boolLit true))).infer
+  (Expression.prim (.builtin .listFindIndex) []
+      [.lnil (.hashmap .string .int), .lam [("m'", .hashmap .string .int)] (.boolLit true)]).infer
       types ctx ==
     some (.option .int)
 
 -- It reads a list like any other and what it produces is an option like any other, so a match takes
 -- it apart rather than another list form.
 #guard
-  (Expression.listFindIndex (.listSortOn (.varRef "xs") (.lam [("x", .int)] (.varRef "x")))
-          (.lam [("x", .int)] (.equals (.varRef "x") (.intLit 0)))).infer
+  (Expression.prim (.builtin .listFindIndex) []
+      [.prim (.builtin .listSortOn) [] [(.varRef "xs"), (.lam [("x", .int)] (.varRef "x"))],
+       .lam [("x", .int)] (.equals (.varRef "x") (.intLit 0))]).infer
       types ctx ==
     some (.option .int)
 
 #guard
-  (Expression.listFindIndex (.hashmapToList (.varRef "m"))
-          (.lam [("p", .tuple [.string, .int])]
-            (.equals (.tupleGet (.varRef "p") 1) (.intLit 0)))).infer
+  (Expression.prim (.builtin .listFindIndex) []
+      [(.prim (.builtin .hashmapToList) [] [(.varRef "m")]), (.lam [("p", .tuple [.string, .int])]
+            (.equals (.tupleGet (.varRef "p") 1) (.intLit 0)))]).infer
       types ctx ==
     some (.option .int)
 
 #guard
   (Expression.optionMatch
-          (.listFindIndex (.varRef "xs") (.lam [("x", .int)] (.equals (.varRef "x") (.intLit 0))))
+          (.prim (.builtin .listFindIndex) []
+              [.varRef "xs", .lam [("x", .int)] (.equals (.varRef "x") (.intLit 0))])
           (.intLit 0) "i" (.varRef "i")).infer
       types ctx ==
     some .int
 
 #guard
-  ((Expression.listFindIndex (.varRef "xs")
-        (.lam [("x", .int)] (.equals (.varRef "x") (.intLit 0)))).check types ctx
+  ((Expression.prim (.builtin .listFindIndex) []
+      [.varRef "xs", .lam [("x", .int)] (.equals (.varRef "x") (.intLit 0))]).check types ctx
       (.option .int)).isOk
 
 #guard
-  !((Expression.listFindIndex (.varRef "xs")
-          (.lam [("x", .int)] (.equals (.varRef "x") (.intLit 0)))).check types ctx .int).isOk
+  !((Expression.prim (.builtin .listFindIndex) []
+      [.varRef "xs", .lam [("x", .int)] (.equals (.varRef "x") (.intLit 0))]).check types ctx .int).isOk
 
 -- A `lam` takes its parameter types from its annotation and its result type from its body.
 #guard (Expression.lam [("x", .int)] (.varRef "x")).infer types ctx == some (.fn [.int] .int)
@@ -1477,6 +1596,11 @@ it: one type between the two operands, and a `bool` out of it whatever that type
 
 #guard !Ty.comparable types (.list (.struct "WithFn"))
 
+-- A struct naming a field twice is not comparable, whatever the fields' types (see
+-- `TypeDecls.structComparable`).
+#guard !Ty.comparable { ss := Structs.ofDecls [{ name := "Dup", fields := [("x", .int), ("x", .int)] }] }
+  (.struct "Dup")
+
 -- A recursive type is comparable all the same: the cycle contributes no field type the walk has not
 -- already seen, and a value of one is finite however deep the type is.
 #guard Ty.comparable types (.ind "Tree")
@@ -1746,7 +1870,8 @@ have one rule between them, so each guard below holds of either wherever it hold
 
 #guard (Expression.lt (.plus (.varRef "n") (.intLit 1)) (.varRef "n")).infer types ctx == some .bool
 
-#guard (Expression.le (.listLength (.varRef "xs")) (.intLit 0)).infer types ctx == some .bool
+#guard (Expression.le (.prim (.builtin .listLength) []
+    [.varRef "xs"]) (.intLit 0)).infer types ctx == some .bool
 
 #guard (Expression.lt (.structGet (.varRef "p") "x") (.intLit 0)).infer types ctx == some .bool
 
@@ -1957,7 +2082,8 @@ private def pair : StructDecl where
 #guard (Expression.plus (.structGet (.varRef "p") "x") (.intLit 1)).infer types ctx == some .int
 
 #guard
-  (Expression.listReverse (.structGet (.varRef "b") "items")).infer types ctx == some (.list .int)
+  (Expression.prim (.builtin .listReverse) []
+      [.structGet (.varRef "b") "items"]).infer types ctx == some (.list .int)
 
 #guard
   (Expression.structGet (.structNew "Point" [("x", .intLit 1), ("y", .intLit 2)]) "x").infer types
@@ -2297,7 +2423,8 @@ private def hue : InductiveDecl where
 
 #guard
   (Expression.indMatch (.varRef "sh")
-          [("Circle", ["r"], .listReverse (.varRef "r")), ("Rect", ["w", "h"], .varRef "w"),
+          [("Circle", ["r"], .prim (.builtin .listReverse) []
+              [.varRef "r"]), ("Rect", ["w", "h"], .varRef "w"),
             ("At", ["q"], .intLit 0)]).infer
       types ctx ==
     none
@@ -2970,44 +3097,48 @@ function type, which is the case the condition is for. -/
 #guard Ty.hashmap .string .int != Ty.list .string
 
 -- An empty map takes both types from its annotations, the way an empty list takes its one.
-#guard (Expression.hashmapEmpty .string .int).infer types ctx == some (.hashmap .string .int)
+#guard (Expression.prim (.builtin .hashmapEmpty) [.string, .int]
+    []).infer types ctx == some (.hashmap .string .int)
 
 #guard
-  (Expression.hashmapEmpty .int (.list .string)).infer types ctx ==
+  (Expression.prim (.builtin .hashmapEmpty) [.int, (.list .string)] []).infer types ctx ==
     some (.hashmap .int (.list .string))
 
 #guard
-  (Expression.hashmapEmpty (.struct "Point") .int).infer types ctx ==
+  (Expression.prim (.builtin .hashmapEmpty) [(.struct "Point"), .int] []).infer types ctx ==
     some (.hashmap (.struct "Point") .int)
 
 -- The key type being comparable is the one thing an annotation is held to, and the one way an empty
 -- map fails to have a type at all.  A function type is what it rules out, under a declared type as
 -- directly.
-#guard (Expression.hashmapEmpty (.fn [.int] .int) .int).infer types ctx == none
+#guard (Expression.prim (.builtin .hashmapEmpty) [(.fn [.int] .int), .int] []).infer types ctx == none
 
-#guard (Expression.hashmapEmpty (.struct "WithFn") .int).infer types ctx == none
+#guard (Expression.prim (.builtin .hashmapEmpty) [(.struct "WithFn"), .int]
+    []).infer types ctx == none
 
-#guard (Expression.hashmapEmpty (.list (.fn [.int] .int)) .int).infer types ctx == none
+#guard (Expression.prim (.builtin .hashmapEmpty) [(.list (.fn [.int] .int)), .int] []).infer types ctx == none
 
-#guard (Expression.hashmapEmpty (.hashmap .string .int) .int).infer types ctx == none
+#guard (Expression.prim (.builtin .hashmapEmpty) [(.hashmap .string .int), .int]
+    []).infer types ctx == none
 
 -- The *value* type is under no such condition: nothing ever compares a value the map holds.
 #guard
-  (Expression.hashmapEmpty .string (.fn [.int] .int)).infer types ctx ==
+  (Expression.prim (.builtin .hashmapEmpty) [.string, (.fn [.int] .int)] []).infer types ctx ==
     some (.hashmap .string (.fn [.int] .int))
 
 #guard
-  (Expression.hashmapEmpty .string (.struct "WithFn")).infer types ctx ==
+  (Expression.prim (.builtin .hashmapEmpty) [.string, (.struct "WithFn")] []).infer types ctx ==
     some (.hashmap .string (.struct "WithFn"))
 
 #guard
-  (Expression.hashmapEmpty .string (.hashmap .string .int)).infer types ctx ==
+  (Expression.prim (.builtin .hashmapEmpty) [.string, (.hashmap .string .int)]
+      []).infer types ctx ==
     some (.hashmap .string (.hashmap .string .int))
 
 -- An annotation names types rather than being checked against the table, so an undeclared name goes
 -- through here exactly as it does under `lnil` and `optionNone`.
 #guard
-  (Expression.hashmapEmpty .string (.struct "Nope")).infer types ctx ==
+  (Expression.prim (.builtin .hashmapEmpty) [.string, (.struct "Nope")] []).infer types ctx ==
     some (.hashmap .string (.struct "Nope"))
 
 -- A hashmap is itself never comparable, whatever it relates and however it is wrapped, where a list
@@ -3027,54 +3158,67 @@ function type, which is the case the condition is for. -/
 
 -- A put keeps the map's type and holds the key and the value to the two halves of it.
 #guard
-  (Expression.hashmapPut (.varRef "m") (.stringLit "a") (.intLit 1)).infer types ctx ==
+  (Expression.prim (.builtin .hashmapPut) []
+      [.varRef "m", .stringLit "a", .intLit 1]).infer types ctx ==
     some (.hashmap .string .int)
 
 #guard
-  (Expression.hashmapPut (.varRef "m") (.varRef "s") (.varRef "n")).infer types ctx ==
+  (Expression.prim (.builtin .hashmapPut) []
+      [.varRef "m", .varRef "s", .varRef "n"]).infer types ctx ==
     some (.hashmap .string .int)
 
 #guard
-  (Expression.hashmapPut (.varRef "mp") (.varRef "s") (.varRef "p")).infer types ctx ==
+  (Expression.prim (.builtin .hashmapPut) []
+      [.varRef "mp", .varRef "s", .varRef "p"]).infer types ctx ==
     some (.hashmap .string (.struct "Point"))
 
-#guard (Expression.hashmapPut (.varRef "m") (.intLit 1) (.intLit 1)).infer types ctx == none
+#guard (Expression.prim (.builtin .hashmapPut) []
+    [.varRef "m", .intLit 1, .intLit 1]).infer types ctx == none
 
-#guard (Expression.hashmapPut (.varRef "m") (.varRef "s") (.varRef "s")).infer types ctx == none
+#guard (Expression.prim (.builtin .hashmapPut) []
+    [.varRef "m", .varRef "s", .varRef "s"]).infer types ctx == none
 
 -- A value of function type is as puttable as any other, since nothing compares one.
 #guard
-  (Expression.hashmapPut (.varRef "mfn") (.varRef "s") (.lam [("x", .int)] (.varRef "x"))).infer
+  (Expression.prim (.builtin .hashmapPut) []
+      [.varRef "mfn", .varRef "s", .lam [("x", .int)] (.varRef "x")]).infer
       types ctx ==
     some (.hashmap .string (.fn [.int] .int))
 
 -- The first operand has to be a map, and nothing else will do.
-#guard (Expression.hashmapPut (.varRef "xs") (.stringLit "a") (.intLit 1)).infer types ctx == none
+#guard (Expression.prim (.builtin .hashmapPut) []
+    [.varRef "xs", .stringLit "a", .intLit 1]).infer types ctx == none
 
-#guard (Expression.hashmapPut (.varRef "p") (.stringLit "a") (.intLit 1)).infer types ctx == none
+#guard (Expression.prim (.builtin .hashmapPut) []
+    [.varRef "p", .stringLit "a", .intLit 1]).infer types ctx == none
 
-#guard (Expression.hashmapPut (.varRef "nope") (.stringLit "a") (.intLit 1)).infer types ctx == none
+#guard (Expression.prim (.builtin .hashmapPut) []
+    [.varRef "nope", .stringLit "a", .intLit 1]).infer types ctx == none
 
 -- A get is the map's value type under an option, so a key the map does not bind is a value rather
 -- than an error, and `optionMatch` is what reads the two cases.
-#guard (Expression.hashmapGet (.varRef "m") (.stringLit "a")).infer types ctx == some (.option .int)
+#guard (Expression.prim (.builtin .hashmapGet) []
+    [.varRef "m", .stringLit "a"]).infer types ctx == some (.option .int)
 
 #guard
-  (Expression.hashmapGet (.varRef "mp") (.varRef "s")).infer types ctx ==
+  (Expression.prim (.builtin .hashmapGet) [] [.varRef "mp", .varRef "s"]).infer types ctx ==
     some (.option (.struct "Point"))
 
 #guard
-  (Expression.hashmapGet (.varRef "mfn") (.varRef "s")).infer types ctx ==
+  (Expression.prim (.builtin .hashmapGet) [] [.varRef "mfn", .varRef "s"]).infer types ctx ==
     some (.option (.fn [.int] .int))
 
-#guard (Expression.hashmapGet (.varRef "m") (.intLit 1)).infer types ctx == none
+#guard (Expression.prim (.builtin .hashmapGet) [] [.varRef "m", .intLit 1]).infer types ctx == none
 
-#guard (Expression.hashmapGet (.varRef "xs") (.stringLit "a")).infer types ctx == none
+#guard (Expression.prim (.builtin .hashmapGet) []
+    [.varRef "xs", .stringLit "a"]).infer types ctx == none
 
-#guard (Expression.hashmapGet (.varRef "nope") (.stringLit "a")).infer types ctx == none
+#guard (Expression.prim (.builtin .hashmapGet) []
+    [.varRef "nope", .stringLit "a"]).infer types ctx == none
 
 #guard
-  (Expression.optionMatch (.hashmapGet (.varRef "m") (.varRef "s")) (.intLit 0) "x"
+  (Expression.optionMatch (.prim (.builtin .hashmapGet) []
+      [.varRef "m", .varRef "s"]) (.intLit 0) "x"
           (.varRef "x")).infer
       types ctx ==
     some .int
@@ -3084,120 +3228,134 @@ function type, which is the case the condition is for. -/
 -- on `put` and `get` as well as on the empty map: a hashmap type reaches a body through a parameter
 -- or a field without any `hashmapEmpty` having built one.
 #guard
-  (Expression.hashmapPut (.varRef "mbad") (.lam [("x", .int)] (.varRef "x")) (.intLit 1)).infer
+  (Expression.prim (.builtin .hashmapPut) []
+      [.varRef "mbad", .lam [("x", .int)] (.varRef "x"), .intLit 1]).infer
       types ctx ==
     none
 
 #guard
-  (Expression.hashmapGet (.varRef "mbad") (.lam [("x", .int)] (.varRef "x"))).infer types ctx ==
+  (Expression.prim (.builtin .hashmapGet) []
+      [.varRef "mbad", .lam [("x", .int)] (.varRef "x")]).infer types ctx ==
     none
 
 -- A mapping keeps the map's key type and takes its value type from what the function returns, so
 -- the function's parameters are the map's two types in that order and the result type is read off
 -- its body.
 #guard
-  (Expression.hashmapMap (.varRef "m") (.lam [("k", .string), ("v", .int)] (.varRef "v"))).infer
+  (Expression.prim (.builtin .hashmapMap) []
+      [.varRef "m", .lam [("k", .string), ("v", .int)] (.varRef "v")]).infer
       types ctx ==
     some (.hashmap .string .int)
 
 #guard
-  (Expression.hashmapMap (.varRef "m")
-          (.lam [("k", .string), ("v", .int)] (.plus (.varRef "v") (.intLit 1)))).infer
+  (Expression.prim (.builtin .hashmapMap) []
+      [.varRef "m", .lam [("k", .string), ("v", .int)] (.plus (.varRef "v") (.intLit 1))]).infer
       types ctx ==
     some (.hashmap .string .int)
 
 #guard
-  (Expression.hashmapMap (.varRef "m") (.lam [("k", .string), ("v", .int)] (.varRef "k"))).infer
+  (Expression.prim (.builtin .hashmapMap) []
+      [.varRef "m", .lam [("k", .string), ("v", .int)] (.varRef "k")]).infer
       types ctx ==
     some (.hashmap .string .string)
 
 #guard
-  (Expression.hashmapMap (.varRef "m")
-          (.lam [("k", .string), ("v", .int)] (.optionSome (.varRef "v")))).infer
+  (Expression.prim (.builtin .hashmapMap) []
+      [.varRef "m", .lam [("k", .string), ("v", .int)] (.optionSome (.varRef "v"))]).infer
       types ctx ==
     some (.hashmap .string (.option .int))
 
 #guard
-  (Expression.hashmapMap (.varRef "mp")
-          (.lam [("k", .string), ("v", .struct "Point")] (.structGet (.varRef "v") "x"))).infer
+  (Expression.prim (.builtin .hashmapMap) []
+      [.varRef "mp", .lam [("k", .string), ("v", .struct "Point")] (.structGet (.varRef "v") "x")]).infer
       types ctx ==
     some (.hashmap .string .int)
 
 -- The function takes the key *and* the value, in that order, so one of the wrong arity or with the
 -- two the other way round is turned down — the same one comparison `app` makes of an argument list.
 #guard
-  (Expression.hashmapMap (.varRef "m") (.lam [("v", .int), ("k", .string)] (.varRef "v"))).infer
+  (Expression.prim (.builtin .hashmapMap) []
+      [.varRef "m", .lam [("v", .int), ("k", .string)] (.varRef "v")]).infer
       types ctx ==
     none
 
 #guard
-  (Expression.hashmapMap (.varRef "m") (.lam [("v", .int)] (.varRef "v"))).infer types ctx == none
+  (Expression.prim (.builtin .hashmapMap) []
+      [.varRef "m", .lam [("v", .int)] (.varRef "v")]).infer types ctx == none
 
 #guard
-  (Expression.hashmapMap (.varRef "m")
-          (.lam [("k", .string), ("v", .int), ("z", .int)] (.varRef "v"))).infer
+  (Expression.prim (.builtin .hashmapMap) []
+      [.varRef "m", .lam [("k", .string), ("v", .int), ("z", .int)] (.varRef "v")]).infer
       types ctx ==
     none
 
-#guard (Expression.hashmapMap (.varRef "m") (.varRef "f")).infer types ctx == none
+#guard (Expression.prim (.builtin .hashmapMap) []
+    [.varRef "m", .varRef "f"]).infer types ctx == none
 
 -- Either operand being the wrong kind of thing is enough: the first has to be a map and the second
 -- a function.
 #guard
-  (Expression.hashmapMap (.varRef "xs") (.lam [("k", .string), ("v", .int)] (.varRef "v"))).infer
+  (Expression.prim (.builtin .hashmapMap) []
+      [.varRef "xs", .lam [("k", .string), ("v", .int)] (.varRef "v")]).infer
       types ctx ==
     none
 
 #guard
-  (Expression.hashmapMap (.varRef "nope") (.lam [("k", .string), ("v", .int)] (.varRef "v"))).infer
+  (Expression.prim (.builtin .hashmapMap) []
+      [.varRef "nope", .lam [("k", .string), ("v", .int)] (.varRef "v")]).infer
       types ctx ==
     none
 
-#guard (Expression.hashmapMap (.varRef "m") (.varRef "n")).infer types ctx == none
+#guard (Expression.prim (.builtin .hashmapMap) []
+    [.varRef "m", .varRef "n"]).infer types ctx == none
 
 -- A value of function type is as mappable as any other, and as producible: nothing compares a value
 -- a map holds, whichever side of the mapping it is on.
 #guard
-  (Expression.hashmapMap (.varRef "mfn")
-          (.lam [("k", .string), ("v", .fn [.int] .int)] (.intLit 1))).infer
+  (Expression.prim (.builtin .hashmapMap) []
+      [.varRef "mfn", .lam [("k", .string), ("v", .fn [.int] .int)] (.intLit 1)]).infer
       types ctx ==
     some (.hashmap .string .int)
 
 #guard
-  (Expression.hashmapMap (.varRef "m")
-          (.lam [("k", .string), ("v", .int)] (.lam [("x", .int)] (.varRef "v")))).infer
+  (Expression.prim (.builtin .hashmapMap) []
+      [.varRef "m", .lam [("k", .string), ("v", .int)] (.lam [("x", .int)] (.varRef "v"))]).infer
       types ctx ==
     some (.hashmap .string (.fn [.int] .int))
 
 -- An uncomparable *key* is turned down as it is under the other forms, even though a mapping
 -- compares no key: the keys it carries through are the ones nothing could have done anything with.
 #guard
-  (Expression.hashmapMap (.varRef "mbad")
-          (.lam [("k", .fn [.int] .int), ("v", .int)] (.varRef "v"))).infer
+  (Expression.prim (.builtin .hashmapMap) []
+      [.varRef "mbad", .lam [("k", .fn [.int] .int), ("v", .int)] (.varRef "v")]).infer
       types ctx ==
     none
 
 -- What it produces is a map like any other, so the forms nest into each other.
 #guard
-  (Expression.hashmapGet
-          (.hashmapMap (.varRef "m") (.lam [("k", .string), ("v", .int)] (.varRef "k")))
-          (.varRef "s")).infer
+  (Expression.prim (.builtin .hashmapGet) []
+      [.prim (.builtin .hashmapMap) []
+          [(.varRef "m"), (.lam [("k", .string), ("v", .int)] (.varRef "k"))],
+       .varRef "s"]).infer
       types ctx ==
     some (.option .string)
 
 #guard
-  (Expression.hashmapMap
-          (.hashmapMap (.varRef "m") (.lam [("k", .string), ("v", .int)] (.varRef "k")))
-          (.lam [("k", .string), ("v", .string)] (.intLit 0))).infer
+  (Expression.prim (.builtin .hashmapMap) []
+      [.prim (.builtin .hashmapMap) []
+          [(.varRef "m"), (.lam [("k", .string), ("v", .int)] (.varRef "k"))],
+       .lam [("k", .string), ("v", .string)] (.intLit 0)]).infer
       types ctx ==
     some (.hashmap .string .int)
 
 #guard
-  ((Expression.hashmapMap (.varRef "m") (.lam [("k", .string), ("v", .int)] (.varRef "v"))).check
+  ((Expression.prim (.builtin .hashmapMap) []
+      [.varRef "m", .lam [("k", .string), ("v", .int)] (.varRef "v")]).check
       types ctx (.hashmap .string .int)).isOk
 
 #guard
-  !((Expression.hashmapMap (.varRef "m") (.lam [("k", .string), ("v", .int)] (.varRef "k"))).check
+  !((Expression.prim (.builtin .hashmapMap) []
+      [.varRef "m", .lam [("k", .string), ("v", .int)] (.varRef "k")]).check
         types ctx (.hashmap .string .int)).isOk
 
 -- A tuple type is the types it lists, in their order, and nothing else.  It is comparable exactly
@@ -3227,64 +3385,72 @@ function type, which is the case the condition is for. -/
 -- the value it is bound to.  It reads no expression but the map's, so there is no key here for
 -- anything to be required of.
 #guard
-  (Expression.hashmapToList (.varRef "m")).infer types ctx == some (.list (.tuple [.string, .int]))
+  (Expression.prim (.builtin .hashmapToList) []
+      [.varRef "m"]).infer types ctx == some (.list (.tuple [.string, .int]))
 
 #guard
-  (Expression.hashmapToList (.varRef "mp")).infer types ctx ==
+  (Expression.prim (.builtin .hashmapToList) [] [.varRef "mp"]).infer types ctx ==
     some (.list (.tuple [.string, .struct "Point"]))
 
 #guard
-  (Expression.hashmapToList (.hashmapEmpty .int (.list .string))).infer types ctx ==
+  (Expression.prim (.builtin .hashmapToList) []
+      [.prim (.builtin .hashmapEmpty) [.int, (.list .string)] []]).infer types ctx ==
     some (.list (.tuple [.int, .list .string]))
 
 -- An uncomparable value type is as fine here as under the other forms, and an uncomparable key
 -- is turned down as it is there — even though converting compares nothing, the way an empty map
 -- compares nothing and is held to it too.
 #guard
-  (Expression.hashmapToList (.varRef "mfn")).infer types ctx ==
+  (Expression.prim (.builtin .hashmapToList) [] [.varRef "mfn"]).infer types ctx ==
     some (.list (.tuple [.string, .fn [.int] .int]))
 
-#guard (Expression.hashmapToList (.varRef "mbad")).infer types ctx == none
+#guard (Expression.prim (.builtin .hashmapToList) [] [.varRef "mbad"]).infer types ctx == none
 
 -- The operand has to be a map, and nothing else will do.
-#guard (Expression.hashmapToList (.varRef "xs")).infer types ctx == none
+#guard (Expression.prim (.builtin .hashmapToList) [] [.varRef "xs"]).infer types ctx == none
 
-#guard (Expression.hashmapToList (.varRef "p")).infer types ctx == none
+#guard (Expression.prim (.builtin .hashmapToList) [] [.varRef "p"]).infer types ctx == none
 
-#guard (Expression.hashmapToList (.varRef "nope")).infer types ctx == none
+#guard (Expression.prim (.builtin .hashmapToList) [] [.varRef "nope"]).infer types ctx == none
 
-#guard (Expression.hashmapToList (.hashmapGet (.varRef "m") (.varRef "s"))).infer types ctx == none
+#guard (Expression.prim (.builtin .hashmapToList) []
+    [.prim (.builtin .hashmapGet) [] [(.varRef "m"), (.varRef "s")]]).infer types ctx == none
 
 -- What it produces is an ordinary list, so `reverse` reads one and so does a comparison — which is
 -- the one thing the map it came from cannot be read by.  The key and value types being comparable is
 -- what that last one needs, and it is exactly what the key half is already held to.
 #guard
-  (Expression.listReverse (.hashmapToList (.varRef "m"))).infer types ctx ==
+  (Expression.prim (.builtin .listReverse) []
+      [.prim (.builtin .hashmapToList) [] [(.varRef "m")]]).infer types ctx ==
     some (.list (.tuple [.string, .int]))
 
 #guard
-  (Expression.equals (.hashmapToList (.varRef "m")) (.lnil (.tuple [.string, .int]))).infer types
+  (Expression.equals (.prim (.builtin .hashmapToList) []
+      [.varRef "m"]) (.lnil (.tuple [.string, .int]))).infer types
       ctx ==
     some .bool
 
 #guard
-  (Expression.equals (.hashmapToList (.varRef "mfn"))
+  (Expression.equals (.prim (.builtin .hashmapToList) [] [.varRef "mfn"])
           (.lnil (.tuple [.string, .fn [.int] .int]))).infer
       types ctx ==
     none
 
 #guard
-  ((Expression.hashmapToList (.varRef "m")).check types ctx (.list (.tuple [.string, .int]))).isOk
+  ((Expression.prim (.builtin .hashmapToList) []
+      [.varRef "m"]).check types ctx (.list (.tuple [.string, .int]))).isOk
 
 #guard
-  !((Expression.hashmapToList (.varRef "m")).check types ctx (.list (.tuple [.int, .string]))).isOk
+  !((Expression.prim (.builtin .hashmapToList) []
+      [.varRef "m"]).check types ctx (.list (.tuple [.int, .string]))).isOk
 
 /-- `fun (m : hashmap string int) => toList m == [: tuple(string, int)]` -/
 private def isEmpty : FuncDecl where
   docstring := "Whether `m` binds nothing."
   name := "is-empty"
   parameters := [("m", .hashmap .string .int)]
-  body := .equals (.hashmapToList (.varRef "m")) (.lnil (.tuple [.string, .int]))
+  body := .equals (.prim (.builtin .hashmapToList) []
+      [.varRef "m"]) (.lnil (.tuple [.string, .int]))
   resultType := .bool
 
 -- Converting is what makes this writable at all: a map has no comparison, and the list of its
@@ -3292,20 +3458,23 @@ private def isEmpty : FuncDecl where
 #guard (isEmpty.check {} []).isOk
 
 #guard
-  !(({ isEmpty with body := Expression.equals (.varRef "m") (.hashmapEmpty .string .int) } :
+  !(({ isEmpty with body := Expression.equals (.varRef "m") (.prim (.builtin .hashmapEmpty) [.string, .int] []) } :
             FuncDecl).check
         {} []).isOk
 
 -- The forms nest into each other and into everything else: what each produces is an operand of
 -- whatever its type is an operand of.
 #guard
-  (Expression.hashmapGet (.hashmapPut (.varRef "m") (.varRef "s") (.intLit 1)) (.varRef "s")).infer
+  (Expression.prim (.builtin .hashmapGet) []
+      [.prim (.builtin .hashmapPut) []
+          [(.varRef "m"), (.varRef "s"), (.intLit 1)], .varRef "s"]).infer
       types ctx ==
     some (.option .int)
 
 #guard
-  (Expression.hashmapPut (.hashmapPut (.varRef "m") (.stringLit "a") (.intLit 1)) (.stringLit "b")
-          (.intLit 2)).infer
+  (Expression.prim (.builtin .hashmapPut) []
+      [.prim (.builtin .hashmapPut) [] [(.varRef "m"), (.stringLit "a"), (.intLit 1)],
+       .stringLit "b", .intLit 2]).infer
       types ctx ==
     some (.hashmap .string .int)
 
@@ -3317,8 +3486,9 @@ private def isEmpty : FuncDecl where
   (Expression.optionSome (.varRef "m")).infer types ctx == some (.option (.hashmap .string .int))
 
 #guard
-  (Expression.hashmapPut (.hashmapEmpty .string (.hashmap .string .int)) (.varRef "s")
-          (.varRef "m")).infer
+  (Expression.prim (.builtin .hashmapPut) []
+      [.prim (.builtin .hashmapEmpty) [.string, (.hashmap .string .int)] [], .varRef "s",
+       .varRef "m"]).infer
       types ctx ==
     some (.hashmap .string (.hashmap .string .int))
 
@@ -3331,7 +3501,8 @@ private def getOr : FuncDecl where
   docstring := "What `k` is bound to in `m`, and `0` when it is bound to nothing."
   name := "get-or"
   parameters := [("m", .hashmap .string .int), ("k", .string)]
-  body := .optionMatch (.hashmapGet (.varRef "m") (.varRef "k")) (.intLit 0) "x" (.varRef "x")
+  body := .optionMatch (.prim (.builtin .hashmapGet) []
+      [.varRef "m", .varRef "k"]) (.intLit 0) "x" (.varRef "x")
   resultType := .int
 
 -- A declaration over the hashmap forms checks like any other, and against no table at all: a hashmap
@@ -3357,7 +3528,7 @@ private def bind : FuncDecl where
   docstring := "`m` with `k` bound to `v`."
   name := "bind"
   parameters := [("m", .hashmap .string .int), ("k", .string), ("v", .int)]
-  body := .hashmapPut (.varRef "m") (.varRef "k") (.varRef "v")
+  body := .prim (.builtin .hashmapPut) [] [.varRef "m", .varRef "k", .varRef "v"]
   resultType := .hashmap .string .int
 
 #guard (bind.check {} []).isOk
@@ -3365,25 +3536,31 @@ private def bind : FuncDecl where
 #guard !(({ bind with resultType := .hashmap .string .string } : FuncDecl).check {} []).isOk
 
 #guard
-  !(({ bind with body := Expression.hashmapPut (.varRef "m") (.varRef "v") (.varRef "k") } :
+  !(({ bind with
+        body := Expression.prim (.builtin .hashmapPut) [] [.varRef "m", .varRef "v", .varRef "k"] } :
             FuncDecl).check
         {} []).isOk
 
 -- Checking agrees with inference on the hashmap forms too.
-#guard ((Expression.hashmapEmpty .string .int).check types ctx (.hashmap .string .int)).isOk
+#guard ((Expression.prim (.builtin .hashmapEmpty) [.string, .int]
+    []).check types ctx (.hashmap .string .int)).isOk
 
-#guard !((Expression.hashmapEmpty .string .int).check types ctx (.hashmap .int .string)).isOk
+#guard !((Expression.prim (.builtin .hashmapEmpty) [.string, .int]
+    []).check types ctx (.hashmap .int .string)).isOk
 
 #guard
-  !((Expression.hashmapEmpty (.fn [.int] .int) .int).check types ctx
+  !((Expression.prim (.builtin .hashmapEmpty) [(.fn [.int] .int), .int] []).check types ctx
         (.hashmap (.fn [.int] .int) .int)).isOk
 
-#guard ((Expression.hashmapGet (.varRef "m") (.varRef "s")).check types ctx (.option .int)).isOk
+#guard ((Expression.prim (.builtin .hashmapGet) []
+    [.varRef "m", .varRef "s"]).check types ctx (.option .int)).isOk
 
-#guard !((Expression.hashmapGet (.varRef "m") (.varRef "s")).check types ctx .int).isOk
+#guard !((Expression.prim (.builtin .hashmapGet) []
+    [.varRef "m", .varRef "s"]).check types ctx .int).isOk
 
 #guard
-  ((Expression.hashmapPut (.varRef "m") (.varRef "s") (.varRef "n")).check types ctx
+  ((Expression.prim (.builtin .hashmapPut) []
+      [.varRef "m", .varRef "s", .varRef "n"]).check types ctx
       (.hashmap .string .int)).isOk
 
 /-! ## The tuple forms
@@ -3496,12 +3673,13 @@ thing a tuple type is held to anywhere. -/
   (Expression.equals (.tupleNew [.varRef "m"]) (.tupleNew [.varRef "m"])).infer types ctx == none
 
 #guard
-  (Expression.equals (.hashmapToList (.varRef "m")) (.tupleNew [.varRef "s", .varRef "n"])).infer
+  (Expression.equals (.prim (.builtin .hashmapToList) []
+      [.varRef "m"]) (.tupleNew [.varRef "s", .varRef "n"])).infer
       types ctx ==
     none
 
 #guard
-  (Expression.equals (.hashmapToList (.varRef "m"))
+  (Expression.equals (.prim (.builtin .hashmapToList) [] [.varRef "m"])
           (.lcons (.tupleNew [.varRef "s", .varRef "n"]) (.lnil (.tuple [.string, .int])))).infer
       types ctx ==
     some .bool
@@ -3514,7 +3692,7 @@ private def roundTrip : FuncDecl where
   parameters := [("m", .hashmap .string .int), ("k", .string)]
   body :=
     .let_ "pair" (.tupleNew [.varRef "m", .varRef "k"])
-      (.hashmapGet (.tupleGet (.varRef "pair") 0) (.tupleGet (.varRef "pair") 1))
+      (.prim (.builtin .hashmapGet) [] [.tupleGet (.varRef "pair") 0, .tupleGet (.varRef "pair") 1])
   resultType := .option .int
 
 -- A declaration over the tuple forms checks like any other, and against no table at all: a tuple
@@ -3527,7 +3705,8 @@ private def roundTrip : FuncDecl where
   !(({ roundTrip with
               body :=
                 .let_ "pair" (.tupleNew [.varRef "k", .varRef "m"])
-                  (.hashmapGet (.tupleGet (.varRef "pair") 0) (.tupleGet (.varRef "pair") 1)) } :
+                  (.prim (.builtin .hashmapGet) []
+                      [.tupleGet (.varRef "pair") 0, .tupleGet (.varRef "pair") 1]) } :
             FuncDecl).check
         {} []).isOk
 
@@ -3711,118 +3890,123 @@ private def message (r : Except String Unit) : String :=
   message ((Expression.app (.varRef "n") [.intLit 1]).check types ctx .int) ==
     "a call needs a function, but what is applied here has type int"
 
--- A form that needs a particular kind of operand names the kind and the type it was given.
+-- A form that needs a particular kind of operand names the kind and the type it was given.  A
+-- primitive names the operand and the parameter type of its scheme, with the variables matching has
+-- fixed so far substituted.
 #guard
-  message ((Expression.listLength (.varRef "n")).check types ctx .int) ==
-    "`length` needs a list, but its operand has type int"
+  message ((Expression.prim (.builtin .listLength) [] [.varRef "n"]).check types ctx .int) ==
+    "operand 1 of `List.length` has type int where list 'a was expected"
 
 #guard
   message
-      ((Expression.listMap (.varRef "xs") (.lam [("x", .string)] (.varRef "x"))).check types ctx
+      ((Expression.prim (.builtin .listMap) []
+          [.varRef "xs", .lam [("x", .string)] (.varRef "x")]).check types ctx
         (.list .string)) ==
-    "a list's mapping over a list of int needs a function of one int parameter, \
-      but this one takes (string)"
+    "operand 2 of `List.map` has type (string) -> string where (int) -> 'b was expected"
 
 #guard
   message
-      ((Expression.listFlatMap (.varRef "xs") (.lam [("x", .string)] (.lnil .int))).check types ctx
+      ((Expression.prim (.builtin .listFlatMap) []
+          [.varRef "xs", .lam [("x", .string)] (.lnil .int)]).check types ctx
         (.list .int)) ==
-    "`flatMap` over a list of int needs a function of one int parameter, \
-      but this one takes (string)"
+    "operand 2 of `List.flatMap` has type (string) -> list int where (int) -> list 'b was expected"
 
 -- And the condition that separates it from a mapping says what the function returned, since what is
 -- wrong with returning something other than a list is that type and nothing the shape shows.
 #guard
   message
-      ((Expression.listFlatMap (.varRef "xs") (.lam [("x", .int)] (.varRef "x"))).check types ctx
+      ((Expression.prim (.builtin .listFlatMap) []
+          [.varRef "xs", .lam [("x", .int)] (.varRef "x")]).check types ctx
         (.list .int)) ==
-    "`flatMap` concatenates what its function returns, so that must be a list, \
-      but this one returns int"
+    "operand 2 of `List.flatMap` has type (int) -> int where (int) -> list 'b was expected"
 
 #guard
   message
-      ((Expression.listSortOn (.varRef "xs") (.lam [("x", .string)] (.varRef "x"))).check types ctx
+      ((Expression.prim (.builtin .listSortOn) []
+          [.varRef "xs", .lam [("x", .string)] (.varRef "x")]).check types ctx
         (.list .int)) ==
-    "`sortOn` over a list of int needs a projection taking one int parameter, \
-      but this one takes (string)"
+    "operand 2 of `List.sortOn` has type (string) -> string where (int) -> 'b was expected"
 
 -- And the condition on the key says what the key's type was, since a key that
 -- cannot be ordered is nothing the shape of the expression shows.
 #guard
   message
-      ((Expression.listSortOn (.varRef "xs") (.lam [("x", .int)] (.varRef "c"))).check types ctx
+      ((Expression.prim (.builtin .listSortOn) []
+          [.varRef "xs", .lam [("x", .int)] (.varRef "c")]).check types ctx
         (.list .int)) ==
-    "a sort key must be a type with an ordering, but this projection returns inductive Color, \
-      which cannot be ordered"
+    "`List.sortOn` needs values of inductive Color to be ordered, but they cannot be"
 
 -- A comparison's arity is reported the way a projection's is, with the element type named twice:
 -- there is one parameter per element it is asked about.
 #guard
   message
-      ((Expression.listSortBy (.varRef "xs") (.lam [("x", .int)] (.boolLit true))).check types ctx
+      ((Expression.prim (.builtin .listSortBy) []
+          [.varRef "xs", .lam [("x", .int)] (.boolLit true)]).check types ctx
         (.list .int)) ==
-    "`sortBy` over a list of int needs a comparison taking two int parameters, \
-      but this one takes (int)"
+    "operand 2 of `List.sortBy` has type (int) -> bool where (int, int) -> bool was expected"
 
 -- And its result is the condition that takes the place of `sortOn`'s on the key: the answer is the
 -- ordering here, so what is wrong with a comparison returning something else is what it returned.
 #guard
   message
-      ((Expression.listSortBy (.varRef "xs")
-            (.lam [("a", .int), ("b", .int)] (.plus (.varRef "a") (.varRef "b")))).check types ctx
+      ((Expression.prim (.builtin .listSortBy) []
+          [.varRef "xs", .lam [("a", .int), ("b", .int)] (.plus (.varRef "a") (.varRef "b"))]).check types ctx
         (.list .int)) ==
-    "a comparison must answer whether one element comes first, but this one returns int \
-      rather than a bool"
+    "operand 2 of `List.sortBy` has type (int, int) -> int where (int, int) -> bool was \
+      expected"
 
 -- A predicate's arity is reported with the element type named once, where a comparison's names it
 -- twice: one parameter per element it is asked about, and a search asks about one.
 #guard
   message
-      ((Expression.listFindIndex (.varRef "xs") (.lam [("x", .string)] (.boolLit true))).check
+      ((Expression.prim (.builtin .listFindIndex) []
+          [.varRef "xs", .lam [("x", .string)] (.boolLit true)]).check
         types ctx (.option .int)) ==
-    "`findIndex` over a list of int needs a predicate taking one int parameter, \
-      but this one takes (string)"
+    "operand 2 of `List.findIndex` has type (string) -> bool where (int) -> bool was expected"
 
 -- And its result is held to a `bool` the way a comparison's is, with what it answered named: there
 -- is nothing about the shape of the expression that shows it.
 #guard
   message
-      ((Expression.listFindIndex (.varRef "xs") (.lam [("x", .int)] (.varRef "x"))).check types ctx
+      ((Expression.prim (.builtin .listFindIndex) []
+          [.varRef "xs", .lam [("x", .int)] (.varRef "x")]).check types ctx
         (.option .int)) ==
-    "a predicate must answer whether an element matches, but this one returns int \
-      rather than a bool"
+    "operand 2 of `List.findIndex` has type (int) -> int where (int) -> bool was expected"
 
 -- A filter reports a search's two conditions in a search's words, down to the arity naming the
 -- element type once, since it is the same predicate asked the same two things.
 #guard
   message
-      ((Expression.listFilter (.varRef "xs") (.lam [("x", .string)] (.boolLit true))).check types
+      ((Expression.prim (.builtin .listFilter) []
+          [.varRef "xs", .lam [("x", .string)] (.boolLit true)]).check types
         ctx (.list .int)) ==
-    "`filter` over a list of int needs a predicate taking one int parameter, \
-      but this one takes (string)"
+    "operand 2 of `List.filter` has type (string) -> bool where (int) -> bool was expected"
 
 -- What the result says differs from a search's by a word, and that word is the whole difference
 -- between the two forms: an element is *kept* here, where a search asks whether it matches.
 #guard
   message
-      ((Expression.listFilter (.varRef "xs") (.lam [("x", .int)] (.varRef "x"))).check types ctx
+      ((Expression.prim (.builtin .listFilter) []
+          [.varRef "xs", .lam [("x", .int)] (.varRef "x")]).check types ctx
         (.list .int)) ==
-    "a predicate must answer whether an element is kept, but this one returns int \
-      rather than a bool"
+    "operand 2 of `List.filter` has type (int) -> int where (int) -> bool was expected"
 
 -- An index names the two things it asks for separately, since neither is read off the other: the
 -- list it reads, and the position, which is an `int` whatever that list holds.
 #guard
-  message ((Expression.listIndex (.varRef "n") (.intLit 0)).check types ctx (.option .int)) ==
-    "a list index needs a list, but what is indexed here has type int"
+  message ((Expression.prim (.builtin .listIndex) []
+      [.varRef "n", .intLit 0]).check types ctx (.option .int)) ==
+    "operand 1 of `List.get?` has type int where list 'a was expected"
 
 #guard
-  message ((Expression.listIndex (.varRef "xs") (.varRef "s")).check types ctx (.option .int)) ==
-    "the index given to a list index has type string where int was expected"
+  message ((Expression.prim (.builtin .listIndex) []
+      [.varRef "xs", .varRef "s"]).check types ctx (.option .int)) ==
+    "operand 2 of `List.get?` has type string where int was expected"
 
 #guard
-  message ((Expression.hashmapGet (.varRef "n") (.stringLit "k")).check types ctx (.option .int)) ==
-    "`m[k]` needs a hashmap, but what is looked up in here has type int"
+  message ((Expression.prim (.builtin .hashmapGet) []
+      [.varRef "n", .stringLit "k"]).check types ctx (.option .int)) ==
+    "operand 1 of `Map.get?` has type int where hashmap 'a 'b was expected"
 
 #guard
   message ((Expression.tupleGet (.varRef "tu") 5).check types ctx .int) ==
@@ -3918,9 +4102,9 @@ private def message (r : Except String Unit) : String :=
 
 #guard
   message
-      ((Expression.hashmapEmpty (.fn [.int] .int) .int).check types ctx
+      ((Expression.prim (.builtin .hashmapEmpty) [(.fn [.int] .int), .int] []).check types ctx
         (.hashmap (.fn [.int] .int) .int)) ==
-    "(int) -> int cannot be a hashmap's key type, since values of it cannot be compared"
+    "`Map.empty` needs values of (int) -> int to be compared, but they cannot be"
 
 -- A failure inside a field or an alternative keeps the path it was reached by.
 #guard

@@ -68,17 +68,13 @@ partial def sites (td : TypeDecls) (ctx : Context) (locals : List String) (under
   let rest ← match e with
     | .lam ps b => sites td (ps ++ ctx) (ps.map (·.1) ++ locals) true false b
     | .app f as => all (f :: as)
-    | .boolLit _ | .intLit _ | .stringLit _ | .optionNone _ | .lnil _ | .hashmapEmpty .. |
-      .unreachable .. | .varRef _ => pure []
+    | .boolLit _ | .intLit _ | .stringLit _ | .optionNone _ | .lnil _ | .unreachable .. |
+      .varRef _ => pure []
     | .ite c a b => do return (← sub c) ++ (← branch ctx [] a) ++ (← branch ctx [] b)
     | .boolAnd a b | .boolOr a b | .equals a b | .lt a b | .le a b | .plus a b | .minus a b |
-      .min a b | .max a b | .lcons a b | .listIndex a b | .listFilter a b | .listMap a b |
-      .listFlatMap a b | .listFindIndex a b | .listSortOn a b | .listSortBy a b | .hashmapGet a b |
-      .hashmapMap a b | .arrayIndex a b => all [a, b]
-    | .boolNot a | .stringLength a | .optionSome a | .exceptOk _ a | .exceptError _ a |
-      .listLength a | .listReverse a | .hashmapToList a | .structGet a _ | .tupleGet a _ |
-      .arrayToList a | .arrayFromList a | .filePathFileName a => sub a
-    | .hashmapPut m k v | .listFoldl m k v => all [m, k, v]
+      .lcons a b => all [a, b]
+    | .boolNot a | .optionSome a | .exceptOk _ a | .exceptError _ a | .structGet a _ |
+      .tupleGet a _ => sub a
     | .let_ x v b => do
       let t ← v.inferE td ctx
       return (← sub v) ++ (← sites td ((x, t) :: ctx) (x :: locals) underLam false b)
@@ -86,6 +82,7 @@ partial def sites (td : TypeDecls) (ctx : Context) (locals : List String) (under
     | .structUpdate s fes => all (s :: fes.map (·.2))
     | .indNew _ _ as => all as
     | .tupleNew es => all es
+    | .prim _ _ as => all as
     | .indMatch s alts => do
       let ctors ← match ← s.inferE td ctx with
         | .ind name => match td.is.lookup name with

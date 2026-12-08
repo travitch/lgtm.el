@@ -10,7 +10,7 @@ This module defines what types the polymorphic comparisons can be applied to: eq
 `Expression.le`), which is `Ty.orderable`.
 
 Any type that is not and does not contain a function type or a hashmap type can be compared for
-equality.
+equality, provided no structure it reaches names a field twice (see `TypeDecls.structComparable`).
 
 The general strategy is to use depth-first search over all types transitively referenced by
 the type under consideration.  Lean requires that recursion is bounded.  We use the number of
@@ -86,12 +86,19 @@ mutual
 
 When `n = 0`, the recursion budget has run out and the answer there is `true`.  By then the walk is
 deeper than any path of distinct names, so it is in a cycle and a cycle adds nothing a shallower
-walk did not already see. -/
+walk did not already see.
+
+A structure that names a field twice is not comparable either.  `Value.HasType.struct` types only
+the first binding of a repeated name, so a later one may hold a closure, which `Value.beq?` cannot
+compare.  This is a stopgap: strengthening `Value.HasType.struct` to type every binding (e.g.
+`∀ p ∈ fvs, ∃ t, sd.fields.lookup p.1 = some t ∧ HasType td p.2 t`, or equivalently rejecting
+duplicate bindings) would be better in the long run, since it removes the mismatch at its source. -/
 @[expose] public def TypeDecls.structComparable (td : TypeDecls) : Nat → String → Bool
   | 0, _ => true
   | n + 1, name =>
     match td.ss.lookup name with
     | some sd =>
+      decide (sd.fields.map Prod.fst).Nodup &&
       sd.fields.all fun p =>
         Ty.comparableWith (td.structComparable n) (td.indComparable n) p.2
     | none => false
@@ -269,3 +276,236 @@ that one. -/
 @[simp, grind =] public theorem Ty.orderable_tuple {ts : List Ty} :
     Ty.orderable (.tuple ts) = ts.all Ty.orderable := by
   rw [Ty.orderable, Ty.orderableList_eq_all]
+
+/-! ## The budget is enough
+
+`Ty.comparable` cuts its walk off after `TypeDecls.budget` declarations.  What a proof about values
+needs is the answer an unbounded walk would give: every declaration reached says its fields are
+comparable, however deep.  `Ty.comparableWith_of_comparable` is that.
+
+The argument: more budget only ever turns answers from `true` to `false`; the walk at one budget is
+the walk at the one before with its oracles replaced, so once two consecutive budgets agree every
+later one agrees too; and an undeclared name is `false` from budget `1` on, so the budgets can only
+disagree at declared names — of which there are `budget - 1`, each changing its answer at most once. -/
+
+mutual
+
+/-- Oracles that say `true` more often accept more types. -/
+public theorem Ty.comparableWith_mono {s i s' i' : String → Bool}
+    (hs : ∀ x, s x = true → s' x = true) (hi : ∀ x, i x = true → i' x = true) :
+    ∀ t : Ty, Ty.comparableWith s i t = true → Ty.comparableWith s' i' t = true
+  | .bool, _ | .int, _ | .string, _ => rfl
+  | .fn _ _, h | .hashmap _ _, h => by simp [Ty.comparableWith] at h
+  | .option t, h | .list t, h | .array t, h => Ty.comparableWith_mono hs hi t h
+  | .except e t, h => by
+    simp only [Ty.comparableWith, Bool.and_eq_true] at h ⊢
+    exact ⟨Ty.comparableWith_mono hs hi e h.1, Ty.comparableWith_mono hs hi t h.2⟩
+  | .tuple ts, h => Ty.comparableWithList_mono hs hi ts h
+  | .struct n, h => hs n h
+  | .ind n, h => hi n h
+
+public theorem Ty.comparableWithList_mono {s i s' i' : String → Bool}
+    (hs : ∀ x, s x = true → s' x = true) (hi : ∀ x, i x = true → i' x = true) :
+    ∀ ts : List Ty, Ty.comparableWithList s i ts = true → Ty.comparableWithList s' i' ts = true
+  | [], _ => rfl
+  | t :: ts, h => by
+    rw [Ty.comparableWithList, Bool.and_eq_true] at h ⊢
+    exact ⟨Ty.comparableWith_mono hs hi t h.1, Ty.comparableWithList_mono hs hi ts h.2⟩
+
+end
+
+/-- One step of the walk, with the `match` read as an `Option`. -/
+public theorem TypeDecls.structComparable_succ {td : TypeDecls} {n : Nat} {name : String} :
+    td.structComparable (n + 1) name =
+      ((td.ss.lookup name).map fun sd => decide (sd.fields.map Prod.fst).Nodup &&
+        sd.fields.all fun p =>
+          Ty.comparableWith (td.structComparable n) (td.indComparable n) p.2).getD false := by
+  rw [TypeDecls.structComparable]
+  cases td.ss.lookup name <;> rfl
+
+public theorem TypeDecls.indComparable_succ {td : TypeDecls} {n : Nat} {name : String} :
+    td.indComparable (n + 1) name =
+      ((td.is.lookup name).map fun d => d.constructors.all fun p => p.2.all fun t =>
+        Ty.comparableWith (td.structComparable n) (td.indComparable n) t).getD false := by
+  rw [TypeDecls.indComparable]
+  cases td.is.lookup name <;> rfl
+
+/-- More budget answers `true` less often. -/
+private theorem TypeDecls.comparable_antitone_succ (td : TypeDecls) : ∀ n,
+    (∀ x, td.structComparable (n + 1) x = true → td.structComparable n x = true) ∧
+    (∀ x, td.indComparable (n + 1) x = true → td.indComparable n x = true)
+  | 0 => ⟨fun _ _ => rfl, fun _ _ => rfl⟩
+  | n + 1 => by
+    obtain ⟨hs, hi⟩ := td.comparable_antitone_succ n
+    refine ⟨fun x h => ?_, fun x h => ?_⟩
+    · rw [TypeDecls.structComparable_succ] at h ⊢
+      cases hl : td.ss.lookup x with
+      | none => simp [hl] at h
+      | some sd =>
+        simp only [hl, Option.map_some, Option.getD_some, Bool.and_eq_true,
+          List.all_eq_true] at h ⊢
+        exact ⟨h.1, fun p hp => Ty.comparableWith_mono hs hi p.2 (h.2 p hp)⟩
+    · rw [TypeDecls.indComparable_succ] at h ⊢
+      cases hl : td.is.lookup x with
+      | none => simp [hl] at h
+      | some d =>
+        simp only [hl, Option.map_some, Option.getD_some, List.all_eq_true] at h ⊢
+        exact fun p hp t ht => Ty.comparableWith_mono hs hi t (h p hp t ht)
+
+private theorem TypeDecls.comparable_antitone (td : TypeDecls) {m n : Nat} (hmn : m ≤ n) :
+    (∀ x, td.structComparable n x = true → td.structComparable m x = true) ∧
+    (∀ x, td.indComparable n x = true → td.indComparable m x = true) := by
+  induction hmn with
+  | refl => exact ⟨fun _ h => h, fun _ h => h⟩
+  | step _ ih =>
+    obtain ⟨hs, hi⟩ := td.comparable_antitone_succ _
+    exact ⟨fun x h => ih.1 x (hs x h), fun x h => ih.2 x (hi x h)⟩
+
+/-- Two consecutive budgets that agree agree with every later one. -/
+private theorem TypeDecls.comparable_stable {td : TypeDecls} {n : Nat}
+    (hs : td.structComparable (n + 1) = td.structComparable n)
+    (hi : td.indComparable (n + 1) = td.indComparable n) :
+    ∀ k, td.structComparable (n + k) = td.structComparable n ∧
+      td.indComparable (n + k) = td.indComparable n
+  | 0 => ⟨rfl, rfl⟩
+  | k + 1 => by
+    obtain ⟨hs', hi'⟩ := TypeDecls.comparable_stable hs hi k
+    refine ⟨funext fun x => ?_, funext fun x => ?_⟩
+    · rw [← Nat.add_assoc, TypeDecls.structComparable_succ, hs', hi', ← TypeDecls.structComparable_succ,
+        hs]
+    · rw [← Nat.add_assoc, TypeDecls.indComparable_succ, hs', hi', ← TypeDecls.indComparable_succ,
+        hi]
+
+/-- Every name `td` declares, tagged `true` for a structure and `false` for an inductive. -/
+private def TypeDecls.nodes (td : TypeDecls) : List (Bool × String) :=
+  td.ss.map (fun p => (true, p.1)) ++ td.is.map (fun p => (false, p.1))
+
+/-- Whether the walk at budget `n` turns the tagged name down. -/
+private def TypeDecls.refuses (td : TypeDecls) (n : Nat) : Bool × String → Bool
+  | (true, x) => !td.structComparable n x
+  | (false, x) => !td.indComparable n x
+
+private theorem TypeDecls.refuses_succ {td : TypeDecls} {n : Nat} {y : Bool × String}
+    (h : td.refuses n y = true) : td.refuses (n + 1) y = true := by
+  obtain ⟨hs, hi⟩ := td.comparable_antitone_succ n
+  obtain ⟨b, x⟩ := y
+  cases b <;> simp only [TypeDecls.refuses, Bool.not_eq_true'] at h ⊢
+  · cases h' : td.indComparable (n + 1) x
+    · rfl
+    · simp [hi x h'] at h
+  · cases h' : td.structComparable (n + 1) x
+    · rfl
+    · simp [hs x h'] at h
+
+/-- Counts that agree under a pointwise implication are the same predicate on the list. -/
+private theorem List.countP_eq_imp {α : Type} {p q : α → Bool} :
+    ∀ {l : List α}, (∀ a ∈ l, p a = true → q a = true) → l.countP p = l.countP q →
+      ∀ a ∈ l, q a = true → p a = true
+  | [], _, _, a, ha, _ => by simp at ha
+  | b :: l, himp, heq, a, ha, hq => by
+    have hle := List.countP_mono_left (l := l) fun x hx => himp x (by simp [hx])
+    rw [List.countP_cons, List.countP_cons] at heq
+    have hb : p b = q b := by
+      cases hpb : p b <;> cases hqb : q b <;> simp_all <;> omega
+    have hl : l.countP p = l.countP q := by
+      rw [hb] at heq
+      omega
+    rcases List.mem_cons.mp ha with rfl | ha
+    · rw [hb]; exact hq
+    · exact List.countP_eq_imp (fun x hx => himp x (by simp [hx])) hl a ha hq
+
+/-- An undeclared name is turned down by every budget but `0`. -/
+private theorem TypeDecls.lookup_none_of_not_mem {β : Type} {l : List (String × β)} {x : String}
+    (h : x ∉ l.map Prod.fst) : l.lookup x = none :=
+  List.lookup_eq_none_iff.mpr fun p hp => by
+    have : x ≠ p.1 := fun he => h (he ▸ List.mem_map_of_mem hp)
+    simpa using this
+
+/-- Two consecutive budgets past `0` that turn down as many declared names agree everywhere. -/
+private theorem TypeDecls.comparable_eq_of_count {td : TypeDecls} {n : Nat} (hn : 1 ≤ n)
+    (h : td.nodes.countP (td.refuses n) = td.nodes.countP (td.refuses (n + 1))) :
+    td.structComparable (n + 1) = td.structComparable n ∧
+      td.indComparable (n + 1) = td.indComparable n := by
+  have himp := List.countP_eq_imp (l := td.nodes) (fun y _ hy => TypeDecls.refuses_succ hy) h
+  obtain ⟨hs, hi⟩ := td.comparable_antitone_succ n
+  obtain ⟨m, rfl⟩ : ∃ m, n = m + 1 := ⟨n - 1, by omega⟩
+  refine ⟨funext fun x => ?_, funext fun x => ?_⟩
+  · by_cases hx : x ∈ td.ss.map Prod.fst
+    · have hmem : (true, x) ∈ td.nodes := by
+        obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hx
+        simp only [TypeDecls.nodes, List.mem_append, List.mem_map]
+        exact .inl ⟨p, hp, rfl⟩
+      have := himp _ hmem
+      simp only [TypeDecls.refuses, Bool.not_eq_true'] at this
+      cases h1 : td.structComparable (m + 1 + 1) x <;> cases h2 : td.structComparable (m + 1) x
+      · rfl
+      · exact absurd (this h1) (by simp [h2])
+      · simp [hs x h1] at h2
+      · rfl
+    · rw [TypeDecls.structComparable_succ, TypeDecls.structComparable_succ,
+        TypeDecls.lookup_none_of_not_mem hx]
+      rfl
+  · by_cases hx : x ∈ td.is.map Prod.fst
+    · have hmem : (false, x) ∈ td.nodes := by
+        obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hx
+        simp only [TypeDecls.nodes, List.mem_append, List.mem_map]
+        exact .inr ⟨p, hp, rfl⟩
+      have := himp _ hmem
+      simp only [TypeDecls.refuses, Bool.not_eq_true'] at this
+      cases h1 : td.indComparable (m + 1 + 1) x <;> cases h2 : td.indComparable (m + 1) x
+      · rfl
+      · exact absurd (this h1) (by simp [h2])
+      · simp [hi x h1] at h2
+      · rfl
+    · rw [TypeDecls.indComparable_succ, TypeDecls.indComparable_succ,
+        TypeDecls.lookup_none_of_not_mem hx]
+      rfl
+
+/-- Some budget no later than `TypeDecls.budget` is one the walk has settled at. -/
+private theorem TypeDecls.exists_stable (td : TypeDecls) :
+    ∃ n, n ≤ td.budget ∧ td.structComparable (n + 1) = td.structComparable n ∧
+      td.indComparable (n + 1) = td.indComparable n := by
+  have hlen : td.nodes.length + 1 = td.budget := by
+    simp [TypeDecls.nodes, TypeDecls.budget, TypeDecls.names]
+  have hmono : ∀ n, td.nodes.countP (td.refuses n) ≤ td.nodes.countP (td.refuses (n + 1)) :=
+    fun n => List.countP_mono_left fun y _ hy => TypeDecls.refuses_succ hy
+  apply Classical.byContradiction
+  intro hne
+  have hlt : ∀ n, 1 ≤ n → n ≤ td.budget →
+      td.nodes.countP (td.refuses n) < td.nodes.countP (td.refuses (n + 1)) := by
+    intro n h1 h2
+    have := hmono n
+    have : td.nodes.countP (td.refuses n) ≠ td.nodes.countP (td.refuses (n + 1)) := fun heq =>
+      hne ⟨n, h2, TypeDecls.comparable_eq_of_count h1 heq⟩
+    omega
+  have hgrow : ∀ k, k ≤ td.budget → k ≤ td.nodes.countP (td.refuses (k + 1)) := by
+    intro k
+    induction k with
+    | zero => intro _; exact Nat.zero_le _
+    | succ k ih =>
+      intro hk
+      have := hlt (k + 1) (by omega) hk
+      have := ih (by omega)
+      omega
+  have := hgrow td.budget (Nat.le_refl _)
+  have := List.countP_le_length (p := td.refuses (td.budget + 1)) (l := td.nodes)
+  omega
+
+/-- What the walk at `TypeDecls.budget` accepts, the walk at every budget accepts. -/
+public theorem TypeDecls.comparable_of_budget (td : TypeDecls) (n : Nat) :
+    (∀ x, td.structComparable td.budget x = true → td.structComparable n x = true) ∧
+    (∀ x, td.indComparable td.budget x = true → td.indComparable n x = true) := by
+  by_cases hn : n ≤ td.budget
+  · exact td.comparable_antitone hn
+  · obtain ⟨m, hm, hs, hi⟩ := td.exists_stable
+    obtain ⟨hs₁, hi₁⟩ := TypeDecls.comparable_stable hs hi (n - m)
+    obtain ⟨hs₂, hi₂⟩ := TypeDecls.comparable_stable hs hi (td.budget - m)
+    rw [Nat.add_sub_cancel' (by omega)] at hs₁ hi₁ hs₂ hi₂
+    rw [hs₁, hi₁, ← hs₂, ← hi₂]
+    exact ⟨fun _ h => h, fun _ h => h⟩
+
+/-- A comparable type is accepted by the walk at every budget. -/
+public theorem Ty.comparableWith_of_comparable {td : TypeDecls} {t : Ty}
+    (h : Ty.comparable td t = true) (n : Nat) :
+    Ty.comparableWith (td.structComparable n) (td.indComparable n) t = true :=
+  Ty.comparableWith_mono (td.comparable_of_budget n).1 (td.comparable_of_budget n).2 t h

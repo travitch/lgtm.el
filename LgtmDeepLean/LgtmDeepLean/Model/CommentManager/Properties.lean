@@ -1,6 +1,7 @@
 module
 
 public import LgtmDeepLean.Lang.Eval
+public import LgtmDeepLean.Lang.Eval.Builtins
 public import LgtmDeepLean.Lang.Value
 public import LgtmDeepLean.Model.Basic.WellFormed
 public import LgtmDeepLean.Model.CommentManager.Operations
@@ -35,7 +36,7 @@ and manager invariants already in hand.
 
 No extra comparability side condition appears: `CommentManager.get?` is `Value.lookupField?`, which
 is `(KeyValues.lookup? kvs k).join`, so `get? manager ref = some c` already forces
-`KeyValues.lookup? kvs k = some (some c)` — exactly what `Eval.EHashmapGet`'s third premise wants. -/
+`KeyValues.lookup? kvs k = some (some c)` — exactly what `Eval.hashmapGet_intro`'s third premise wants. -/
 theorem CommentManager.get.apply_of_get? {td : TypeDecls} {gs : Globals} {manager ref c : Value}
     (hmanager : manager.HasType td (.struct "CommentManager"))
     (href : ref.HasType td (.struct "CommentRef"))
@@ -58,6 +59,6 @@ theorem CommentManager.get.apply_of_get? {td : TypeDecls} {gs : Globals} {manage
   have hk : Eval td ((CommentManager.get).callEnv gs [.struct "CommentManager" fvs, ref])
       (.varRef "ref") ref :=
     Eval.EVarRef _ (by simp [lgtm_env, CommentManager.get])
-  exact Eval.EHashmapGet _ _ (Eval.EStructGet _ _ hm hkvs) hk hlookup
+  exact Eval.hashmapGet_intro (Eval.EStructGet _ _ hm hkvs) hk hlookup
 
 end

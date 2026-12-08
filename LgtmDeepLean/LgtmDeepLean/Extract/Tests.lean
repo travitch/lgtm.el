@@ -91,25 +91,26 @@ private def exErr (ctx : Context) (e : Expression) : String :=
   "(if o\n    (let ((v o))\n      v)\n    0)"
 #guard ex [("o", .option (.list .int))] (.optionMatch (.varRef "o") (.lnil .int) "v" (.varRef "v")) ==
   "(if o\n    (let ((v (car o)))\n      v)\n    nil)"
-#guard ex [("l", .list (.list .int))] (.listIndex (.varRef "l") (.intLit 0)) ==
+#guard ex [("l", .list (.list .int))] (.prim (.builtin .listIndex) [] [.varRef "l", .intLit 0]) ==
   "(lgtm--list-index l 0)"
-#guard ex [("l", .list .int)] (.listIndex (.varRef "l") (.intLit 0)) ==
+#guard ex [("l", .list .int)] (.prim (.builtin .listIndex) [] [.varRef "l", .intLit 0]) ==
   "(car (lgtm--list-index l 0))"
-#guard ex [("a", .array .int)] (.arrayIndex (.varRef "a") (.intLit 0)) ==
+#guard ex [("a", .array .int)] (.prim (.builtin .arrayIndex) [] [.varRef "a", .intLit 0]) ==
   "(car (lgtm--array-index a 0))"
-#guard ex [("a", .array (.list .int))] (.arrayIndex (.varRef "a") (.intLit 0)) ==
+#guard ex [("a", .array (.list .int))] (.prim (.builtin .arrayIndex) [] [.varRef "a", .intLit 0]) ==
   "(lgtm--array-index a 0)"
-#guard ex [("a", .array .int)] (.arrayToList (.varRef "a")) == "(append a nil)"
-#guard ex [("s", .string)] (.filePathFileName (.varRef "s")) == "(lgtm--file-path-file-name s)"
-#guard ex [("l", .list .int)] (.arrayFromList (.varRef "l")) == "(vconcat l)"
+#guard ex [("a", .array .int)] (.prim (.builtin .arrayToList) [] [.varRef "a"]) == "(append a nil)"
+#guard ex [("s", .string)] (.prim (.builtin .filePathFileName) []
+    [.varRef "s"]) == "(lgtm--file-path-file-name s)"
+#guard ex [("l", .list .int)] (.prim (.builtin .arrayFromList) [] [.varRef "l"]) == "(vconcat l)"
 
 -- `Eval` evaluates the list before the function; `mapcar` the other way round.
 #guard ex [("mk", .fn [] (.fn [.int] .int))]
-    (.listMap (.lcons (.intLit 1) (.lnil .int)) (.app (.varRef "mk") [])) ==
+    (.prim (.builtin .listMap) [] [.lcons (.intLit 1) (.lnil .int), .app (.varRef "mk") []]) ==
   "(let* ((lgtm--t0 (cons 1 nil))\n       (lgtm--t1 (funcall mk)))\n  (mapcar lgtm--t1 lgtm--t0))"
 -- With an atomic operand there is nothing to reorder.
 #guard ex [("l", .list .int), ("mk", .fn [] (.fn [.int] .int))]
-    (.listMap (.varRef "l") (.app (.varRef "mk") [])) ==
+    (.prim (.builtin .listMap) [] [.varRef "l", .app (.varRef "mk") []]) ==
   "(mapcar (funcall mk) l)"
 -- Fields are evaluated in the written order and passed in declaration order.
 #guard ex [("f", .fn [] .int)]
@@ -132,19 +133,21 @@ private def exErr (ctx : Context) (e : Expression) : String :=
 #guard ex [("a", .list .int), ("b", .list .int)] (.lt (.varRef "a") (.varRef "b")) ==
   "(< (lgtm--cmp-list #'lgtm--cmp-int a b) 0)"
 #guard exErr [] (.unreachable .int "never") == "(signal 'lgtm-unreachable (list \"never\"))"
--- Error mode runs the comparison on every pair first, as `EListSortBy` does.
-#guard ex [("l", .list .int), ("f", .fn [.int, .int] .bool)] (.listSortBy (.varRef "l") (.varRef "f")) ==
+-- Error mode runs the comparison on every pair first, as `Eval.listSortBy_intro` does.
+#guard ex [("l", .list .int), ("f", .fn [.int, .int] .bool)] (.prim (.builtin .listSortBy) []
+    [.varRef "l", .varRef "f"]) ==
   "(lgtm--sort-by l f)"
 #guard (ExtractM.run' (extractExpr { unreachableAsError := true } td
     [("l", .list .int), ("f", .fn [.int, .int] .bool)] { locals := ["l", "f"] }
-    (.listSortBy (.varRef "l") (.varRef "f")))).toOption.map (·.render) ==
+    (.prim (.builtin .listSortBy) [] [.varRef "l", .varRef "f"]))).toOption.map (·.render) ==
   some "(lgtm--sort-by-checked l f)"
 #guard ex [("l", .list .int), ("a", .string), ("f", .fn [.string, .int] .string)]
-    (.listFoldl (.varRef "l") (.varRef "a") (.varRef "f")) ==
+    (.prim (.builtin .listFoldl) [] [.varRef "l", .varRef "a", .varRef "f"]) ==
   "(seq-reduce f l a)"
 -- Non-atomic operands are bound first, so the list is still evaluated before the step.
 #guard ex [("l", .list .int), ("g", .fn [] (.fn [.int, .int] .int))]
-    (.listFoldl (.listReverse (.varRef "l")) (.intLit 0) (.app (.varRef "g") [])) ==
+    (.prim (.builtin .listFoldl) []
+        [.prim (.builtin .listReverse) [] [.varRef "l"], .intLit 0, .app (.varRef "g") []]) ==
   "(let* ((lgtm--t0 (reverse l))\n       (lgtm--t1 (funcall g)))\n  (seq-reduce lgtm--t1 lgtm--t0 0))"
 #guard ex [] (.varRef "nope") == "error: no variable named 'nope' is in scope"
 
@@ -233,7 +236,7 @@ private def unr (t : Ty := .int) : Expression := .unreachable t "never"
   "(progn (ignore o)\n  0)"
 -- List: head and tail without a test; the head may shadow the scrutinee.
 #guard ex [("xs", .list .int)]
-    (.listMatch (.varRef "xs") (unr) "xs" "rest" (.plus (.varRef "xs") (.listLength (.varRef "rest")))) ==
+    (.listMatch (.varRef "xs") (unr) "xs" "rest" (.plus (.varRef "xs") (.prim (.builtin .listLength) [] [.varRef "rest"]))) ==
   "(let ((xs (car xs))\n      (rest (cdr xs)))\n  (+ xs (length rest)))"
 #guard ex [("f", .fn [] (.list .int))] (.listMatch (.app (.varRef "f") []) (unr) "h" "t" (.varRef "h")) ==
   "(let* ((lgtm--t0 (funcall f))\n       (h (car lgtm--t0)))\n  h)"
@@ -243,7 +246,7 @@ private def unr (t : Ty := .int) : Expression := .unreachable t "never"
 #guard ex [("e", .except .string .int)] (.exceptMatch (.varRef "e") "m" (unr) "v" (.varRef "v")) ==
   "(let* ((v (aref e 1)))\n  v)"
 #guard ex [("e", .except .string .int)]
-    (.exceptMatch (.varRef "e") "m" (.stringLength (.varRef "m")) "v" (unr)) ==
+    (.exceptMatch (.varRef "e") "m" (.prim (.builtin .stringLength) [] [.varRef "m"]) "v" (unr)) ==
   "(let* ((m (aref e 1)))\n  (length m))"
 -- Inductive: one alternative left is destructured without a test, more stay a `pcase`.
 #guard ex [("c", .ind "Color")]

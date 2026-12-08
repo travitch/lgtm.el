@@ -10,7 +10,7 @@ as public: a proof about one of these declarations unfolds it to reach the `Expr
 and a type table built from them is read by `rfl`. -/
 @[expose] public section
 
-@[lgtm] structure CommentRef where
+@[lgtm, public_api] structure CommentRef where
   id : string
 
 @[lgtm] structure FileRef where

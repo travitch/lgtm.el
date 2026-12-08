@@ -8,6 +8,7 @@ import LgtmDeepLean.Extract.Tests
 public import LgtmDeepLean.Extract.Test.Eq
 public import LgtmDeepLean.Extract.Test.Templates
 public import LgtmDeepLean.Lang.Eval
+public import LgtmDeepLean.Lang.Eval.Builtins
 import LgtmDeepLean.Lang.Eval.Tests
 public import LgtmDeepLean.Lang.Guarantee
 import LgtmDeepLean.Lang.Guarantee.Tests
@@ -17,6 +18,8 @@ public import LgtmDeepLean.Lang.Interp
 public import LgtmDeepLean.Lang.Interp.Sound
 import LgtmDeepLean.Lang.Interp.Tests
 public import LgtmDeepLean.Lang.IR
+public import LgtmDeepLean.Lang.Prim
+public import LgtmDeepLean.Lang.Prim.Scheme
 public import LgtmDeepLean.Lang.Progress
 public import LgtmDeepLean.Lang.Syntax
 import LgtmDeepLean.Lang.Syntax.Tests

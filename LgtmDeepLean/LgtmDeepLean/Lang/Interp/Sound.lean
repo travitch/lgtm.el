@@ -365,81 +365,6 @@ theorem mapSnd_ok {α β γ : Type} {f : α × β → M γ} :
     · exact hc
     · exact h2 q hq
 
-/-- `f` as a Lean predicate, read as `false` where it did not answer. -/
-def predOf {α : Type} (f : α → M Bool) (a : α) : Bool :=
-  match f a with
-  | .ok b => b
-  | .error _ => false
-
-theorem filterM_ok {α : Type} {f : α → M Bool} :
-    ∀ {as r : List α}, filterM f as = .ok r →
-      (∀ a ∈ as, f a = .ok (predOf f a)) ∧ r = as.filter (predOf f)
-  | [], r, h => by simp only [filterM, pure_eq_ok] at h; subst h; simp
-  | a :: as, r, h => by
-    simp only [filterM, bind_eq_ok, pure_eq_ok] at h
-    obtain ⟨b, hb, r', hr', rfl⟩ := h
-    obtain ⟨h1, rfl⟩ := filterM_ok hr'
-    have hp : predOf f a = b := by simp [predOf, hb]
-    refine ⟨fun x hx => ?_, ?_⟩
-    · rcases List.mem_cons.mp hx with rfl | hx
-      · rw [hp]; exact hb
-      · exact h1 x hx
-    · cases b <;> simp [hp]
-
-theorem findIdxM_none {α : Type} {f : α → M Bool} :
-    ∀ {as : List α}, findIdxM f as = .ok none → ∀ a ∈ as, f a = .ok false
-  | [], _ => by simp
-  | a :: as, h => by
-    simp only [findIdxM, bind_eq_ok] at h
-    obtain ⟨b, hb, h⟩ := h
-    cases b with
-    | true => simp at h
-    | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte, bind_eq_ok, pure_eq_ok, Option.map_eq_none_iff] at h
-      obtain ⟨r, hr, rfl⟩ := h
-      intro x hx
-      rcases List.mem_cons.mp hx with rfl | hx
-      · exact hb
-      · exact findIdxM_none hr x hx
-
-theorem findIdxM_some {α : Type} {f : α → M Bool} :
-    ∀ {as : List α} {i : Nat}, findIdxM f as = .ok (some i) →
-      ∃ pre w post, as = pre ++ w :: post ∧ (∀ u ∈ pre, f u = .ok false) ∧ f w = .ok true ∧
-        i = pre.length
-  | [], _, h => by simp [findIdxM] at h
-  | a :: as, i, h => by
-    simp only [findIdxM, bind_eq_ok] at h
-    obtain ⟨b, hb, h⟩ := h
-    cases b with
-    | true =>
-      simp only [↓reduceIte, pure_eq_ok, Option.some.injEq] at h
-      exact ⟨[], a, as, by simp, by simp, hb, by simp [h]⟩
-    | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte, bind_eq_ok, pure_eq_ok,
-        Option.map_eq_some_iff] at h
-      obtain ⟨r, hr, j, rfl, rfl⟩ := h
-      obtain ⟨pre, w, post, rfl, hpre, hw, rfl⟩ := findIdxM_some hr
-      refine ⟨a :: pre, w, post, by simp, fun u hu => ?_, hw, by simp⟩
-      rcases List.mem_cons.mp hu with rfl | hu
-      · exact hb
-      · exact hpre u hu
-
-theorem foldlM_ok {α β : Type} {f : α → β → M α} :
-    ∀ {a : α} {xs : List β} {r : α}, foldlM f a xs = .ok r →
-      ∃ accs, xs.length = accs.length ∧ (∀ p ∈ List.foldSteps a xs accs, f p.1.1 p.1.2 = .ok p.2) ∧
-        accs.getLastD a = r
-  | a, [], r, h => by
-    simp only [foldlM, pure_eq_ok] at h
-    exact ⟨[], rfl, by simp, h⟩
-  | a, x :: xs, r, h => by
-    simp only [foldlM, bind_eq_ok] at h
-    obtain ⟨b, hb, h⟩ := h
-    obtain ⟨accs, hlen, hall, hr⟩ := foldlM_ok h
-    refine ⟨b :: accs, by simp [hlen], fun p hp => ?_, by rw [List.getLastD_cons]; exact hr⟩
-    rcases List.mem_cons.mp (List.foldSteps_cons_cons ▸ hp) with rfl | hp
-    · exact hb
-    · exact hall p hp
-
 section
 variable {ev : Env → Expression → M Value} {td : TypeDecls}
 
@@ -452,17 +377,26 @@ theorem call_ok (hev : ∀ env e v, ev env e = .ok v → Eval td env e v) {cb : 
   · next hc => exact ⟨ArgsHaveType.of_check hc, hev _ _ _ h⟩
   · simp at h
 
-theorem callBool_ok (hev : ∀ env e v, ev env e = .ok v → Eval td env e v) {cb : Bindings}
-    {cg : Globals} {ps : Context} {body : Expression} {args : List Value} {b : Bool}
-    (h : callBool ev td cb cg ps body args = .ok b) :
-    ArgsHaveType td ps args ∧ Eval td (Env.extend ⟨cb, cg⟩ ps args) body (.bool b) := by
-  simp only [callBool, bind_eq_ok] at h
-  obtain ⟨w, hw, h⟩ := h
-  split at h
-  · simp only [pure_eq_ok] at h
-    subst h
-    exact call_ok hev hw
-  · simp at h
+theorem runProg_ok {α : Type} {h : Value → List Value → M Value}
+    (hh : ∀ f xs w, h f xs = .ok w → ∃ cb cg ps body, f = .closure cb cg ps body ∧
+      ArgsHaveType td ps xs ∧ Eval td (Env.extend ⟨cb, cg⟩ ps xs) body w) :
+    ∀ {p : Prog α} {a : α}, runProg h p = .ok a →
+      ∃ tr, p.Replays tr a ∧ ∀ c ∈ tr, ArgsHaveType td c.ps c.args ∧
+        Eval td (Env.extend ⟨c.cb, c.cg⟩ c.ps c.args) c.body c.res
+  | .ret a, b, hp => by
+    simp only [runProg, pure_eq_ok] at hp
+    subst hp
+    exact ⟨[], .ret _, by simp⟩
+  | .stuck, _, hp => by simp [runProg] at hp
+  | .call f xs k, a, hp => by
+    simp only [runProg, bind_eq_ok] at hp
+    obtain ⟨w, hw, hp⟩ := hp
+    obtain ⟨cb, cg, ps, body, rfl, hat, hbody⟩ := hh f xs w hw
+    obtain ⟨tr, hrep, hcalls⟩ := runProg_ok hh hp
+    refine ⟨_, .call cb cg ps body xs w hrep, fun c hc => ?_⟩
+    rcases List.mem_cons.mp hc with rfl | hc
+    · exact ⟨hat, hbody⟩
+    · exact hcalls c hc
 
 end
 
@@ -564,18 +498,6 @@ public theorem Expression.run_sound :
     split at h
     · next w hw => simp only [pure_eq_ok] at h; subst h; exact .EVarRef x hw
     · simp at h
-  | stringLength e =>
-    simp only [Expression.run, bind_eq_ok] at h
-    obtain ⟨w, he, h⟩ := h
-    split at h
-    · simp only [pure_eq_ok] at h; subst h; exact .EStringLength e (ih he)
-    · simp at h
-  | filePathFileName e =>
-    simp only [Expression.run, bind_eq_ok] at h
-    obtain ⟨w, he, h⟩ := h
-    split at h
-    · simp only [pure_eq_ok] at h; subst h; exact .EFilePathFileName e (ih he)
-    · simp at h
   | structNew name fes =>
     simp only [Expression.run, bind_eq_ok, pure_eq_ok] at h
     obtain ⟨fvs, hfvs, rfl⟩ := h
@@ -630,24 +552,6 @@ public theorem Expression.run_sound :
       · simp only [pure_eq_ok] at h; subst h; exact .EMinus e₁ e₂ (ih h₁) (ih h₂)
       · simp at h
     · simp at h
-  | min e₁ e₂ =>
-    simp only [Expression.run, bind_eq_ok] at h
-    obtain ⟨w₁, h₁, h⟩ := h
-    split at h
-    · obtain ⟨w₂, h₂, h⟩ := bind_eq_ok.mp h
-      split at h
-      · simp only [pure_eq_ok] at h; subst h; exact .EMin e₁ e₂ (ih h₁) (ih h₂)
-      · simp at h
-    · simp at h
-  | max e₁ e₂ =>
-    simp only [Expression.run, bind_eq_ok] at h
-    obtain ⟨w₁, h₁, h⟩ := h
-    split at h
-    · obtain ⟨w₂, h₂, h⟩ := bind_eq_ok.mp h
-      split at h
-      · simp only [pure_eq_ok] at h; subst h; exact .EMax e₁ e₂ (ih h₁) (ih h₂)
-      · simp at h
-    · simp at h
   | stringLit s => simp only [Expression.run, pure_eq_ok] at h; subst h; exact .EStringLit s
   | optionNone ty => simp only [Expression.run, pure_eq_ok] at h; subst h; exact .ENone ty
   | optionSome e =>
@@ -693,218 +597,6 @@ public theorem Expression.run_sound :
       · exact .EListMatchNil scrut nbody hd tl cbody (ih hs) (ih h)
       · exact .EListMatchCons scrut nbody hd tl cbody (ih hs) (ih h)
     · simp at h
-  | listIndex l i =>
-    simp only [Expression.run, bind_eq_ok] at h
-    obtain ⟨w₁, h₁, h⟩ := h
-    split at h
-    · obtain ⟨w₂, h₂, h⟩ := bind_eq_ok.mp h
-      split at h
-      · simp only [pure_eq_ok] at h; subst h; exact .EListIndex l i (ih h₁) (ih h₂)
-      · simp at h
-    · simp at h
-  | listFilter e f =>
-    simp only [Expression.run, bind_eq_ok] at h
-    obtain ⟨w₁, h₁, h⟩ := h
-    split at h
-    · obtain ⟨w₂, h₂, h⟩ := bind_eq_ok.mp h
-      split at h
-      · simp only [bind_eq_ok, pure_eq_ok] at h
-        obtain ⟨r, hr, rfl⟩ := h
-        obtain ⟨hall, rfl⟩ := filterM_ok hr
-        exact .EListFilter e f (ih h₁) (ih h₂) (fun u hu => (callBool_ok hev (hall u hu)).1)
-          (fun u hu => (callBool_ok hev (hall u hu)).2)
-      · simp at h
-    · simp at h
-  | listMap e f =>
-    simp only [Expression.run, bind_eq_ok] at h
-    obtain ⟨w₁, h₁, h⟩ := h
-    split at h
-    · obtain ⟨w₂, h₂, h⟩ := bind_eq_ok.mp h
-      split at h
-      · simp only [bind_eq_ok, pure_eq_ok] at h
-        obtain ⟨vs', hvs', rfl⟩ := h
-        obtain ⟨hlen, hall⟩ := mapM_ok hvs'
-        exact .EListMap e f (ih h₁) (ih h₂) hlen (fun p hp => (call_ok hev (hall p hp)).1)
-          (fun p hp => (call_ok hev (hall p hp)).2)
-      · simp at h
-    · simp at h
-  | listFlatMap e f =>
-    simp only [Expression.run, bind_eq_ok] at h
-    obtain ⟨w₁, h₁, h⟩ := h
-    split at h
-    · next vs =>
-      obtain ⟨w₂, h₂, h⟩ := bind_eq_ok.mp h
-      split at h
-      · next cb cg ps body =>
-        simp only [bind_eq_ok, pure_eq_ok] at h
-        obtain ⟨vss, hvss, rfl⟩ := h
-        obtain ⟨hlen, hall⟩ := mapM_ok hvss
-        have hcall : ∀ p ∈ vs.zip vss, ArgsHaveType td ps [p.1] ∧
-            Eval td (Env.extend ⟨cb, cg⟩ ps [p.1]) body (.list p.2) := fun p hp => by
-          have h := hall p hp
-          simp only [bind_eq_ok] at h
-          obtain ⟨r, hr, h⟩ := h
-          split at h
-          · simp only [pure_eq_ok] at h
-            subst h
-            exact call_ok hev hr
-          · simp at h
-        exact .EListFlatMap e f (ih h₁) (ih h₂) hlen (fun p hp => (hcall p hp).1)
-          (fun p hp => (hcall p hp).2)
-      · simp at h
-    · simp at h
-  | listLength e =>
-    simp only [Expression.run, bind_eq_ok] at h
-    obtain ⟨w, he, h⟩ := h
-    split at h
-    · simp only [pure_eq_ok] at h; subst h; exact .EListLength e (ih he)
-    · simp at h
-  | listFindIndex e f =>
-    simp only [Expression.run, bind_eq_ok] at h
-    obtain ⟨w₁, h₁, h⟩ := h
-    split at h
-    · obtain ⟨w₂, h₂, h⟩ := bind_eq_ok.mp h
-      split at h
-      · simp only [bind_eq_ok, pure_eq_ok] at h
-        obtain ⟨r, hr, rfl⟩ := h
-        cases r with
-        | none =>
-          have hall := findIdxM_none hr
-          exact .EListFindIndexNone e f (ih h₁) (ih h₂) (fun u hu => (callBool_ok hev (hall u hu)).1)
-            (fun u hu => (callBool_ok hev (hall u hu)).2)
-        | some i =>
-          obtain ⟨pre, w, post, rfl, hpre, hw, rfl⟩ := findIdxM_some hr
-          exact .EListFindIndexSome e f (ih h₁) (ih h₂)
-            (fun u hu => (callBool_ok hev (hpre u hu)).1)
-            (fun u hu => (callBool_ok hev (hpre u hu)).2) (callBool_ok hev hw).1
-            (callBool_ok hev hw).2
-      · simp at h
-    · simp at h
-  | listReverse e =>
-    simp only [Expression.run, bind_eq_ok] at h
-    obtain ⟨w, he, h⟩ := h
-    split at h
-    · simp only [pure_eq_ok] at h; subst h; exact .EListReverse e (ih he)
-    · simp at h
-  | listSortOn e f =>
-    simp only [Expression.run, bind_eq_ok] at h
-    obtain ⟨w₁, h₁, h⟩ := h
-    split at h
-    · obtain ⟨w₂, h₂, h⟩ := bind_eq_ok.mp h
-      split at h
-      · simp only [bind_eq_ok] at h
-        obtain ⟨ks, hks, h⟩ := h
-        split at h
-        · next hcmp =>
-          simp only [pure_eq_ok] at h
-          subst h
-          obtain ⟨hlen, hall⟩ := mapM_ok hks
-          simp only [List.all_eq_true] at hcmp
-          exact .EListSortOn e f (ih h₁) (ih h₂) hlen (fun p hp => (call_ok hev (hall p hp)).1)
-            (fun p hp => (call_ok hev (hall p hp)).2) hcmp
-        · simp at h
-      · simp at h
-    · simp at h
-  | listSortBy e f =>
-    simp only [Expression.run, bind_eq_ok] at h
-    obtain ⟨w₁, h₁, h⟩ := h
-    split at h
-    · next vs =>
-      obtain ⟨w₂, h₂, h⟩ := bind_eq_ok.mp h
-      split at h
-      · next cb cg ps body =>
-        simp only [bind_eq_ok, pure_eq_ok] at h
-        obtain ⟨tbl, htbl, rfl⟩ := h
-        have hpair : ∀ a ∈ vs, ∀ b ∈ vs,
-            callBool (Expression.run fuel td) td cb cg ps body [a, b] =
-              .ok (cmpOf (Expression.run fuel td) td cb cg ps body a b) := by
-          intro a ha b hb
-          obtain ⟨row, hrow⟩ := mapM_ok_mem htbl a ha
-          obtain ⟨r, hr⟩ := mapM_ok_mem hrow b hb
-          simp [cmpOf, hr]
-        exact .EListSortBy e f (ih h₁) (ih h₂)
-          (fun a ha b hb => (callBool_ok hev (hpair a ha b hb)).1)
-          (fun a ha b hb => (callBool_ok hev (hpair a ha b hb)).2)
-      · simp at h
-    · simp at h
-  | listFoldl e i f =>
-    simp only [Expression.run, bind_eq_ok] at h
-    obtain ⟨w₁, h₁, h⟩ := h
-    split at h
-    · obtain ⟨a, ha, h⟩ := bind_eq_ok.mp h
-      obtain ⟨w₂, h₂, h⟩ := bind_eq_ok.mp h
-      split at h
-      · obtain ⟨accs, hlen, hall, hr⟩ := foldlM_ok h
-        exact .EListFoldl e i f (ih h₁) (ih ha) (ih h₂) hlen
-          (fun p hp => (call_ok hev (hall p hp)).1) (fun p hp => (call_ok hev (hall p hp)).2) hr
-      · simp at h
-    · simp at h
-  | arrayIndex a i =>
-    simp only [Expression.run, bind_eq_ok] at h
-    obtain ⟨w₁, h₁, h⟩ := h
-    split at h
-    · obtain ⟨w₂, h₂, h⟩ := bind_eq_ok.mp h
-      split at h
-      · simp only [pure_eq_ok] at h; subst h; exact .EArrayIndex a i (ih h₁) (ih h₂)
-      · simp at h
-    · simp at h
-  | arrayToList a =>
-    simp only [Expression.run, bind_eq_ok] at h
-    obtain ⟨w, ha, h⟩ := h
-    split at h
-    · simp only [pure_eq_ok] at h; subst h; exact .EArrayToList a (ih ha)
-    · simp at h
-  | arrayFromList l =>
-    simp only [Expression.run, bind_eq_ok] at h
-    obtain ⟨w, hl, h⟩ := h
-    split at h
-    · simp only [pure_eq_ok] at h; subst h; exact .EArrayFromList l (ih hl)
-    · simp at h
-  | hashmapEmpty kt vt =>
-    simp only [Expression.run, pure_eq_ok] at h; subst h; exact .EHashmapEmpty kt vt
-  | hashmapPut m k v =>
-    simp only [Expression.run, bind_eq_ok] at h
-    obtain ⟨w, hm, h⟩ := h
-    split at h
-    · simp only [bind_eq_ok] at h
-      obtain ⟨vk, hk, vv, hv, h⟩ := h
-      split at h
-      · next kvs' herase =>
-        simp only [pure_eq_ok] at h; subst h
-        exact .EHashmapPut m k v (ih hm) (ih hk) (ih hv) herase
-      · simp at h
-    · simp at h
-  | hashmapGet m k =>
-    simp only [Expression.run, bind_eq_ok] at h
-    obtain ⟨w, hm, h⟩ := h
-    split at h
-    · simp only [bind_eq_ok] at h
-      obtain ⟨vk, hk, h⟩ := h
-      split at h
-      · next o hlookup =>
-        simp only [pure_eq_ok] at h; subst h
-        exact .EHashmapGet m k (ih hm) (ih hk) hlookup
-      · simp at h
-    · simp at h
-  | hashmapMap m f =>
-    simp only [Expression.run, bind_eq_ok] at h
-    obtain ⟨w₁, h₁, h⟩ := h
-    split at h
-    · obtain ⟨w₂, h₂, h⟩ := bind_eq_ok.mp h
-      split at h
-      · simp only [bind_eq_ok, pure_eq_ok] at h
-        obtain ⟨kvs', hkvs', rfl⟩ := h
-        obtain ⟨hkeys, hall⟩ := mapSnd_ok hkvs'
-        exact .EHashmapMap m f (ih h₁) (ih h₂) hkeys (fun p hp => (call_ok hev (hall p hp)).1)
-          (fun p hp => (call_ok hev (hall p hp)).2)
-      · simp at h
-    · simp at h
-  | hashmapToList m =>
-    simp only [Expression.run, bind_eq_ok] at h
-    obtain ⟨w, hm, h⟩ := h
-    split at h
-    · simp only [pure_eq_ok] at h; subst h; exact .EHashmapToList m (ih hm)
-    · simp at h
   | tupleNew es =>
     simp only [Expression.run, bind_eq_ok, pure_eq_ok] at h
     obtain ⟨vs, hvs, rfl⟩ := h
@@ -919,6 +611,21 @@ public theorem Expression.run_sound :
       · simp at h
     · simp at h
   | unreachable t why => simp [Expression.run] at h
+  | prim r tys args =>
+    simp only [Expression.run] at h
+    split at h
+    · next s hs =>
+      obtain ⟨vs, hvs, h⟩ := bind_eq_ok.mp h
+      obtain ⟨hlen, hargs⟩ := mapM_ok hvs
+      obtain ⟨tr, hrep, hcalls⟩ := runProg_ok (fun f xs w hw => by
+        split at hw
+        · next cb cg ps body =>
+          obtain ⟨hat, hbody⟩ := call_ok hev hw
+          exact ⟨cb, cg, ps, body, rfl, hat, hbody⟩
+        · simp at hw) h
+      exact .EPrim r tys args hs hlen (fun p hp => ih (hargs p hp)) (fun c hc => (hcalls c hc).1)
+        (fun c hc => (hcalls c hc).2) hrep
+    · simp at h
 
 /-- A value the interpreter answers with is one `Eval` relates the expression to. -/
 public theorem Expression.interp_sound {fuel : Nat} {td : TypeDecls} {env : Env} {e : Expression}

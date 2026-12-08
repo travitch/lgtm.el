@@ -2,6 +2,7 @@ module
 
 public import LgtmDeepLean.Lang.IR
 public import LgtmDeepLean.Lang.TypeCheck.Comparable
+public import LgtmDeepLean.Lang.Prim.Scheme
 public import LgtmDeepLean.Lang.TypeCheck.TypeDecls
 
 /-! # Inference
@@ -412,11 +413,6 @@ public def Expression.commonProblem (rs : List Ty) : String :=
   | [] => "this match has no alternatives, so there is no type for it to have"
   | _ => s!"the alternatives of this match have types {Ty.renderGroup rs}, which differ"
 
-/-- Why a type cannot be a hashmap's keys: a map is read by comparing the key given against the keys
-it carries, so a key type no comparison reaches the bottom of is one no lookup could answer. -/
-public def Ty.keyProblem (kt : Ty) : String :=
-  s!"{kt} cannot be a hashmap's key type, since values of it cannot be compared"
-
 mutual
 /-- Infer the type of `e` under `ctx`, or describe why it has none.
 
@@ -531,21 +527,7 @@ comes out of a nest of forms names the innermost expression that nothing could b
     (l.inferE td ctx).expect .int "the left operand of `-`"
     (r.inferE td ctx).expect .int "the right operand of `-`"
     .ok .int
-  | .min l r => do
-    (l.inferE td ctx).expect .int "the first operand of `min`"
-    (r.inferE td ctx).expect .int "the second operand of `min`"
-    .ok .int
-  | .max l r => do
-    (l.inferE td ctx).expect .int "the first operand of `max`"
-    (r.inferE td ctx).expect .int "the second operand of `max`"
-    .ok .int
   | .stringLit _ => .ok .string
-  | .stringLength e => do
-    (e.inferE td ctx).expect .string "the operand of `String.length`"
-    .ok .int
-  | .filePathFileName e => do
-    (e.inferE td ctx).expect .string "the operand of `FilePath.fileName`"
-    .ok (.option .string)
   | .optionNone t => .ok (.option t)
   | .optionSome e => do
     let t ← e.inferE td ctx
@@ -585,216 +567,6 @@ comes out of a nest of forms names the innermost expression that nothing could b
       .ok r
     | .ok t => .error s!"a list match needs a list, but its scrutinee has type {t}"
     | .error m => .error m
-  | .listIndex l i =>
-    match l.inferE td ctx with
-    | .ok (.list t) => do
-      (i.inferE td ctx).expect .int "the index given to a list index"
-      .ok (.option t)
-    | .ok t => .error s!"a list index needs a list, but what is indexed here has type {t}"
-    | .error m => .error m
-  | .listFilter l f =>
-    match l.inferE td ctx with
-    | .ok (.list t) =>
-      match f.inferE td ctx with
-      | .ok (.fn ps r) =>
-        if ps != [t] then
-          .error
-            s!"`filter` over a list of {t} needs a predicate taking one {t} parameter, \
-            but this one takes ({Ty.renderGroup ps})"
-        else
-          if r == .bool then .ok (.list t)
-          else
-            .error
-              s!"a predicate must answer whether an element is kept, but this one \
-              returns {r} rather than a bool"
-      | .ok ft => .error s!"`filter` needs a predicate, but its second operand has type {ft}"
-      | .error m => .error m
-    | .ok t => .error s!"`filter` needs a list, but its first operand has type {t}"
-    | .error m => .error m
-  | .listMap l f =>
-    match l.inferE td ctx with
-    | .ok (.list t) =>
-      match f.inferE td ctx with
-      | .ok (.fn ps r) =>
-        if ps == [t] then .ok (.list r)
-        else
-          .error
-            s!"a list's mapping over a list of {t} needs a function of one {t} parameter, \
-          but this one takes ({Ty.renderGroup ps})"
-      | .ok ft => .error s!"a list's mapping needs a function, but its second operand has type {ft}"
-      | .error m => .error m
-    | .ok t => .error s!"`map` needs a list or a hashmap, but its first operand has type {t}"
-    | .error m => .error m
-  | .listFlatMap l f =>
-    match l.inferE td ctx with
-    | .ok (.list t) =>
-      match f.inferE td ctx with
-      | .ok (.fn ps r) =>
-        if ps != [t] then
-          .error
-            s!"`flatMap` over a list of {t} needs a function of one {t} parameter, \
-            but this one takes ({Ty.renderGroup ps})"
-        else
-          match r with
-          | .list r' => .ok (.list r')
-          | _ =>
-            .error
-              s!"`flatMap` concatenates what its function returns, so that must be a list, \
-              but this one returns {r}"
-      | .ok ft => .error s!"`flatMap` needs a function, but its second operand has type {ft}"
-      | .error m => .error m
-    | .ok t => .error s!"`flatMap` needs a list, but its first operand has type {t}"
-    | .error m => .error m
-  | .listLength l =>
-    match l.inferE td ctx with
-    | .ok (.list _) => .ok .int
-    | .ok t => .error s!"`length` needs a list, but its operand has type {t}"
-    | .error m => .error m
-  | .listFindIndex l f =>
-    match l.inferE td ctx with
-    | .ok (.list t) =>
-      match f.inferE td ctx with
-      | .ok (.fn ps r) =>
-        if ps != [t] then
-          .error
-            s!"`findIndex` over a list of {t} needs a predicate taking one {t} parameter, \
-            but this one takes ({Ty.renderGroup ps})"
-        else
-          if r == .bool then .ok (.option .int)
-          else
-            .error
-              s!"a predicate must answer whether an element matches, but this one \
-              returns {r} rather than a bool"
-      | .ok ft => .error s!"`findIndex` needs a predicate, but its second operand has type {ft}"
-      | .error m => .error m
-    | .ok t => .error s!"`findIndex` needs a list, but its first operand has type {t}"
-    | .error m => .error m
-  | .listReverse l =>
-    match l.inferE td ctx with
-    | .ok (.list t) => .ok (.list t)
-    | .ok t => .error s!"`reverse` needs a list, but its operand has type {t}"
-    | .error m => .error m
-  | .listSortOn l f =>
-    match l.inferE td ctx with
-    | .ok (.list t) =>
-      match f.inferE td ctx with
-      | .ok (.fn ps r) =>
-        if ps != [t] then
-          .error
-            s!"`sortOn` over a list of {t} needs a projection taking one {t} parameter, \
-            but this one takes ({Ty.renderGroup ps})"
-        else
-          if Ty.orderable r then .ok (.list t)
-          else
-            .error
-              s!"a sort key must be a type with an ordering, but this projection returns {r}, \
-            which cannot be ordered"
-      | .ok ft => .error s!"`sortOn` needs a projection, but its second operand has type {ft}"
-      | .error m => .error m
-    | .ok t => .error s!"`sortOn` needs a list, but its first operand has type {t}"
-    | .error m => .error m
-  | .listSortBy l f =>
-    match l.inferE td ctx with
-    | .ok (.list t) =>
-      match f.inferE td ctx with
-      | .ok (.fn ps r) =>
-        if ps != [t, t] then
-          .error
-            s!"`sortBy` over a list of {t} needs a comparison taking two {t} parameters, \
-            but this one takes ({Ty.renderGroup ps})"
-        else
-          if r == .bool then .ok (.list t)
-          else
-            .error
-              s!"a comparison must answer whether one element comes first, but this one \
-              returns {r} rather than a bool"
-      | .ok ft => .error s!"`sortBy` needs a comparison, but its second operand has type {ft}"
-      | .error m => .error m
-    | .ok t => .error s!"`sortBy` needs a list, but its first operand has type {t}"
-    | .error m => .error m
-  | .listFoldl l i f =>
-    match l.inferE td ctx with
-    | .ok (.list t) =>
-      match i.inferE td ctx with
-      | .ok a =>
-        match f.inferE td ctx with
-        | .ok (.fn ps r) =>
-          if ps != [a, t] then
-            .error
-              s!"`foldl` over a list of {t} from a {a} needs a step function taking \
-              ({Ty.renderGroup [a, t]}), but this one takes ({Ty.renderGroup ps})"
-          else
-            if r == a then .ok a
-            else
-              .error
-                s!"a step function must return the accumulator's type {a}, but this one \
-                returns {r}"
-        | .ok ft => .error s!"`foldl` needs a step function, but its third operand has type {ft}"
-        | .error m => .error m
-      | .error m => .error m
-    | .ok t => .error s!"`foldl` needs a list, but its first operand has type {t}"
-    | .error m => .error m
-  | .arrayIndex a i =>
-    match a.inferE td ctx with
-    | .ok (.array t) => do
-      (i.inferE td ctx).expect .int "the index given to an array index"
-      .ok (.option t)
-    | .ok t => .error s!"an array index needs an array, but what is indexed here has type {t}"
-    | .error m => .error m
-  | .arrayToList a =>
-    match a.inferE td ctx with
-    | .ok (.array t) => .ok (.list t)
-    | .ok t => .error s!"`Array.toList` needs an array, but its operand has type {t}"
-    | .error m => .error m
-  | .arrayFromList l =>
-    match l.inferE td ctx with
-    | .ok (.list t) => .ok (.array t)
-    | .ok t => .error s!"`Array.fromList` needs a list, but its operand has type {t}"
-    | .error m => .error m
-  | .hashmapEmpty kt vt =>
-    if Ty.comparable td kt then .ok (.hashmap kt vt) else .error (Ty.keyProblem kt)
-  | .hashmapPut m k v =>
-    match m.inferE td ctx with
-    | .ok (.hashmap kt vt) => do
-      (k.inferE td ctx).expect kt "the key given to a hashmap update"
-      (v.inferE td ctx).expect vt "the value given to a hashmap update"
-      if Ty.comparable td kt then
-        .ok (.hashmap kt vt)
-      else
-        .error (Ty.keyProblem kt)
-    | .ok t => .error s!"a hashmap update needs a hashmap, but what is updated here has type {t}"
-    | .error m => .error m
-  | .hashmapGet m k =>
-    match m.inferE td ctx with
-    | .ok (.hashmap kt vt) => do
-      (k.inferE td ctx).expect kt "the key given to a hashmap lookup"
-      if Ty.comparable td kt then
-        .ok (.option vt)
-      else
-        .error (Ty.keyProblem kt)
-    | .ok t => .error s!"`m[k]` needs a hashmap, but what is looked up in here has type {t}"
-    | .error m => .error m
-  | .hashmapMap m f =>
-    match m.inferE td ctx with
-    | .ok (.hashmap kt vt) =>
-      match f.inferE td ctx with
-      | .ok (.fn ps r) =>
-        if ps != [kt, vt] then
-          .error
-            s!"a hashmap's mapping over a {Ty.hashmap kt vt} needs a function taking \
-            ({Ty.renderGroup [kt, vt]}), but this one takes ({Ty.renderGroup ps})"
-        else if Ty.comparable td kt then .ok (.hashmap kt r) else .error (Ty.keyProblem kt)
-      | .ok ft =>
-        .error s!"a hashmap's mapping needs a function, but its second operand has type {ft}"
-      | .error m => .error m
-    | .ok t => .error s!"a hashmap's mapping needs a hashmap, but its first operand has type {t}"
-    | .error m => .error m
-  | .hashmapToList m =>
-    match m.inferE td ctx with
-    | .ok (.hashmap kt vt) =>
-      if Ty.comparable td kt then .ok (.list (.tuple [kt, vt])) else .error (Ty.keyProblem kt)
-    | .ok t => .error s!"`toList` needs a hashmap, but its operand has type {t}"
-    | .error m => .error m
   | .tupleNew es => do
     let ts ← Expression.inferListE td ctx es
     .ok (.tuple ts)
@@ -805,6 +577,10 @@ comes out of a nest of forms names the innermost expression that nothing could b
     | .ok t => .error s!"`t.{i}` needs a tuple, but what is read here has type {t}"
     | .error m => .error m
   | .unreachable t _ => .ok t
+  | .prim r tys args => do
+    let sig ← Except.ofOption r.sig? fun _ => s!"no primitive named '{r.name}' is declared"
+    let ts ← Expression.inferListE td ctx args
+    sig.scheme.apply td sig.name tys ts
 /-- Infer the types of `es`, in order, or describe why one of them has none. -/
 @[expose] public def Expression.inferListE (td : TypeDecls) (ctx : Context) :
     List Expression → Except String (List Ty)
@@ -912,25 +688,6 @@ public theorem Expression.infer_stringLit {td : TypeDecls} {ctx : Context} {s : 
     (Expression.stringLit s).infer td ctx = some .string := by
   simp [Expression.infer, Expression.inferE]
 
-/-- A `stringLength` is typeable exactly when its operand is a `string`, and then it is an `int`. -/
-@[simp, grind =]
-public theorem Expression.infer_stringLength_eq_some {td : TypeDecls} {ctx : Context}
-    {e : Expression} {t : Ty} :
-    (Expression.stringLength e).infer td ctx = some t ↔
-      e.infer td ctx = some .string ∧ t = .int := by
-  simp [Expression.infer, Expression.inferE]
-  grind
-
-/-- A `filePathFileName` is typeable exactly when its operand is a `string`, and then it is an
-`option string`. -/
-@[simp, grind =]
-public theorem Expression.infer_filePathFileName_eq_some {td : TypeDecls} {ctx : Context}
-    {e : Expression} {t : Ty} :
-    (Expression.filePathFileName e).infer td ctx = some t ↔
-      e.infer td ctx = some .string ∧ t = .option .string := by
-  simp [Expression.infer, Expression.inferE]
-  grind
-
 @[simp, grind =]
 public theorem Expression.infer_lnil {td : TypeDecls} {ctx : Context} {t : Ty} :
     (Expression.lnil t).infer td ctx = some (.list t) := by
@@ -957,29 +714,6 @@ public theorem Expression.infer_plus_eq_some {td : TypeDecls} {ctx : Context} {l
 public theorem Expression.infer_minus_eq_some {td : TypeDecls} {ctx : Context} {l r : Expression}
     {t : Ty} :
     (Expression.minus l r).infer td ctx = some t ↔
-      l.infer td ctx = some .int ∧ r.infer td ctx = some .int ∧ t = .int := by
-  simp [Expression.infer, Expression.inferE]
-  grind
-
-/-- A `min` is typeable exactly when both operands are `int`s, and then it is an `int`.
-
-The shape `plus` and `minus` have, and for the same reason: an ordering is what a minimum is read
-off, and `int` is the one orderable type the form is given — unlike `lt` and `le`, which are
-polymorphic over `Ty.orderable` because what they produce is a `bool` whatever they compared, where
-this hands back one of its operands. -/
-@[simp, grind =]
-public theorem Expression.infer_min_eq_some {td : TypeDecls} {ctx : Context} {l r : Expression}
-    {t : Ty} :
-    (Expression.min l r).infer td ctx = some t ↔
-      l.infer td ctx = some .int ∧ r.infer td ctx = some .int ∧ t = .int := by
-  simp [Expression.infer, Expression.inferE]
-  grind
-
-/-- A `max` is typeable exactly when both operands are `int`s, and then it is an `int`. -/
-@[simp, grind =]
-public theorem Expression.infer_max_eq_some {td : TypeDecls} {ctx : Context} {l r : Expression}
-    {t : Ty} :
-    (Expression.max l r).infer td ctx = some t ↔
       l.infer td ctx = some .int ∧ r.infer td ctx = some .int ∧ t = .int := by
   simp [Expression.infer, Expression.inferE]
   grind
@@ -1015,199 +749,6 @@ public theorem Expression.infer_listMatch_eq_some {td : TypeDecls} {ctx : Contex
             cbody.infer td ((hd, t') :: (tl, .list t') :: ctx) = some t := by
   simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
   split <;> simp_all
-
-/-- A `listIndex` is typeable when its first operand is a list and its second is an `int`, and then
-it is an option of that list's element type.
-
-`hashmapGet`'s rule with a position in place of a key: an option because an index the list has no
-element at is not an error, so `optionMatch` is what reads the two cases.  What it asks of the index
-is a type rather than a type's comparability — a position is an `int` whatever the list holds — which
-is why this form imposes no condition on a type.
-
-The element type is read off the list and carried through to the result, the way `listMatch` gives it
-to the name its non-empty case binds: an index hands back something the list held, where
-`listFindIndex` hands back a position in it. -/
-@[simp, grind =]
-public theorem Expression.infer_listIndex_eq_some {td : TypeDecls} {ctx : Context}
-    {l i : Expression} {t : Ty} :
-    (Expression.listIndex l i).infer td ctx = some t ↔
-      ∃ t', l.infer td ctx = some (.list t') ∧ i.infer td ctx = some .int ∧ t = .option t' := by
-  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
-  split <;> simp_all <;> grind
-
-/-- A `listLength` is typeable when its operand is a list, and then it is an `int`.
-
-The element type is existentially quantified and goes nowhere: a length counts the elements without
-looking at any of them, so *which* list it is handed is all the premise says and the result's type
-does not depend on it.  That is why its result is not a list — `listReverse` passes its operand's
-type through, where this one discards it. -/
-@[simp, grind =]
-public theorem Expression.infer_listLength_eq_some {td : TypeDecls} {ctx : Context} {l : Expression}
-    {t : Ty} :
-    (Expression.listLength l).infer td ctx = some t ↔
-      (∃ t', l.infer td ctx = some (.list t')) ∧ t = .int := by
-  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
-  split <;> grind
-
-/-- A `listReverse` is typeable when its operand is a list, and then it has that same list
-type.
-
-Reversing preserves both the length and the element type, so the operand's type is also the
-result's: unlike `lcons`, this form introduces no new type structure. -/
-@[simp, grind =]
-public theorem Expression.infer_listReverse_eq_some {td : TypeDecls} {ctx : Context}
-    {l : Expression} {t : Ty} :
-    (Expression.listReverse l).infer td ctx = some t ↔
-      ∃ t', l.infer td ctx = some (.list t') ∧ t = .list t' := by
-  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
-  split <;> grind
-
-/-- A `listMap` is typeable when its first operand is a list and its second is a function of one
-parameter at that list's element type, and then it is a list of whatever that function returns.
-
-The element type is the one thing *not* carried through to the result, which is the opposite of
-`hashmapMap`: a mapping over a hashmap rebinds no key, so the key type survives and the value type
-is replaced, where a list has only the one type and mapping replaces it.  The length survives
-instead — one element apiece — which is what `listReverse` preserves as well.
-
-The function takes one parameter where a hashmap's takes two, since a list element is one value
-where a binding is a key beside its value.  That is also what tells the two forms apart when both
-are written `map`: the arity of the function is the arity of what it is handed. -/
-@[simp, grind =]
-public theorem Expression.infer_listMap_eq_some {td : TypeDecls} {ctx : Context} {l f : Expression}
-    {t : Ty} :
-    (Expression.listMap l f).infer td ctx = some t ↔
-      ∃ t' r,
-        l.infer td ctx = some (.list t') ∧ f.infer td ctx = some (.fn [t'] r) ∧ t = .list r := by
-  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
-  split <;> simp_all <;> grind
-
-/-- A `listFlatMap` is typeable when its first operand is a list and its second is a function of one
-parameter at that list's element type returning a list — and then it has the type that function
-returns.
-
-`listMap`'s rule with the function's result read one layer in.  A mapping's result is a list *of*
-what the function returned; here the function already returns a list and the results are run
-together, so the form's type is the function's own rather than a list built around it.  That is
-what a `.list` pattern on the result type buys, and it is why this form asks something of the
-*shape* of what its function returns — `listSortOn` asks `Ty.orderable` of a key and
-`listSortBy` pins an answer to `.bool`, where this asks for a list and then takes it as given.
-
-How many elements come back is what the two mappings part company on, and nothing in the rule
-mentions it: `listMap` is one element per element, where a function returning lists of any lengths
-makes this a form whose result length is not its operand's. -/
-@[simp, grind =]
-public theorem Expression.infer_listFlatMap_eq_some {td : TypeDecls} {ctx : Context}
-    {l f : Expression} {t : Ty} :
-    (Expression.listFlatMap l f).infer td ctx = some t ↔
-      ∃ t' r,
-        l.infer td ctx = some (.list t') ∧
-          f.infer td ctx = some (.fn [t'] (.list r)) ∧ t = .list r := by
-  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
-  split <;> simp_all <;> grind
-
-/-- A `listSortOn` is typeable when its first operand is a list, its second is a function of one
-parameter at that list's element type, and that function's result is a type with an ordering — and
-then it has the list's own type.
-
-`listMap`'s rule with the two things sorting differs in.  What the function returns is the *key*, so
-it goes into the ordering and no further: the elements that come back are the ones that went in,
-which is why the operand's type is passed through the way `listReverse` passes it through, and why
-the function's result type does not appear in the form's own.
-
-And it asks something of a type rather than only of a shape.  A key is
-compared with the other keys, so `Ty.orderable` is required of it — the condition `lt` and `le`
-impose on their operands, imposed here on a type nothing in the expression is of: the keys are
-values the projection will produce, and this is the only place to say they can be ordered at all. -/
-@[simp, grind =]
-public theorem Expression.infer_listSortOn_eq_some {td : TypeDecls} {ctx : Context}
-    {l f : Expression} {t : Ty} :
-    (Expression.listSortOn l f).infer td ctx = some t ↔
-      ∃ t' r,
-        l.infer td ctx = some (.list t') ∧
-          f.infer td ctx = some (.fn [t'] r) ∧ Ty.orderable r = true ∧ t = .list t' := by
-  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
-  split <;> simp_all <;> grind
-
-/-- A `listSortBy` is typeable when its first operand is a list and its second is a function of two
-parameters at that list's element type returning a `bool` — and then it has the list's own type.
-
-`listSortOn`'s rule with the key taken out of it.  Both pass the list's type through, because both
-hand back the elements they were given; what differs is where the ordering comes from, and that is
-the whole of the difference between the two rules.  A projection's result is a *key*, so it is
-existential here and `Ty.orderable` is asked of it; a comparison's result is the answer itself, so it
-is pinned to `.bool` and no type is asked anything.
-
-So this form imposes no condition on a type — nor do `listFilter` and `listFindIndex`, for the
-same reason.  A comparison over a list of functions
-or of hashmaps is as well typed as one over a list of `int`s: the elements go into the function and
-nowhere else, where a key goes into `Value.cmp?`. -/
-@[simp, grind =]
-public theorem Expression.infer_listSortBy_eq_some {td : TypeDecls} {ctx : Context}
-    {l f : Expression} {t : Ty} :
-    (Expression.listSortBy l f).infer td ctx = some t ↔
-      ∃ t',
-        l.infer td ctx = some (.list t') ∧
-          f.infer td ctx = some (.fn [t', t'] .bool) ∧ t = .list t' := by
-  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
-  split <;> simp_all <;> grind
-
-/-- A `listFoldl` is typeable when its first operand is a list, its second has some type, and its
-third is a function from that type and the element type back to it — and then it has that type. -/
-@[simp, grind =]
-public theorem Expression.infer_listFoldl_eq_some {td : TypeDecls} {ctx : Context}
-    {l i f : Expression} {t : Ty} :
-    (Expression.listFoldl l i f).infer td ctx = some t ↔
-      ∃ t',
-        l.infer td ctx = some (.list t') ∧ i.infer td ctx = some t ∧
-          f.infer td ctx = some (.fn [t, t'] t) := by
-  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
-  split <;> (try split) <;> simp_all <;> grind
-
-/-- A `listFindIndex` is typeable when its first operand is a list and its second is a function of
-one parameter at that list's element type returning a `bool` — and then it is an `option int`.
-
-`listSortBy`'s rule with the function taking one element where that takes two, and a result type that
-mentions neither the list's nor the function's.  A predicate is asked the same `.bool` a comparison is
-and nothing is asked of any type, so this is another list form imposing no condition on one — which
-it shares with `listFilter`, whose predicate is this one, and what sets those two apart is what comes
-back.  An index is a position in the list rather than anything the list held, so the element type
-goes into the parameter and no further — the way `listLength` discards it — and the option is there
-because a list may hold nothing the predicate accepts.
-
-That is why its type is an option where `listLength`'s is an `int`: `listLength` counts elements
-and always has an answer, where a search for one may have none. -/
-@[simp, grind =]
-public theorem Expression.infer_listFindIndex_eq_some {td : TypeDecls} {ctx : Context}
-    {l f : Expression} {t : Ty} :
-    (Expression.listFindIndex l f).infer td ctx = some t ↔
-      ∃ t',
-        l.infer td ctx = some (.list t') ∧
-          f.infer td ctx = some (.fn [t'] .bool) ∧ t = .option .int := by
-  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
-  split <;> simp_all <;> grind
-
-/-- A `listFilter` is typeable when its first operand is a list and its second is a function of one
-parameter at that list's element type returning a `bool` — and then it has the list's own type.
-
-`listFindIndex`'s premises exactly: the same predicate, asked the same `.bool`, with nothing asked of
-any type.  What differs is what comes back.  A search hands back a position, so the element type goes
-nowhere; a filter hands back the elements it kept, so the operand's type is also the result's — the
-way `listReverse` and the sorts pass it through, so this has `listFindIndex`'s rule and
-`listSortBy`'s result.
-
-How many elements come back is what no rule can say, which is where this parts company with
-`listMap`: a mapping is one element per element, where this one's length is however many the
-predicate accepted.  That is `listFlatMap`'s freedom reached without a list to flatten. -/
-@[simp, grind =]
-public theorem Expression.infer_listFilter_eq_some {td : TypeDecls} {ctx : Context}
-    {l f : Expression} {t : Ty} :
-    (Expression.listFilter l f).infer td ctx = some t ↔
-      ∃ t',
-        l.infer td ctx = some (.list t') ∧
-          f.infer td ctx = some (.fn [t'] .bool) ∧ t = .list t' := by
-  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
-  split <;> simp_all <;> grind
 
 /-- An `optionSome` is typeable exactly when the expression it holds is, and then it is an option of
 that expression's type.  No annotation is needed, unlike `optionNone`: the value is what the element
@@ -1480,123 +1021,6 @@ public theorem Expression.infer_indMatch_eq_some {td : TypeDecls} {ctx : Context
     | grind
     | (simp_all <;> grind)
 
-/-! The hashmap forms.  Each of them asks for the key type to be comparable, which is the one
-condition that is not about the shape of the expression: a hashmap is read by comparing the key
-given against the keys the map carries, so a key type `Ty.comparable` turns down is one no `get`
-could answer and no `put` could rebind over.  It is required of the empty map, of `map` and of
-`toList` as well — none of which compares a key — so that a hashmap type nothing could do anything
-with is not reachable by building one. -/
-
-/-- A `hashmapEmpty` takes its type from its two annotations, the way an empty list and an empty
-option take theirs: it binds nothing, so there is no key and no value for either half to be read
-off. -/
-@[simp, grind =]
-public theorem Expression.infer_hashmapEmpty_eq_some {td : TypeDecls} {ctx : Context}
-    {kt vt t : Ty} :
-    (Expression.hashmapEmpty kt vt).infer td ctx = some t ↔
-      Ty.comparable td kt = true ∧ t = .hashmap kt vt := by
-  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
-  split <;> grind
-
-/-- A `hashmapPut` is typeable when its first operand is a hashmap and the key and value it is given
-are of the two types that hashmap relates — and then it is that same hashmap type.
-
-Rebinding introduces no type structure, so the result's type is the map's, the way `listReverse`'s
-is its operand's. -/
-@[simp, grind =]
-public theorem Expression.infer_hashmapPut_eq_some {td : TypeDecls} {ctx : Context}
-    {m k v : Expression} {t : Ty} :
-    (Expression.hashmapPut m k v).infer td ctx = some t ↔
-      ∃ kt vt,
-        m.infer td ctx = some (.hashmap kt vt) ∧
-          k.infer td ctx = some kt ∧
-          v.infer td ctx = some vt ∧ Ty.comparable td kt = true ∧ t = .hashmap kt vt := by
-  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
-  split <;> simp_all <;> grind
-
-/-- A `hashmapGet` is typeable when its first operand is a hashmap and its second is a key of that
-hashmap's key type, and then it is an option of its value type.
-
-An option rather than the value type itself, because a key the map does not bind is not an error:
-`optionMatch` is what the two cases are read with, so a lookup that found nothing is a value like
-any other. -/
-@[simp, grind =]
-public theorem Expression.infer_hashmapGet_eq_some {td : TypeDecls} {ctx : Context}
-    {m k : Expression} {t : Ty} :
-    (Expression.hashmapGet m k).infer td ctx = some t ↔
-      ∃ kt vt,
-        m.infer td ctx = some (.hashmap kt vt) ∧
-          k.infer td ctx = some kt ∧ Ty.comparable td kt = true ∧ t = .option vt := by
-  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
-  split <;> simp_all <;> grind
-
-/-- A `hashmapMap` is typeable when its first operand is a hashmap and its second is a function of
-that hashmap's two types, and then it is a hashmap from the same keys to whatever that function
-returns.
-
-The function takes the key as well as the value, so its parameter types are the map's two in that
-order: `tuple [kt, vt]` is what a binding is where `toList` produces one, and this is the same pair
-read as a parameter list.  The key type is the one thing carried through to the result — a mapping
-rebinds no key — so what the two hashmap types share is exactly what is not mapped. -/
-@[simp, grind =]
-public theorem Expression.infer_hashmapMap_eq_some {td : TypeDecls} {ctx : Context}
-    {m f : Expression} {t : Ty} :
-    (Expression.hashmapMap m f).infer td ctx = some t ↔
-      ∃ kt vt r,
-        m.infer td ctx = some (.hashmap kt vt) ∧
-          f.infer td ctx = some (.fn [kt, vt] r) ∧
-          Ty.comparable td kt = true ∧ t = .hashmap kt r := by
-  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
-  split <;> simp_all <;> grind
-
-/-- A `hashmapToList` is typeable when its operand is a hashmap, and then it is a list of the tuple
-of that hashmap's two types: one element per binding, each a key beside the value it is bound to.
-
-The map's own type is what both halves of the element type come from, so this form reads no
-expression but the map's — there is no key here to require anything of.  `tuple [kt, vt]` rather
-than two parallel lists because a binding is a key *and* its value: nothing else in the IR relates
-the two, so taking them apart into a list of keys and a list of values would lose which went with
-which. -/
-@[simp, grind =]
-public theorem Expression.infer_hashmapToList_eq_some {td : TypeDecls} {ctx : Context}
-    {m : Expression} {t : Ty} :
-    (Expression.hashmapToList m).infer td ctx = some t ↔
-      ∃ kt vt,
-        m.infer td ctx = some (.hashmap kt vt) ∧
-          Ty.comparable td kt = true ∧ t = .list (.tuple [kt, vt]) := by
-  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
-  split <;> simp_all <;> grind
-
-/-- An `arrayIndex` is typeable when its first operand is an array and its second an `int`, and then
-it is an option of the element type: `listIndex`'s rule over an array. -/
-@[simp, grind =]
-public theorem Expression.infer_arrayIndex_eq_some {td : TypeDecls} {ctx : Context}
-    {a i : Expression} {t : Ty} :
-    (Expression.arrayIndex a i).infer td ctx = some t ↔
-      ∃ t', a.infer td ctx = some (.array t') ∧ i.infer td ctx = some .int ∧ t = .option t' := by
-  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
-  split <;> simp_all <;> grind
-
-/-- An `arrayToList` is typeable when its operand is an array, and then it is a list of the same
-element type. -/
-@[simp, grind =]
-public theorem Expression.infer_arrayToList_eq_some {td : TypeDecls} {ctx : Context}
-    {a : Expression} {t : Ty} :
-    (Expression.arrayToList a).infer td ctx = some t ↔
-      ∃ t', a.infer td ctx = some (.array t') ∧ t = .list t' := by
-  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
-  split <;> grind
-
-/-- An `arrayFromList` is typeable when its operand is a list, and then it is an array of the same
-element type. -/
-@[simp, grind =]
-public theorem Expression.infer_arrayFromList_eq_some {td : TypeDecls} {ctx : Context}
-    {l : Expression} {t : Ty} :
-    (Expression.arrayFromList l).infer td ctx = some t ↔
-      ∃ t', l.infer td ctx = some (.list t') ∧ t = .array t' := by
-  simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
-  split <;> grind
-
 /-! The tuple forms.  None asks for anything the expression does not carry: a tuple type
 holds the types it relates, so there is no declaration to resolve the way the struct and inductive
 forms have one, and no comparability condition the way the hashmap forms have one. -/
@@ -1643,6 +1067,23 @@ no rule for the form, which is what `Eval.not_unreachable` says. -/
 public theorem Expression.infer_unreachable {td : TypeDecls} {ctx : Context} {t : Ty}
     {why : String} : (Expression.unreachable t why).infer td ctx = some t := by
   simp [Expression.infer, Expression.inferE]
+
+/-- A `prim` is typeable when it resolves to a signature, its operands are typeable, and its scheme
+accepts their types; it then has the type the scheme answers with.  `Scheme.apply_sound` reads that
+answer as a substitution. -/
+@[simp, grind =]
+public theorem Expression.infer_prim_eq_some {td : TypeDecls} {ctx : Context} {r : PrimRef}
+    {tys : List Ty} {args : List Expression} {t : Ty} :
+    (Expression.prim r tys args).infer td ctx = some t ↔
+      ∃ sig ts, r.sig? = some sig ∧ Expression.inferList td ctx args = some ts ∧
+        sig.scheme.apply td sig.name tys ts = .ok t := by
+  simp only [Expression.infer, Expression.inferE, Expression.inferList,
+    Except.toOption_eq_some_iff, Except.bind_eq_ok, Except.ofOption_eq_ok]
+  constructor
+  · rintro ⟨sig, h₁, ts, h₂, h₃⟩
+    exact ⟨sig, ts, h₁, h₂, h₃⟩
+  · rintro ⟨sig, ts, h₁, h₂, h₃⟩
+    exact ⟨sig, h₁, ts, h₂, h₃⟩
 
 /-! Inversion principles for `inferList`.  Together these say what it computes: the argument types
 in order, and `none` as soon as one argument has no type. -/

@@ -1,6 +1,7 @@
 module
 
 public import LgtmDeepLean.Lang.Eval.Unique
+public import LgtmDeepLean.Lang.Eval.Builtins
 
 /-! # Constructing an evaluation, form by form
 
@@ -229,11 +230,13 @@ public theorem minus {td : TypeDecls} {env : Env} {e₁ e₂ : Expression} {n₁
 
 public theorem min {td : TypeDecls} {env : Env} {e₁ e₂ : Expression} {n₁ n₂ : Int}
     (h₁ : Yields td env e₁ (.int n₁)) (h₂ : Yields td env e₂ (.int n₂)) :
-    Yields td env (.min e₁ e₂) (.int (Min.min n₁ n₂)) := Eval.EMin _ _ h₁ h₂
+    Yields td env (.prim (.builtin .intMin) [] [e₁, e₂]) (.int (Min.min n₁ n₂)) :=
+  Eval.min_intro h₁ h₂
 
 public theorem max {td : TypeDecls} {env : Env} {e₁ e₂ : Expression} {n₁ n₂ : Int}
     (h₁ : Yields td env e₁ (.int n₁)) (h₂ : Yields td env e₂ (.int n₂)) :
-    Yields td env (.max e₁ e₂) (.int (Max.max n₁ n₂)) := Eval.EMax _ _ h₁ h₂
+    Yields td env (.prim (.builtin .intMax) [] [e₁, e₂]) (.int (Max.max n₁ n₂)) :=
+  Eval.max_intro h₁ h₂
 
 /-- A comparison, with the answer `Value.beq?` gave as the hypothesis: that is the premise that
 makes a pair it has no answer for stuck, and the one thing a caller has to bring. -/
@@ -317,17 +320,25 @@ public theorem exceptMatch_ok {td : TypeDecls} {env : Env} {scrut : Expression} 
   Eval.EExceptMatchOk _ _ _ _ _ hscrut hbody
 
 public theorem listLength {td : TypeDecls} {env : Env} {e : Expression} {vs : List Value}
-    (he : Yields td env e (.list vs)) : Yields td env (.listLength e) (.int (vs.length : Int)) :=
-  Eval.EListLength _ he
+    (he : Yields td env e (.list vs)) :
+    Yields td env (.prim (.builtin .listLength) [] [e]) (.int (vs.length : Int)) :=
+  Eval.listLength_intro he
+
+public theorem listReverse {td : TypeDecls} {env : Env} {e : Expression} {vs : List Value}
+    (he : Yields td env e (.list vs)) :
+    Yields td env (.prim (.builtin .listReverse) [] [e]) (.list vs.reverse) :=
+  Eval.listReverse_intro he
 
 public theorem stringLength {td : TypeDecls} {env : Env} {e : Expression} {s : String}
-    (he : Yields td env e (.string s)) : Yields td env (.stringLength e) (.int (s.length : Int)) :=
-  Eval.EStringLength _ he
+    (he : Yields td env e (.string s)) :
+    Yields td env (.prim (.builtin .stringLength) [] [e]) (.int (s.length : Int)) :=
+  Eval.stringLength_intro he
 
 public theorem filePathFileName {td : TypeDecls} {env : Env} {e : Expression} {s : String}
     (he : Yields td env e (.string s)) :
-    Yields td env (.filePathFileName e) (.option (s.posixFileName.map .string)) :=
-  Eval.EFilePathFileName _ he
+    Yields td env (.prim (.builtin .filePathFileName) [] [e])
+      (.option (s.posixFileName.map .string)) :=
+  Eval.filePathFileName_intro he
 
 /-- An index, with the element the position holds as the hypothesis rather than the option
 `Value.index?` answered with.
@@ -337,25 +348,30 @@ Stated this way because what the caller does with the result is match on it: the
 spent here rather than by rewriting the goal of the match one form out. -/
 public theorem listIndex {td : TypeDecls} {env : Env} {l i : Expression} {vs : List Value}
     {n : Int} {w : Value} (hl : Yields td env l (.list vs)) (hi : Yields td env i (.int n))
-    (hw : Value.index? vs n = some w) : Yields td env (.listIndex l i) (.option (some w)) :=
-  hw ▸ Eval.EListIndex _ _ hl hi
+    (hw : Value.index? vs n = some w) :
+    Yields td env (.prim (.builtin .listIndex) [] [l, i]) (.option (some w)) :=
+  hw ▸ Eval.listIndex_intro hl hi
 
 /-- `Eval.Yields.listIndex` over an array. -/
 public theorem arrayIndex {td : TypeDecls} {env : Env} {a i : Expression} {vs : Array Value}
     {n : Int} {w : Value} (ha : Yields td env a (.array vs)) (hi : Yields td env i (.int n))
-    (hw : Value.arrayIndex? vs n = some w) : Yields td env (.arrayIndex a i) (.option (some w)) :=
-  hw ▸ Eval.EArrayIndex _ _ ha hi
+    (hw : Value.arrayIndex? vs n = some w) :
+    Yields td env (.prim (.builtin .arrayIndex) [] [a, i]) (.option (some w)) :=
+  hw ▸ Eval.arrayIndex_intro ha hi
 
 public theorem arrayToList {td : TypeDecls} {env : Env} {a : Expression} {vs : Array Value}
-    (ha : Yields td env a (.array vs)) : Yields td env (.arrayToList a) (.list vs.toList) :=
-  Eval.EArrayToList _ ha
+    (ha : Yields td env a (.array vs)) :
+    Yields td env (.prim (.builtin .arrayToList) [] [a]) (.list vs.toList) :=
+  Eval.arrayToList_intro ha
 
 public theorem arrayFromList {td : TypeDecls} {env : Env} {l : Expression} {vs : List Value}
-    (hl : Yields td env l (.list vs)) : Yields td env (.arrayFromList l) (.array vs.toArray) :=
-  Eval.EArrayFromList _ hl
+    (hl : Yields td env l (.list vs)) :
+    Yields td env (.prim (.builtin .arrayFromList) [] [l]) (.array vs.toArray) :=
+  Eval.arrayFromList_intro hl
 
 public theorem hashmapEmpty {td : TypeDecls} {env : Env} {kt vt : Ty} :
-    Yields td env (.hashmapEmpty kt vt) (.hashmap []) := Eval.EHashmapEmpty _ _
+    Yields td env (.prim (.builtin .hashmapEmpty) [kt, vt] []) (.hashmap []) :=
+  Eval.hashmapEmpty_intro
 
 /-- A put, with the erase it rebinds over as the hypothesis: a key in the map that the new one
 cannot be compared with is what `KeyValues.erase?` has no answer for, and the one thing a caller has
@@ -363,13 +379,14 @@ to bring. -/
 public theorem hashmapPut {td : TypeDecls} {env : Env} {m k v : Expression} {kvs kvs' : KeyValues}
     {vk vv : Value} (hm : Yields td env m (.hashmap kvs)) (hk : Yields td env k vk)
     (hv : Yields td env v vv) (herase : KeyValues.erase? kvs vk = some kvs') :
-    Yields td env (.hashmapPut m k v) (.hashmap ((vk, vv) :: kvs')) :=
-  Eval.EHashmapPut _ _ _ hm hk hv herase
+    Yields td env (.prim (.builtin .hashmapPut) [] [m, k, v]) (.hashmap ((vk, vv) :: kvs')) :=
+  Eval.hashmapPut_intro hm hk hv herase
 
 public theorem hashmapGet {td : TypeDecls} {env : Env} {m k : Expression} {kvs : KeyValues}
     {vk : Value} {o : Option Value} (hm : Yields td env m (.hashmap kvs))
     (hk : Yields td env k vk) (hlookup : KeyValues.lookup? kvs vk = some o) :
-    Yields td env (.hashmapGet m k) (.option o) := Eval.EHashmapGet _ _ hm hk hlookup
+    Yields td env (.prim (.builtin .hashmapGet) [] [m, k]) (.option o) :=
+  Eval.hashmapGet_intro hm hk hlookup
 
 /-! ### The forms that call a function
 
@@ -385,8 +402,8 @@ public theorem listFilter {td : TypeDecls} {env : Env} {e f : Expression} {vs : 
     (he : Yields td env e (.list vs)) (hf : Yields td env f (.closure cb cg ps body))
     (hcall : ∀ u ∈ vs,
       ArgsHaveType td ps [u] ∧ Yields td (Env.extend ⟨cb, cg⟩ ps [u]) body (.bool (p u))) :
-    Yields td env (.listFilter e f) (.list (vs.filter p)) :=
-  Eval.EListFilter _ _ he hf (fun u hu => (hcall u hu).1) (fun u hu => (hcall u hu).2)
+    Yields td env (.prim (.builtin .listFilter) [] [e, f]) (.list (vs.filter p)) :=
+  Eval.listFilter_intro he hf (fun u hu => (hcall u hu).1) (fun u hu => (hcall u hu).2)
 
 public theorem listMap {td : TypeDecls} {env : Env} {e f : Expression} {vs vs' : List Value}
     {cb : Bindings} {cg : Globals} {ps : Context} {body : Expression}
@@ -394,8 +411,8 @@ public theorem listMap {td : TypeDecls} {env : Env} {e f : Expression} {vs vs' :
     (hlen : vs.length = vs'.length)
     (hcall : ∀ p ∈ vs.zip vs',
       ArgsHaveType td ps [p.1] ∧ Yields td (Env.extend ⟨cb, cg⟩ ps [p.1]) body p.2) :
-    Yields td env (.listMap e f) (.list vs') :=
-  Eval.EListMap _ _ he hf hlen (fun p hp => (hcall p hp).1) (fun p hp => (hcall p hp).2)
+    Yields td env (.prim (.builtin .listMap) [] [e, f]) (.list vs') :=
+  Eval.listMap_intro he hf hlen (fun p hp => (hcall p hp).1) (fun p hp => (hcall p hp).2)
 
 /-- A flat mapping: a mapping's hypotheses with each call producing a list, which is run together
 with the others. -/
@@ -405,8 +422,8 @@ public theorem listFlatMap {td : TypeDecls} {env : Env} {e f : Expression} {vs :
     (hlen : vs.length = vss.length)
     (hcall : ∀ p ∈ vs.zip vss,
       ArgsHaveType td ps [p.1] ∧ Yields td (Env.extend ⟨cb, cg⟩ ps [p.1]) body (.list p.2)) :
-    Yields td env (.listFlatMap e f) (.list vss.flatten) :=
-  Eval.EListFlatMap _ _ he hf hlen (fun p hp => (hcall p hp).1) (fun p hp => (hcall p hp).2)
+    Yields td env (.prim (.builtin .listFlatMap) [] [e, f]) (.list vss.flatten) :=
+  Eval.listFlatMap_intro he hf hlen (fun p hp => (hcall p hp).1) (fun p hp => (hcall p hp).2)
 
 /-- A search that found something: the list split at the first element the predicate accepted, which
 is what makes the index `pre.length`.
@@ -421,8 +438,10 @@ public theorem listFindIndex_found {td : TypeDecls} {env : Env} {e f : Expressio
       ArgsHaveType td ps [u] ∧ Yields td (Env.extend ⟨cb, cg⟩ ps [u]) body (.bool false))
     (hat : ArgsHaveType td ps [w])
     (hw : Yields td (Env.extend ⟨cb, cg⟩ ps [w]) body (.bool true)) :
-    Yields td env (.listFindIndex e f) (.option (some (.int (pre.length : Int)))) :=
-  Eval.EListFindIndexSome _ _ he hf (fun u hu => (hpre u hu).1) (fun u hu => (hpre u hu).2) hat hw
+    Yields td env (.prim (.builtin .listFindIndex) [] [e, f])
+      (.option (some (.int (pre.length : Int)))) :=
+  Eval.listFindIndex_some_intro he hf (fun u hu => (hpre u hu).1) (fun u hu => (hpre u hu).2) hat
+    hw
 
 /-- And a search that found nothing, which is the one of the two that has to answer for every
 element. -/
@@ -431,8 +450,8 @@ public theorem listFindIndex_notFound {td : TypeDecls} {env : Env} {e f : Expres
     (he : Yields td env e (.list vs)) (hf : Yields td env f (.closure cb cg ps body))
     (hall : ∀ u ∈ vs,
       ArgsHaveType td ps [u] ∧ Yields td (Env.extend ⟨cb, cg⟩ ps [u]) body (.bool false)) :
-    Yields td env (.listFindIndex e f) (.option none) :=
-  Eval.EListFindIndexNone _ _ he hf (fun u hu => (hall u hu).1) (fun u hu => (hall u hu).2)
+    Yields td env (.prim (.builtin .listFindIndex) [] [e, f]) (.option none) :=
+  Eval.listFindIndex_none_intro he hf (fun u hu => (hall u hu).1) (fun u hu => (hall u hu).2)
 
 /-- A sort by a comparison, whose hypothesis is over *pairs* of elements: `cmp` is the Lean function
 the result is ordered by, and what holds it to the DSL function is the call at every pair the sort
@@ -442,8 +461,8 @@ public theorem listSortBy {td : TypeDecls} {env : Env} {e f : Expression} {vs : 
     (he : Yields td env e (.list vs)) (hf : Yields td env f (.closure cb cg ps body))
     (hcall : ∀ a ∈ vs, ∀ b ∈ vs, ArgsHaveType td ps [a, b] ∧
       Yields td (Env.extend ⟨cb, cg⟩ ps [a, b]) body (.bool (cmp a b))) :
-    Yields td env (.listSortBy e f) (.list (Value.sortWith cmp vs)) :=
-  Eval.EListSortBy _ _ he hf (fun a ha b hb => (hcall a ha b hb).1)
+    Yields td env (.prim (.builtin .listSortBy) [] [e, f]) (.list (Value.sortWith cmp vs)) :=
+  Eval.listSortBy_intro he hf (fun a ha b hb => (hcall a ha b hb).1)
     (fun a ha b hb => (hcall a ha b hb).2)
 
 /-! ### Calls
@@ -458,8 +477,9 @@ public theorem tupleGet {td : TypeDecls} {env : Env} {e : Expression} {vs : List
 
 public theorem hashmapToList {td : TypeDecls} {env : Env} {m : Expression} {kvs : KeyValues}
     (h : Yields td env m (.hashmap kvs)) :
-    Yields td env (.hashmapToList m) (.list (kvs.map fun p => .tuple [p.1, p.2])) :=
-  Eval.EHashmapToList _ h
+    Yields td env (.prim (.builtin .hashmapToList) [] [m])
+      (.list (kvs.map fun p => .tuple [p.1, p.2])) :=
+  Eval.hashmapToList_intro h
 
 public theorem boolAnd {td : TypeDecls} {env : Env} {l r : Expression} {b₁ b₂ : Bool}
     (hl : Yields td env l (.bool b₁)) (hr : b₁ = true → Yields td env r (.bool b₂)) :
@@ -666,6 +686,7 @@ macro_rules
       | apply Eval.Yields.min
       | apply Eval.Yields.max
       | apply Eval.Yields.listLength
+      | apply Eval.Yields.listReverse
       | apply Eval.Yields.stringLength
       | apply Eval.Yields.filePathFileName
       | apply Eval.Yields.listIndex

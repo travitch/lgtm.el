@@ -42,9 +42,9 @@ theorem exists_listFoldl_inv {td : TypeDecls} {env : Env} {e i f : Expression} {
     (hf : Yields td env f (.closure cb cg ps body)) (ha : P a)
     (hstep : ∀ acc u, u ∈ vs → P acc → ArgsHaveType td ps [acc, u] ∧
       ∃ acc', Yields td (Env.extend ⟨cb, cg⟩ ps [acc, u]) body acc' ∧ P acc') :
-    ∃ v, Yields td env (.listFoldl e i f) v ∧ P v := by
+    ∃ v, Yields td env (.prim (.builtin .listFoldl) [] [e, i, f]) v ∧ P v := by
   obtain ⟨accs, hlen, hall, hlast⟩ := exists_foldSteps P hstep a ha
-  exact ⟨_, Eval.EListFoldl _ _ _ he hi hf hlen (fun p hp => (hall p hp).1)
+  exact ⟨_, Eval.listFoldl_intro he hi hf hlen (fun p hp => (hall p hp).1)
     (fun p hp => (hall p hp).2) rfl, hlast⟩
 
 /-- `exists_foldSteps`, also accumulating `G`: each step keeps every `G` already established and
@@ -89,9 +89,9 @@ theorem exists_listFoldl_accum {td : TypeDecls} {env : Env} {e i f : Expression}
     (hstep : ∀ acc u, u ∈ vs → P acc → ArgsHaveType td ps [acc, u] ∧
       ∃ acc', Yields td (Env.extend ⟨cb, cg⟩ ps [acc, u]) body acc' ∧ P acc' ∧
         (∀ u', G u' acc → G u' acc') ∧ G u acc') :
-    ∃ v, Yields td env (.listFoldl e i f) v ∧ P v ∧ ∀ u ∈ vs, G u v := by
+    ∃ v, Yields td env (.prim (.builtin .listFoldl) [] [e, i, f]) v ∧ P v ∧ ∀ u ∈ vs, G u v := by
   obtain ⟨accs, hlen, hall, hlast, -, hG⟩ := exists_foldSteps_accum P G hstep a ha
-  exact ⟨_, Eval.EListFoldl _ _ _ he hi hf hlen (fun p hp => (hall p hp).1)
+  exact ⟨_, Eval.listFoldl_intro he hi hf hlen (fun p hp => (hall p hp).1)
     (fun p hp => (hall p hp).2) rfl, hlast, hG⟩
 
 /-- A mapping over a hashmap whose every call has a value has one, binding each key of the map to
@@ -102,7 +102,7 @@ theorem exists_hashmapMap_rel {td : TypeDecls} {env : Env} {m f : Expression} {k
     (hf : Yields td env f (.closure cb cg ps body))
     (hcall : ∀ p ∈ kvs, ArgsHaveType td ps [p.1, p.2] ∧
       ∃ w, Yields td (Env.extend ⟨cb, cg⟩ ps [p.1, p.2]) body w ∧ Q p w) :
-    ∃ kvs', Yields td env (.hashmapMap m f) (.hashmap kvs') ∧
+    ∃ kvs', Yields td env (.prim (.builtin .hashmapMap) [] [m, f]) (.hashmap kvs') ∧
       (∀ q ∈ kvs', ∃ p ∈ kvs, q.1 = p.1 ∧ Q p q.2) ∧
       ∀ p ∈ kvs, ∃ q ∈ kvs', q.1 = p.1 ∧ Q p q.2 := by
   have : ∃ kvs' : KeyValues, kvs.map Prod.fst = kvs'.map Prod.fst ∧
@@ -133,7 +133,7 @@ theorem exists_hashmapMap_rel {td : TypeDecls} {env : Env} {m f : Expression} {k
         · obtain ⟨q, hq, h1, h2⟩ := hfwd p' hp'
           exact ⟨q, List.mem_cons_of_mem _ hq, h1, h2⟩
   obtain ⟨kvs', hkeys, hall, hrel, hfwd⟩ := this
-  exact ⟨kvs', Eval.EHashmapMap _ _ hm hf hkeys (fun p hp => (hall p hp).1)
+  exact ⟨kvs', Eval.hashmapMap_intro hm hf hkeys (fun p hp => (hall p hp).1)
     (fun p hp => (hall p hp).2), hrel, hfwd⟩
 
 /-- A sort whose every key exists and is comparable with every other has a value, a permutation of
@@ -144,7 +144,7 @@ theorem exists_listSortOn {td : TypeDecls} {env : Env} {e f : Expression} {vs : 
     (hcall : ∀ u ∈ vs, ArgsHaveType td ps [u] ∧
       ∃ k, Yields td (Env.extend ⟨cb, cg⟩ ps [u]) body k ∧ K k)
     (hcmp : ∀ k k', K k → K k' → (Value.cmp? k k').isSome) :
-    ∃ vs', Yields td env (.listSortOn e f) (.list vs') ∧ vs'.Perm vs := by
+    ∃ vs', Yields td env (.prim (.builtin .listSortOn) [] [e, f]) (.list vs') ∧ vs'.Perm vs := by
   have : ∃ ks : List Value, vs.length = ks.length ∧
       (∀ p ∈ vs.zip ks, ArgsHaveType td ps [p.1] ∧
         Eval td (Env.extend ⟨cb, cg⟩ ps [p.1]) body p.2) ∧ ∀ k ∈ ks, K k := by
@@ -164,7 +164,7 @@ theorem exists_listSortOn {td : TypeDecls} {env : Env} {e f : Expression} {vs : 
         · exact hK
         · exact hks k' hk'
   obtain ⟨ks, hlen, hall, hks⟩ := this
-  refine ⟨_, Eval.EListSortOn _ _ he hf hlen (fun p hp => (hall p hp).1)
+  refine ⟨_, Eval.listSortOn_intro he hf hlen (fun p hp => (hall p hp).1)
     (fun p hp => (hall p hp).2) (fun k hk k' hk' => hcmp k k' (hks k hk) (hks k' hk')), ?_⟩
   have := (Value.sortByKey_perm (vks := vs.zip ks)).map Prod.fst
   rwa [List.map_fst_zip (by omega)] at this
@@ -189,8 +189,10 @@ theorem exists_listFindIndex_first {td : TypeDecls} {env : Env} {e f : Expressio
     (hcall : ∀ u ∈ vs, ArgsHaveType td ps [u] ∧
       Yields td (Env.extend ⟨cb, cg⟩ ps [u]) body (.bool (p u))) :
     (∃ pre w post, vs = pre ++ w :: post ∧ (∀ u ∈ pre, p u = false) ∧ p w = true ∧
-      Yields td env (.listFindIndex e f) (.option (some (.int (pre.length : Int))))) ∨
-    ((∀ u ∈ vs, p u = false) ∧ Yields td env (.listFindIndex e f) (.option none)) := by
+      Yields td env (.prim (.builtin .listFindIndex) [] [e, f])
+        (.option (some (.int (pre.length : Int))))) ∨
+    ((∀ u ∈ vs, p u = false) ∧
+      Yields td env (.prim (.builtin .listFindIndex) [] [e, f]) (.option none)) := by
   rcases first_or_none p vs with ⟨pre, w, post, rfl, hpre, hw⟩ | hall
   · refine .inl ⟨pre, w, post, rfl, hpre, hw, listFindIndex_found he hf ?_ ?_ ?_⟩
     · intro u hu
@@ -209,7 +211,7 @@ theorem exists_listMap {td : TypeDecls} {env : Env} {e f : Expression} {vs : Lis
     (he : Yields td env e (.list vs)) (hf : Yields td env f (.closure cb cg ps body))
     (hcall : ∀ u ∈ vs, ArgsHaveType td ps [u] ∧
       ∃ w, Yields td (Env.extend ⟨cb, cg⟩ ps [u]) body w ∧ Q w) :
-    ∃ vs', Yields td env (.listMap e f) (.list vs') ∧ ∀ w ∈ vs', Q w := by
+    ∃ vs', Yields td env (.prim (.builtin .listMap) [] [e, f]) (.list vs') ∧ ∀ w ∈ vs', Q w := by
   have : ∃ vs' : List Value, vs.length = vs'.length ∧
       (∀ p ∈ vs.zip vs', ArgsHaveType td ps [p.1] ∧
         Yields td (Env.extend ⟨cb, cg⟩ ps [p.1]) body p.2) ∧ ∀ w ∈ vs', Q w := by
@@ -252,7 +254,7 @@ theorem exists_hashmapMap_R {td : TypeDecls} {env : Env} {m f : Expression} {kvs
       ∃ w, Yields td (Env.extend ⟨cb, cg⟩ ps [p.1, p.2]) body w ∧ Q p w)
     (hR : ∀ kvs', (∀ q ∈ kvs', ∃ p ∈ kvs, q.1 = p.1 ∧ Q p q.2) →
       (∀ p ∈ kvs, ∃ q ∈ kvs', q.1 = p.1 ∧ Q p q.2) → R (.hashmap kvs')) :
-    ∃ v, Yields td env (.hashmapMap m f) v ∧ R v :=
+    ∃ v, Yields td env (.prim (.builtin .hashmapMap) [] [m, f]) v ∧ R v :=
   let ⟨kvs', h, hq, hp⟩ := exists_hashmapMap_rel Q hm hf hcall
   ⟨_, h, hR kvs' hq hp⟩
 
@@ -264,7 +266,7 @@ theorem exists_listSortOn_R {td : TypeDecls} {env : Env} {e f : Expression} {vs 
       ∃ k, Yields td (Env.extend ⟨cb, cg⟩ ps [u]) body k ∧ K k)
     (hcmp : ∀ k k', K k → K k' → (Value.cmp? k k').isSome)
     (hR : ∀ vs', vs'.Perm vs → R (.list vs')) :
-    ∃ v, Yields td env (.listSortOn e f) v ∧ R v :=
+    ∃ v, Yields td env (.prim (.builtin .listSortOn) [] [e, f]) v ∧ R v :=
   let ⟨vs', h, hp⟩ := exists_listSortOn K he hf hcall hcmp
   ⟨_, h, hR vs' hp⟩
 
@@ -275,7 +277,7 @@ theorem exists_listMap_R {td : TypeDecls} {env : Env} {e f : Expression} {vs : L
     (hcall : ∀ u ∈ vs, ArgsHaveType td ps [u] ∧
       ∃ w, Yields td (Env.extend ⟨cb, cg⟩ ps [u]) body w ∧ Q w)
     (hR : ∀ vs', (∀ w ∈ vs', Q w) → R (.list vs')) :
-    ∃ v, Yields td env (.listMap e f) v ∧ R v :=
+    ∃ v, Yields td env (.prim (.builtin .listMap) [] [e, f]) v ∧ R v :=
   let ⟨vs', h, hq⟩ := exists_listMap Q he hf hcall
   ⟨_, h, hR vs' hq⟩
 
@@ -288,7 +290,7 @@ theorem exists_listMap_rel_R {td : TypeDecls} {env : Env} {e f : Expression} {vs
     (hcall : ∀ u ∈ vs, ArgsHaveType td ps [u] ∧
       ∃ w, Yields td (Env.extend ⟨cb, cg⟩ ps [u]) body w ∧ Q u w)
     (hR : ∀ vs', (∀ u ∈ vs, ∃ w ∈ vs', Q u w) → (∀ w ∈ vs', ∃ u ∈ vs, Q u w) → R (.list vs')) :
-    ∃ v, Yields td env (.listMap e f) v ∧ R v := by
+    ∃ v, Yields td env (.prim (.builtin .listMap) [] [e, f]) v ∧ R v := by
   have : ∃ vs' : List Value, vs.length = vs'.length ∧
       (∀ p ∈ vs.zip vs', ArgsHaveType td ps [p.1] ∧
         Yields td (Env.extend ⟨cb, cg⟩ ps [p.1]) body p.2) ∧
@@ -1078,8 +1080,9 @@ theorem assignCommitsToRepositoryHistories.apply_exists_covers {td : TypeDecls} 
         .intLit) hidx) ?_
     -- The repository's name: its path's last component, or the path itself.
     have hname : ∀ env : Env, env.lookup "repoPath" = some (.string p) →
-        Eval.Yields td env (.optionMatch (.filePathFileName (.varRef "repoPath"))
-          (.varRef "repoPath") "n" (.varRef "n")) (.string (p.posixFileName.getD p)) := by
+        Eval.Yields td env
+          (.optionMatch (.prim (.builtin .filePathFileName) [] [.varRef "repoPath"])
+            (.varRef "repoPath") "n" (.varRef "n")) (.string (p.posixFileName.getD p)) := by
       intro env henv
       cases hfn : p.posixFileName with
       | none =>

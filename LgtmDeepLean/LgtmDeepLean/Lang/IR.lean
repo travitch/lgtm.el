@@ -29,8 +29,7 @@ declare and nothing for `TypeDecls` to resolve, and two tuple types are the same
 same types in the same order.
 
 Unlike `list` it is heterogeneous and its length is part of its type, which is what makes it the type
-of *one binding* of a hashmap: `tuple [kt, vt]` is what `Expression.hashmapToList` produces a list
-of. -/
+of *one binding* of a hashmap: `tuple [kt, vt]` is what `Map.toList` produces a list of. -/
   | tuple : List Ty → Ty
   /-- A function from the types of its parameters to the type of its result. -/
   | fn : List Ty → Ty → Ty
@@ -149,6 +148,41 @@ public def Ty.render (t : Ty) : String :=
 public instance : ToString Ty :=
   ⟨Ty.render⟩
 
+/-- A standard-library operation of the language, called through `Expression.prim`.  Its name,
+signature and documentation are `Builtin.sig` (Lang/Prim/Scheme.lean), its semantics `Builtin.spec`
+(Lang/Prim.lean) and its elisp `Builtin.elisp` (Extract/Stdlib.lean). -/
+public inductive Builtin where
+  | listReverse
+  | listLength
+  | listMap
+  | listSortBy
+  | listFilter
+  | listFlatMap
+  | listFindIndex
+  | listSortOn
+  | listFoldl
+  | listIndex
+  | arrayIndex
+  | arrayToList
+  | arrayFromList
+  | hashmapEmpty
+  | hashmapPut
+  | hashmapGet
+  | hashmapMap
+  | hashmapToList
+  | stringLength
+  | filePathFileName
+  | intMin
+  | intMax
+  deriving DecidableEq, Repr
+
+/-- Which primitive an `Expression.prim` calls: a builtin, or an extern by name. -/
+public inductive PrimRef where
+  | builtin : Builtin → PrimRef
+  /-- Resolves to nothing yet, so a `prim` of one is ill typed and stuck. -/
+  | extern : String → PrimRef
+  deriving DecidableEq, Repr
+
 public inductive Expression where
   /-- A function, annotated with the name and type of each of its parameters. -/
   | lam : List (String × Ty) → Expression → Expression
@@ -220,17 +254,6 @@ forms differ on. -/
   | let_ : String → Expression → Expression → Expression
   /-- A variable reference. -/
   | varRef : String → Expression
-  /-- Return the length of the given string.
-
-  > String.length : string → int
-  -/
-  | stringLength : Expression → Expression
-  /-- The final component of a POSIX path held in a string: what follows its last `/` (all of it if
-  there is none), or nothing where that is empty, `.` or `..`.  See `String.posixFileName`.
-
-  > FilePath.fileName : string → option string
-  -/
-  | filePathFileName : Expression → Expression
   /-- Create a new instance of the struct with the given name, binding each
     field to the given values. All fields must be initialized. -/
   | structNew : String → List (FieldName × Expression) → Expression
@@ -252,10 +275,6 @@ Example: match c with | Red => 0 | Rgb(r, g, b) => r -/
   | intLit : Int → Expression
   | plus : Expression → Expression → Expression
   | minus : Expression → Expression → Expression
-  /-- Return the minimum of two integer inputs -/
-  | min : Expression → Expression → Expression
-  /-- Return the maximum of two integer inputs -/
-  | max : Expression → Expression → Expression
   | stringLit : String → Expression
   /-- The empty option value with its type to aid type checking. -/
   | optionNone : Ty → Expression
@@ -307,96 +326,6 @@ both cases and nothing can be missing. -/
   5. The expression to evaluate with those two names bound, for the non-empty list case
   -/
   | listMatch : Expression → Expression → String → String → Expression → Expression
-  /-- Index into the given list with an integer index.
-
-  > lst[idx]
-
-  Returns none if the index is out of range and returns some(elt) otherwise. -/
-  | listIndex : Expression → Expression → Expression
-  /-- Filter the list by a predicate.
-
-  > filter (lst : list α) (p : α → bool)
-  -/
-  | listFilter : Expression → Expression → Expression
-  /-- Map a function over lists.
-
-For a list `l` of type `list a`, and a function `f` of type `(a) -> b`, `map l f` produces a `list b`.
--/
-  | listMap : Expression → Expression → Expression
-  /-- Map a function over lists to produce lists to concatenate.
-
-  > flatMap (l : list a) (f : a → list b) : list b
-  -/
-  | listFlatMap : Expression → Expression → Expression
-  /-- Calculate the length of the given list. -/
-  | listLength : Expression → Expression
-  /-- Find the index of the first element of the given list that matches the predicate.
-
-  > findIndex : list α → (a → bool) → option int
-  -/
-  | listFindIndex : Expression → Expression → Expression
-  | listReverse : Expression → Expression
-  /-- Sort the given list, applying the given function to project out the sort key.
-
-> sortOn lst (fun (item : ty) item.foo)
-
-The first argument must be a list.
-The projection function in the second argument takes a single argument of the same type as the elements of the list.  The return
-type of the projection function must be comparable with the DSL less than operation. -/
-  | listSortOn : Expression → Expression → Expression
-  /-- Sort the given list, applying the given function to compare two elements
-
-> sortBy lst (fun (item1 : ty) (item2 : ty) => item1 <= item2)
-
-The first argument must be a list.
-The second argument is a function that compares two elements and returns a boolean if
-the first is less than or equal to the second.
-
-`listSortOn`'s other half: a key is read off one element and the ordering is the key type's own, where
-a comparison is handed two and answers for the pair itself.  So this sort asks nothing of any type — `Ty.orderable` is what a key must satisfy and a `bool` is a `bool` — which is what lets
-a list of structs be sorted by something no ordering reaches. -/
-  | listSortBy : Expression → Expression → Expression
-  /-- Fold the given list from the left, threading an accumulator through the step function.
-
-> foldl (lst : list α) (init : β) (f : (β, α) → β) : β
-
-The step takes the accumulator first and the element second. -/
-  | listFoldl : Expression → Expression → Expression → Expression
-  /-- Index into the given array with an integer index.
-
-  > arr[idx]
-
-  Returns none if the index is out of range and returns some(elt) otherwise. -/
-  | arrayIndex : Expression → Expression → Expression
-  /-- The elements of an array, in order, as a list.
-
-  > Array.toList : array α → list α
-  -/
-  | arrayToList : Expression → Expression
-  /-- The array holding the elements of a list, in order.
-
-  > Array.fromList : list α → array α
-  -/
-  | arrayFromList : Expression → Expression
-  | hashmapEmpty : Ty → Ty → Expression
-  /-- Augment the given hashmap `m` with a binding of `k` to `v`
-
-> hashmapPut m k v
-
-Creates a new hashmap with the new binding, discarding any previous binding for `k`. -/
-  | hashmapPut : Expression → Expression → Expression → Expression
-  /-- Get the value bound to `k` in `m`, if any.  Returns an `option v`.
-
-> hashampGet m k
--/
-  | hashmapGet : Expression → Expression → Expression
-  /-- Map a function over a hashmap to produce a new hashmap.
-
-Given a hashmap of type hashmap(k, v1), the mapping function is of type fun(k, v1) -> v2,
-producing a hashmap of type hashmap(k, v2). -/
-  | hashmapMap : Expression → Expression → Expression
-  /-- Convert a hashmap to a list of pairs. -/
-  | hashmapToList : Expression → Expression
   /-- Create a new tuple with the given elements.
 
 > tupleNew [$expression1, $expression2, ...]
@@ -442,6 +371,12 @@ having any type is for here.
 The `String` says why the branch cannot be reached and goes nowhere: nothing reads it, since nothing
 reaches it. -/
   | unreachable : Ty → String → Expression
+  /-- A call of a primitive: the type arguments for the type variables of its scheme that no operand
+fixes (empty for most), and the operands, evaluated left to right before the primitive runs.
+
+Every strict operation of the standard library is one of these rather than a form of its own, so
+each pass handles them once, generically, through the primitive's spec. -/
+  | prim : PrimRef → List Ty → List Expression → Expression
 
 public structure FuncDecl where
   docstring : String

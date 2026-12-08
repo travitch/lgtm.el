@@ -10,3 +10,4 @@ public import LgtmDeepLean.Extract.Options
 public import LgtmDeepLean.Extract.Program
 public import LgtmDeepLean.Extract.Repr
 public import LgtmDeepLean.Extract.SExpr
+public import LgtmDeepLean.Extract.Stdlib

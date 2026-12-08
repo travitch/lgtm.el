@@ -1,6 +1,7 @@
 module
 
 import LgtmDeepLean.Lang.Eval
+import LgtmDeepLean.Lang.Eval.Builtins
 import LgtmDeepLean.Lang.Syntax
 meta import LgtmDeepLean.Lang.Eval
 meta import LgtmDeepLean.Lang.Syntax
@@ -89,13 +90,13 @@ private theorem hasType_intList {is : List Int} :
     Value.HasType td (.list (is.map .int)) (.list .int) :=
   .list (by simp)
 
--- `EListReverse` runs on the list `ECons` has just built, so the element pushed on the front comes
+-- The reversal runs on the list `ECons` has just built, so the element pushed on the front comes
 -- back last.
 example :
     FuncDecl.Apply revCons {} [] [.int 1, .list [.int 2, .int 3]]
       (.list [.int 3, .int 2, .int 1]) :=
   .EApply _ (.cons "x" (.int 1) (.cons "xs" (hasType_intList (is := [2, 3])) .nil))
-    (.EListReverse (vs := [.int 1, .int 2, .int 3]) _
+    (Eval.listReverse_intro (vs := [.int 1, .int 2, .int 3])
       (.ECons _ _ (.EVarRef "x" rfl) (.EVarRef "xs" rfl)))
 
 -- Reversing preserves the element type, so soundness gives the declared result type back with no
@@ -114,30 +115,28 @@ example : ¬({ revCons with body := [lgtm| List.reverse(x)] } : FuncDecl).WellTy
 
 /-- Reversing twice is the identity.
 
-Inverting the two `EListReverse` steps down to the `EVarRef` that read `xs` leaves exactly
+Inverting the two reversals down to the `EVarRef` that read `xs` leaves exactly
 `List.reverse_reverse`, so this is a property of the program proved from the evaluator rather than
 from any one input. -/
 private theorem reverseTwice.eq_self {vs : List Value} {res : Value}
     (h : FuncDecl.Apply reverseTwice {} [] [.list vs] res) : res = .list vs := by
   obtain ⟨-, -, hbody⟩ := h
-  cases hbody with
-  | EListReverse _ h₁ =>
-    cases h₁ with
-    | EListReverse _ h₂ =>
-      cases h₂ with
-      | EVarRef _
-        hlx =>
-        simp [reverseTwice, FuncDecl.callEnv, Env.extend, Globals.env, Env.lookup] at hlx
-        grind
+  obtain ⟨vs₁, h₁, rfl⟩ := Eval.listReverse_inv hbody
+  obtain ⟨vs₂, h₂, hv⟩ := Eval.listReverse_inv h₁
+  cases h₂ with
+  | EVarRef _
+    hlx =>
+    simp [reverseTwice, FuncDecl.callEnv, Env.extend, Globals.env, Env.lookup] at hlx
+    grind
 
 /-- The length of `xs` with `x` on the front. -/
 @[lgtm] private def lengthCons as"length-cons"(x : int)(xs : list int) : int := List.length(x :: xs)
 
--- `EListLength` counts the list `ECons` has just built, so the element pushed on the front is
+-- The length counts the list `ECons` has just built, so the element pushed on the front is
 -- counted along with the ones that were already there.
 example : FuncDecl.Apply lengthCons {} [] [.int 1, .list [.int 2, .int 3]] (.int 3) :=
   .EApply _ (.cons "x" (.int 1) (.cons "xs" (hasType_intList (is := [2, 3])) .nil))
-    (.EListLength (vs := [.int 1, .int 2, .int 3]) _
+    (Eval.listLength_intro (vs := [.int 1, .int 2, .int 3])
       (.ECons _ _ (.EVarRef "x" rfl) (.EVarRef "xs" rfl)))
 
 -- A length is an `int` whatever the list held, so soundness gives the declared result type back
@@ -160,40 +159,38 @@ example : ¬({ lengthCons with resultType := [lgtm_ty| list int] } : FuncDecl).W
 
 /-- Reversing a list does not change its length.
 
-Inverting the `EListLength` step and the `EListReverse` under it down to the `EVarRef` that read
-`xs` leaves exactly `List.length_reverse`, so this is a property of the program proved from the
-evaluator rather than from any one input — the same shape as `reverseTwice.eq_self`, over the two
-list forms composed instead of one twice. -/
+Inverting the length and the reversal under it down to the `EVarRef` that read `xs` leaves exactly
+`List.length_reverse`, so this is a property of the program proved from the evaluator rather than
+from any one input — the same shape as `reverseTwice.eq_self`, over the two list operations
+composed instead of one twice. -/
 private theorem lengthOfReverse.eq_length {vs : List Value} {res : Value}
     (h : FuncDecl.Apply lengthOfReverse {} [] [.list vs] res) : res = .int vs.length := by
   obtain ⟨-, -, hbody⟩ := h
-  cases hbody with
-  | EListLength _ h₁ =>
-    cases h₁ with
-    | EListReverse _ h₂ =>
-      cases h₂ with
-      | EVarRef _
-        hlx =>
-        simp [lengthOfReverse, FuncDecl.callEnv, Env.extend, Globals.env, Env.lookup] at hlx
-        grind
+  obtain ⟨vs₁, h₁, rfl⟩ := Eval.listLength_inv hbody
+  obtain ⟨vs₂, h₂, hv⟩ := Eval.listReverse_inv h₁
+  cases h₂ with
+  | EVarRef _
+    hlx =>
+    simp [lengthOfReverse, FuncDecl.callEnv, Env.extend, Globals.env, Env.lookup] at hlx
+    grind
 
 /-! A mapping over a list is a call per element: the element is the one argument, `ArgsHaveType` is
 what holds it to the closure's parameter, and the body is evaluated in the environment the closure
 captured rather than in the one the mapping was written in.
 
-`EHashmapMap` with the key taken away — one argument where that has two, and the lengths agreeing
+`Eval.hashmapMap_intro` with the key taken away — one argument where that has two, and the lengths agreeing
 where that has the keys agreeing.  What can go wrong is what a call can: a second operand that is not
 a function at all, and a function the element does not fit. -/
 
 -- An empty list maps to an empty list: there is no element for the function to be applied to, so
 -- both premises over the elements are vacuous and the function is never entered.
 example : Eval {} ∅ [lgtm| List.map([: int], fun (x : int) => x + 1)] (.list []) :=
-  .EListMap (vs' := []) _ _ (.ENil _) (.ELam _ _) rfl (by simp) (by simp)
+  Eval.listMap_intro (vs' := []) (.ENil _) (.ELam _ _) rfl (by simp) (by simp)
 
 -- One element is one call, and what it produced takes that element's place: the result is as long as
 -- the list it came from, which is the whole of what a mapping says about the shape of either.
 example : Eval {} ∅ [lgtm| List.map([1 : int], fun (x : int) => x + 1)] (.list [.int 2]) :=
-  .EListMap (vs' := [.int 2]) _ _ (.ECons _ _ (.EIntLit 1) (.ENil _)) (.ELam _ _) rfl
+  Eval.listMap_intro (vs' := [.int 2]) (.ECons _ _ (.EIntLit 1) (.ENil _)) (.ELam _ _) rfl
     (by rintro p hp
         simp at hp
         obtain ⟨rfl, rfl⟩ := hp
@@ -207,7 +204,7 @@ example : Eval {} ∅ [lgtm| List.map([1 : int], fun (x : int) => x + 1)] (.list
 -- nothing in the list it was given had — which is the one thing a list's mapping does that a
 -- hashmap's cannot do to its keys.
 example : Eval {} ∅ [lgtm| List.map([1 : int], fun (x : int) => "a")] (.list [.string "a"]) :=
-  .EListMap (vs' := [.string "a"]) _ _ (.ECons _ _ (.EIntLit 1) (.ENil _)) (.ELam _ _) rfl
+  Eval.listMap_intro (vs' := [.string "a"]) (.ECons _ _ (.EIntLit 1) (.ENil _)) (.ELam _ _) rfl
     (by rintro p hp
         simp at hp
         obtain ⟨rfl, rfl⟩ := hp
@@ -221,8 +218,8 @@ example : Eval {} ∅ [lgtm| List.map([1 : int], fun (x : int) => "a")] (.list [
 -- can go wrong here and is exactly what typing rules out.
 example (v : Value) : ¬Eval {} ∅ [lgtm| List.map([ : int], 1)] v := by
   intro h
-  cases h with
-  | EListMap _ _ _ hf _ _ _ => cases hf
+  obtain ⟨_, _, _, _, _, _, _, hf, _⟩ := Eval.listMap_inv h
+  cases hf
 
 /-- Every element of `xs` with one added to it: the shortest declaration the form is in, and the one
 place a list is read element by element rather than whole. -/
@@ -235,7 +232,7 @@ place a list is read element by element rather than whole. -/
 -- parameter of the `fun` in front of `xs` — the same way a call into a closure runs it.
 example : FuncDecl.Apply bumpAll {} [] [.list [.int 1, .int 2]] (.list [.int 2, .int 3]) :=
   .EApply _ (.cons "xs" (hasType_intList (is := [1, 2])) .nil)
-    (.EListMap (vs' := [.int 2, .int 3]) _ _ (.EVarRef "xs" rfl) (.ELam _ _) rfl
+    (Eval.listMap_intro (vs' := [.int 2, .int 3]) (.EVarRef "xs" rfl) (.ELam _ _) rfl
       (by
         rintro p hp
         simp at hp
@@ -251,13 +248,13 @@ example : FuncDecl.Apply bumpAll {} [] [.list [.int 1, .int 2]] (.list [.int 2, 
 -- the function to.
 example : FuncDecl.Apply bumpAll {} [] [.list []] (.list []) :=
   .EApply _ (.cons "xs" (hasType_intList (is := [])) .nil)
-    (.EListMap (vs' := []) _ _ (.EVarRef "xs" rfl) (.ELam _ _) rfl (by simp) (by simp))
+    (Eval.listMap_intro (vs' := []) (.EVarRef "xs" rfl) (.ELam _ _) rfl (by simp) (by simp))
 
 -- Soundness covers the form: the declared list type comes back whatever the list held, with the
 -- element type read off the function's body rather than carried through from the argument.
 example (vs : List Value) (v : Value) (h : FuncDecl.Apply bumpAll {} [] [.list vs] v) :
     v.HasType {} (.list .int) :=
-  h.hasType Globals.wellTyped_nil (by simp [bumpAll])
+  h.hasType Globals.wellTyped_nil (by simp [bumpAll, List.lookup])
 
 -- A function the element does not fit is the other thing that can go wrong: the element is the one
 -- argument, so `ArgsHaveType` turns down a function expecting a `string` exactly as a call with the
@@ -265,9 +262,8 @@ example (vs : List Value) (v : Value) (h : FuncDecl.Apply bumpAll {} [] [.list v
 example (v : Value) :
     ¬ Eval {} ⟨[("xs", .list [.int 1])], []⟩ [lgtm| List.map(xs, fun (x : string) => x)] v := by
   intro h
-  cases h with
-  | @EListMap _ _ _ _ _ _ vs' _ _ hl hf hlen hat _ =>
-      cases hl with
+  obtain ⟨_, vs', _, _, _, _, hl, hf, hlen, hat⟩ := Eval.listMap_inv_args h
+  · cases hl with
       | EVarRef _ hlx =>
           cases hf with
           | ELam _ _ =>
@@ -296,19 +292,19 @@ private theorem bumpAll.length_of_eval {vs vs' : List Value}
     (h : Eval {} ⟨[("xs", .list vs)], []⟩
       [lgtm| List.map(xs, fun (x : int) => x + 1)] (.list vs')) :
     vs.length = vs'.length := by
-  cases h with
-  | EListMap _ _ hl _ hlen _ _ =>
-      cases hl with
-      | EVarRef _ hlx =>
-          simp [Env.lookup, List.lookup] at hlx
-          subst hlx
-          exact hlen
+  obtain ⟨_, _, _, _, _, _, hl, _, hlen, _, hv⟩ := Eval.listMap_inv h
+  cases hl with
+  | EVarRef _ hlx =>
+      simp [Env.lookup, List.lookup] at hlx
+      subst hlx
+      rw [Value.list.inj hv]
+      exact hlen
 
 /-! A flat mapping over a list is the same call again, and the results run together: each call
 produces a list, and `List.flatten` puts those lists one after another in the order the elements were
 in.
 
-`EListMap` with a `List (List Value)` where that has a `List Value`, which is the whole of the
+`Eval.listMap_intro` with a `List (List Value)` where that has a `List Value`, which is the whole of the
 difference.  The lengths that agree are still the operand's and the calls' — one list produced per
 element — so what the form does *not* guarantee is how long its result is, and that is what these
 examples are for.  What can go wrong is what a mapping's calls can: a second operand that is not a
@@ -317,14 +313,14 @@ function, and a function the element does not fit. -/
 -- An empty list flat maps to an empty list: there is no element for the function to be applied to,
 -- so both premises over the elements are vacuous and the function is never entered.
 example : Eval {} ∅ [lgtm| List.flatMap([: int], fun (x : int) => [x, x : int])] (.list []) :=
-  .EListFlatMap (vss := []) _ _ (.ENil _) (.ELam _ _) rfl (by simp) (by simp)
+  Eval.listFlatMap_intro (vss := []) (.ENil _) (.ELam _ _) rfl (by simp) (by simp)
 
 -- One element is one call, and the list that call produced takes that element's place: two elements
 -- out of one is the thing no mapping can do, since a mapping's result is as long as its operand.
 example :
     Eval {} ∅ [lgtm| List.flatMap([1 : int], fun (x : int) => [x, x : int])]
       (.list [.int 1, .int 1]) :=
-  .EListFlatMap (vss := [[.int 1, .int 1]]) _ _ (.ECons _ _ (.EIntLit 1) (.ENil _)) (.ELam _ _) rfl
+  Eval.listFlatMap_intro (vss := [[.int 1, .int 1]]) (.ECons _ _ (.EIntLit 1) (.ENil _)) (.ELam _ _) rfl
     (by rintro p hp
         simp at hp
         obtain ⟨rfl, rfl⟩ := hp
@@ -337,7 +333,7 @@ example :
 -- And the other direction: a call returning the empty list drops the element it was given, so a
 -- non-empty list flat maps to an empty one.
 example : Eval {} ∅ [lgtm| List.flatMap([1 : int], fun (x : int) => [: int])] (.list []) :=
-  .EListFlatMap (vss := [[]]) _ _ (.ECons _ _ (.EIntLit 1) (.ENil _)) (.ELam _ _) rfl
+  Eval.listFlatMap_intro (vss := [[]]) (.ECons _ _ (.EIntLit 1) (.ENil _)) (.ELam _ _) rfl
     (by rintro p hp
         simp at hp
         obtain ⟨rfl, rfl⟩ := hp
@@ -350,8 +346,8 @@ example : Eval {} ∅ [lgtm| List.flatMap([1 : int], fun (x : int) => [: int])] 
 -- A second operand that is not a function leaves this stuck, exactly as it leaves a mapping stuck.
 example (v : Value) : ¬Eval {} ∅ [lgtm| List.flatMap([ : int], 1)] v := by
   intro h
-  cases h with
-  | EListFlatMap _ _ _ hf _ _ _ => cases hf
+  obtain ⟨_, _, _, _, _, _, _, hf, _⟩ := Eval.listFlatMap_inv h
+  cases hf
 
 /-- Every element of `xs` twice over: the shortest declaration the form is in, and the one place a
 list comes back longer than it went in. -/
@@ -366,7 +362,7 @@ example :
     FuncDecl.Apply dupAll {} [] [.list [.int 1, .int 2]]
       (.list [.int 1, .int 1, .int 2, .int 2]) :=
   .EApply _ (.cons "xs" (hasType_intList (is := [1, 2])) .nil)
-    (.EListFlatMap (vss := [[.int 1, .int 1], [.int 2, .int 2]]) _ _ (.EVarRef "xs" rfl)
+    (Eval.listFlatMap_intro (vss := [[.int 1, .int 1], [.int 2, .int 2]]) (.EVarRef "xs" rfl)
       (.ELam _ _) rfl
       (by
         rintro p hp
@@ -382,7 +378,7 @@ example :
 -- element type read out of what the function returns rather than off the function's result whole.
 example (vs : List Value) (v : Value) (h : FuncDecl.Apply dupAll {} [] [.list vs] v) :
     v.HasType {} (.list .int) :=
-  h.hasType Globals.wellTyped_nil (by simp [dupAll])
+  h.hasType Globals.wellTyped_nil (by simp [dupAll, List.lookup])
 
 /-- What a flat mapping means, for every list rather than for one: this one doubles, so the list it
 produces is twice as long as the list it was given.
@@ -395,31 +391,31 @@ private theorem dupAll.length_of_eval {vs vs' : List Value}
     (h : Eval {} ⟨[("xs", .list vs)], []⟩
       [lgtm| List.flatMap(xs, fun (x : int) => [x, x : int])] (.list vs')) :
     vs'.length = 2 * vs.length := by
-  cases h with
-  | @EListFlatMap _ _ _ _ _ _ vss _ _ hl hf hlen _ hev =>
-      cases hl with
-      | EVarRef _ hlx =>
-          cases hf with
-          | ELam _ _ =>
-              simp [Env.lookup, List.lookup] at hlx
-              subst hlx
-              -- Every call produced a two-element list, which is what the body being a two-element
-              -- literal is read off: inverting its evaluation is what pins the length down, and it
-              -- needs the closure's body in hand rather than the opaque one the rule mentions.
-              have hws : ∀ p ∈ vs.zip vss, p.2.length = 2 := by
-                rintro ⟨w, ws⟩ hp
-                cases hev (w, ws) hp with
-                | ECons _ _ _ htl =>
-                    cases htl with
-                    | ECons _ _ _ htl' =>
-                        cases htl' with
-                        | ENil _ => rfl
-              -- The lengths are two apiece over as many calls as there were elements, so the sum
-              -- the flattening's length comes to is what the list's own length doubles to.
-              rw [List.length_flatten, ← List.map_snd_zip (Nat.le_of_eq hlen.symm), List.map_map]
-              simp only [Function.comp_def]
-              rw [List.map_congr_left hws]
-              simp [List.map_const', List.sum_replicate_nat, List.length_zip, hlen, Nat.mul_comm]
+  obtain ⟨_, vss, _, _, _, _, hl, hf, hlen, hev, hv⟩ := Eval.listFlatMap_inv h
+  obtain rfl := Value.list.inj hv
+  cases hl with
+  | EVarRef _ hlx =>
+      cases hf with
+      | ELam _ _ =>
+          simp [Env.lookup, List.lookup] at hlx
+          subst hlx
+          -- Every call produced a two-element list, which is what the body being a two-element
+          -- literal is read off: inverting its evaluation is what pins the length down, and it
+          -- needs the closure's body in hand rather than the opaque one the rule mentions.
+          have hws : ∀ p ∈ vs.zip vss, p.2.length = 2 := by
+            rintro ⟨w, ws⟩ hp
+            cases hev (w, ws) hp with
+            | ECons _ _ _ htl =>
+                cases htl with
+                | ECons _ _ _ htl' =>
+                    cases htl' with
+                    | ENil _ => rfl
+          -- The lengths are two apiece over as many calls as there were elements, so the sum
+          -- the flattening's length comes to is what the list's own length doubles to.
+          rw [List.length_flatten, ← List.map_snd_zip (Nat.le_of_eq hlen.symm), List.map_map]
+          simp only [Function.comp_def]
+          rw [List.map_congr_left hws]
+          simp [List.map_const', List.sum_replicate_nat, List.length_zip, hlen, Nat.mul_comm]
 
 /-! A sort is a call per element too, and the same call a mapping makes: the element is the one
 argument, `ArgsHaveType` holds it to the closure's parameter, and the body runs in the environment
@@ -441,7 +437,7 @@ ordering has no answer about. -/
 example : Eval {} ∅ [lgtm| List.sortOn([ : int], fun (x : int) => x)] (.list []) := by
   have h : Eval {} ∅ [lgtm| List.sortOn([ : int], fun (x : int) => x)]
       (.list ((Value.sortByKey (([] : List Value).zip [])).map Prod.fst)) :=
-    .EListSortOn (ks := []) _ _ (.ENil _) (.ELam _ _) rfl (by simp) (by simp) (by simp)
+    Eval.listSortOn_intro (ks := []) (.ENil _) (.ELam _ _) rfl (by simp) (by simp) (by simp)
   simpa [Value.sortByKey] using h
 
 -- Projecting an element onto itself orders the list by its own elements, so one already in order
@@ -450,7 +446,7 @@ example :
     Eval {} ∅ [lgtm| List.sortOn([1, 2 : int], fun (x : int) => x)] (.list [.int 1, .int 2]) := by
   have h : Eval {} ∅ [lgtm| List.sortOn([1, 2 : int], fun (x : int) => x)]
       (.list ((Value.sortByKey ([Value.int 1, .int 2].zip [Value.int 1, .int 2])).map Prod.fst)) := by
-    refine .EListSortOn (ks := [.int 1, .int 2]) _ _
+    refine Eval.listSortOn_intro (ks := [.int 1, .int 2])
       (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))) (.ELam _ _) rfl ?_ ?_ ?_
     · rintro p hp
       simp at hp
@@ -472,7 +468,7 @@ example :
       (.list
         ((Value.sortByKey ([Value.int 1, .int 2].zip [Value.int (0 - 1), .int (0 - 2)])).map
           Prod.fst)) := by
-    refine .EListSortOn (ks := [.int (0 - 1), .int (0 - 2)]) _ _
+    refine Eval.listSortOn_intro (ks := [.int (0 - 1), .int (0 - 2)])
       (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))) (.ELam _ _) rfl ?_ ?_ ?_
     · rintro p hp
       simp at hp
@@ -494,7 +490,7 @@ example :
     Eval {} ∅ [lgtm| List.sortOn([2, 1 : int], fun (x : int) => 0)] (.list [.int 2, .int 1]) := by
   have h : Eval {} ∅ [lgtm| List.sortOn([2, 1 : int], fun (x : int) => 0)]
       (.list ((Value.sortByKey ([Value.int 2, .int 1].zip [Value.int 0, .int 0])).map Prod.fst)) := by
-    refine .EListSortOn (ks := [.int 0, .int 0]) _ _
+    refine Eval.listSortOn_intro (ks := [.int 0, .int 0])
       (.ECons _ _ (.EIntLit 2) (.ECons _ _ (.EIntLit 1) (.ENil _))) (.ELam _ _) rfl ?_ ?_ ?_
     · rintro p hp
       simp at hp
@@ -512,8 +508,8 @@ example :
 -- A second operand that is not a function leaves this stuck, exactly as it leaves a mapping stuck.
 example (v : Value) : ¬Eval {} ∅ [lgtm| List.sortOn([ : int], 1)] v := by
   intro h
-  cases h with
-  | EListSortOn _ _ _ hf _ _ _ _ => cases hf
+  obtain ⟨_, _, _, _, _, _, _, hf, _⟩ := Eval.listSortOn_inv h
+  cases hf
 
 -- A key the ordering has no answer about is the thing that can go wrong here and nowhere else: a
 -- `bool` is a value `Value.beq?` answers for and `Value.cmp?` does not, so a projection returning
@@ -521,27 +517,26 @@ example (v : Value) : ¬Eval {} ∅ [lgtm| List.sortOn([ : int], 1)] v := by
 -- rules out.
 example (v : Value) : ¬Eval {} ∅ [lgtm| List.sortOn([1 : int], fun (x : int) => true)] v := by
   intro h
-  cases h with
-  | @EListSortOn _ _ _ _ _ _ ks _ _ hl hf hlen _ hev hcmp =>
-      cases hl with
-      | ECons _ _ h₁ h₂ =>
-          cases h₁ with
-          | EIntLit _ =>
-          cases h₂ with
-          | ENil _ =>
-              cases hf with
-              | ELam _ _ =>
-                  obtain ⟨k, rfl⟩ : ∃ k, ks = [k] := by
-                    cases ks with
-                    | nil => simp at hlen
-                    | cons k rest =>
-                        cases rest with
-                        | nil => exact ⟨k, rfl⟩
-                        | cons _ _ => simp at hlen
-                  cases hev (.int 1, k) (by simp) with
-                  | EBoolLit _ =>
-                    simpa [Value.cmp?] using
-                      hcmp (.bool true) (by simp) (.bool true) (by simp)
+  obtain ⟨_, ks, _, _, _, _, hl, hf, hlen, hev, hcmp, -⟩ := Eval.listSortOn_inv_cmp h
+  cases hl with
+  | ECons _ _ h₁ h₂ =>
+      cases h₁ with
+      | EIntLit _ =>
+      cases h₂ with
+      | ENil _ =>
+          cases hf with
+          | ELam _ _ =>
+              obtain ⟨k, rfl⟩ : ∃ k, ks = [k] := by
+                cases ks with
+                | nil => simp at hlen
+                | cons k rest =>
+                    cases rest with
+                    | nil => exact ⟨k, rfl⟩
+                    | cons _ _ => simp at hlen
+              cases hev (.int 1, k) (by simp) with
+              | EBoolLit _ =>
+                simpa [Value.cmp?] using
+                  hcmp (.bool true) (by simp) (.bool true) (by simp)
 
 /-- `xs` largest first: the shortest declaration the form is in, and the one place a list is
 reordered by something read off its elements rather than by where they were. -/
@@ -560,7 +555,7 @@ example : FuncDecl.Apply sortDesc {} [] [.list [.int 1, .int 2]] (.list [.int 2,
           Prod.fst)) := by
     refine .EApply _ (.cons "xs" (hasType_intList (is := [1, 2])) .nil) ?_
     refine
-      .EListSortOn (ks := [.int (0 - 1), .int (0 - 2)]) _ _ (.EVarRef "xs" rfl) (.ELam _ _) rfl ?_
+      Eval.listSortOn_intro (ks := [.int (0 - 1), .int (0 - 2)]) (.EVarRef "xs" rfl) (.ELam _ _) rfl ?_
         ?_ ?_
     · rintro p hp
       simp at hp
@@ -579,7 +574,7 @@ example : FuncDecl.Apply sortDesc {} [] [.list [.int 1, .int 2]] (.list [.int 2,
 -- projection returns an `int` here too, so the declaration below is where the two part company.
 example (vs : List Value) (v : Value) (h : FuncDecl.Apply sortDesc {} [] [.list vs] v) :
     v.HasType {} (.list .int) :=
-  h.hasType Globals.wellTyped_nil (by simp [sortDesc])
+  h.hasType Globals.wellTyped_nil (by simp [sortDesc, List.lookup])
 
 /-- `sortDesc` with a `string` key, which is where a sort's two types part company: the key is what
 the order was decided by, and the elements come back at the type they went in at. -/
@@ -612,13 +607,13 @@ private theorem sortDesc.length_of_eval {vs vs' : List Value}
     (h : Eval {} ⟨[("xs", .list vs)], []⟩ [lgtm| List.sortOn(xs, fun (x : int) => 0 - x)]
       (.list vs')) :
     vs.length = vs'.length := by
-  cases h with
-  | @EListSortOn _ _ _ _ _ _ ks _ _ hl _ hlen _ _ _ =>
-      cases hl with
-      | EVarRef _ hlx =>
-          simp [Env.lookup, List.lookup] at hlx
-          subst hlx
-          simp [hlen]
+  obtain ⟨_, ks, _, _, _, _, hl, _, hlen, _, hv⟩ := Eval.listSortOn_inv h
+  obtain rfl := Value.list.inj hv
+  cases hl with
+  | EVarRef _ hlx =>
+      simp [Env.lookup, List.lookup] at hlx
+      subst hlx
+      simp [hlen]
 
 /-! A sort by a comparison is a call per *pair* of elements, which is the one thing no other rule
 does: a projection is handed one element and a comparison two.  What the calls produce is the answer
@@ -649,7 +644,7 @@ private def leValues (x y : Value) : Bool :=
 example : Eval {} ∅ [lgtm| List.sortBy([ : int], fun (a : int) (b : int) => a <= b)] (.list []) := by
   have h : Eval {} ∅ [lgtm| List.sortBy([ : int], fun (a : int) (b : int) => a <= b)]
       (.list (Value.sortWith leValues [])) :=
-    .EListSortBy (cmp := leValues) _ _ (.ENil _) (.ELam _ _) (by simp) (by simp)
+    Eval.listSortBy_intro (cmp := leValues) (.ENil _) (.ELam _ _) (by simp) (by simp)
   simpa [Value.sortWith] using h
 
 -- A comparison that is the elements' own ordering puts them in it, so a list out of order comes back
@@ -658,7 +653,7 @@ example : Eval {} ∅ [lgtm| List.sortBy([2, 1 : int], fun (a : int) (b : int) =
     (.list [.int 1, .int 2]) := by
   have h : Eval {} ∅ [lgtm| List.sortBy([2, 1 : int], fun (a : int) (b : int) => a <= b)]
       (.list (Value.sortWith leValues [.int 2, .int 1])) := by
-    refine .EListSortBy (cmp := leValues) _ _
+    refine Eval.listSortBy_intro (cmp := leValues)
       (.ECons _ _ (.EIntLit 2) (.ECons _ _ (.EIntLit 1) (.ENil _))) (.ELam _ _) ?_ ?_
     · rintro a ha b hb
       simp at ha hb
@@ -676,7 +671,7 @@ example : Eval {} ∅ [lgtm| List.sortBy([1, 2 : int], fun (a : int) (b : int) =
     (.list [.int 2, .int 1]) := by
   have h : Eval {} ∅ [lgtm| List.sortBy([1, 2 : int], fun (a : int) (b : int) => b <= a)]
       (.list (Value.sortWith (fun x y => leValues y x) [.int 1, .int 2])) := by
-    refine .EListSortBy (cmp := fun x y => leValues y x) _ _
+    refine Eval.listSortBy_intro (cmp := fun x y => leValues y x)
       (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))) (.ELam _ _) ?_ ?_
     · rintro a ha b hb
       simp at ha hb
@@ -694,7 +689,7 @@ example : Eval {} ∅ [lgtm| List.sortBy([2, 1 : int], fun (a : int) (b : int) =
     (.list [.int 2, .int 1]) := by
   have h : Eval {} ∅ [lgtm| List.sortBy([2, 1 : int], fun (a : int) (b : int) => true)]
       (.list (Value.sortWith (fun _ _ => true) [.int 2, .int 1])) := by
-    refine .EListSortBy (cmp := fun _ _ => true) _ _
+    refine Eval.listSortBy_intro (cmp := fun _ _ => true)
       (.ECons _ _ (.EIntLit 2) (.ECons _ _ (.EIntLit 1) (.ENil _))) (.ELam _ _) ?_ ?_
     · rintro a ha b hb
       simp at ha hb
@@ -709,8 +704,8 @@ example : Eval {} ∅ [lgtm| List.sortBy([2, 1 : int], fun (a : int) (b : int) =
 -- other sort stuck.
 example (v : Value) : ¬Eval {} ∅ [lgtm| List.sortBy([ : int], 1)] v := by
   intro h
-  cases h with
-  | EListSortBy _ _ _ hf _ _ => cases hf
+  obtain ⟨_, _, _, _, _, _, _, hf, _⟩ := Eval.listSortBy_inv_calls h
+  cases hf
 
 -- A comparison that does not answer with a `bool` is the thing that can go wrong here and nowhere
 -- else: `cmp` is a `Bool`-valued function, so there is none that agrees with a body evaluating to an
@@ -718,16 +713,15 @@ example (v : Value) : ¬Eval {} ∅ [lgtm| List.sortBy([ : int], 1)] v := by
 -- held to `bool` rules out.
 example (v : Value) : ¬Eval {} ∅ [lgtm| List.sortBy([1 : int], fun (a : int) (b : int) => 0)] v := by
   intro h
-  cases h with
-  | EListSortBy _ _ hl hf _ hev =>
-      cases hl with
-      | ECons _ _ h₁ h₂ =>
-          cases h₁ with
-          | EIntLit _ =>
-          cases h₂ with
-          | ENil _ =>
-              cases hf with
-              | ELam _ _ => cases hev (.int 1) (by simp) (.int 1) (by simp)
+  obtain ⟨_, _, _, _, _, _, hl, hf, hcall, _⟩ := Eval.listSortBy_inv_calls h
+  cases hl with
+  | ECons _ _ h₁ h₂ =>
+      cases h₁ with
+      | EIntLit _ =>
+      cases h₂ with
+      | ENil _ =>
+          cases hf with
+          | ELam _ _ => cases (hcall (.int 1) (by simp) (.int 1) (by simp)).2
 
 /-- `xs` largest first, by a comparison rather than by a key: the same reordering `sortDesc` performs,
 and the place the two forms can be read against each other. -/
@@ -743,7 +737,7 @@ example : FuncDecl.Apply sortDescBy {} [] [.list [.int 1, .int 2]] (.list [.int 
     FuncDecl.Apply sortDescBy {} [] [.list [.int 1, .int 2]]
       (.list (Value.sortWith (fun x y => leValues y x) [.int 1, .int 2])) := by
     refine .EApply _ (.cons "xs" (hasType_intList (is := [1, 2])) .nil) ?_
-    refine .EListSortBy (cmp := fun x y => leValues y x) _ _ (.EVarRef "xs" rfl) (.ELam _ _) ?_ ?_
+    refine Eval.listSortBy_intro (cmp := fun x y => leValues y x) (.EVarRef "xs" rfl) (.ELam _ _) ?_ ?_
     · rintro a ha b hb
       simp at ha hb
       rcases ha with rfl | rfl <;> rcases hb with rfl | rfl <;>
@@ -790,13 +784,12 @@ private theorem sortDescBy.length_of_eval {vs vs' : List Value}
     (h : Eval {} ⟨[("xs", .list vs)], []⟩
       [lgtm| List.sortBy(xs, fun (a : int) (b : int) => b <= a)] (.list vs')) :
     vs.length = vs'.length := by
-  cases h with
-  | EListSortBy _ _ hl _ _ _ =>
-      cases hl with
-      | EVarRef _ hlx =>
-          simp [Env.lookup, List.lookup] at hlx
-          subst hlx
-          simp
+  obtain ⟨_, _, hl, hv⟩ := Eval.listSortBy_inv h
+  cases hl with
+  | EVarRef _ hlx =>
+      simp [Env.lookup, List.lookup] at hlx
+      subst hlx
+      simp [Value.list.inj hv]
 
 /-! A search is a call per element as a mapping is, and the same call: the element is the one
 argument, `ArgsHaveType` holds it to the closure's parameter, and the body runs in the environment
@@ -816,14 +809,14 @@ that answers with something other than a `bool`. -/
 -- premises over the elements are vacuous and the function is never entered.  It is the second rule
 -- that fires — there is no element for the first to match.
 example : Eval {} ∅ [lgtm| List.findIndex([ : int], fun (x : int) => true)] (.option none) :=
-  .EListFindIndexNone (vs := []) _ _ (.ENil _) (.ELam _ _) (by simp) (by simp)
+  Eval.listFindIndex_none_intro (vs := []) (.ENil _) (.ELam _ _) (by simp) (by simp)
 
 -- A predicate the first element satisfies gives index 0, and the elements after it are never
 -- reached: `post` is the rest of the list and nothing is said about it.
 example :
     Eval {} ∅ [lgtm| List.findIndex([1, 2 : int], fun (x : int) => x == 1)]
       (.option (some (.int 0))) :=
-  .EListFindIndexSome (pre := []) (w := .int 1) (post := [.int 2]) _ _
+  Eval.listFindIndex_some_intro (pre := []) (w := .int 1) (post := [.int 2])
     (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))) (.ELam _ _) (by simp) (by simp)
     (.cons "x" (.int 1) .nil)
     (.EEquals _ _ (.EVarRef "x" rfl) (.EIntLit 1) (by simp [Value.beq?]))
@@ -833,7 +826,7 @@ example :
 example :
     Eval {} ∅ [lgtm| List.findIndex([1, 2 : int], fun (x : int) => x == 2)]
       (.option (some (.int 1))) :=
-  .EListFindIndexSome (pre := [.int 1]) (w := .int 2) (post := []) _ _
+  Eval.listFindIndex_some_intro (pre := [.int 1]) (w := .int 2) (post := [])
     (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))) (.ELam _ _)
     (by rintro u hu
         simp at hu
@@ -849,7 +842,7 @@ example :
 -- And a predicate no element satisfies is the second rule over a list that has elements: every one
 -- of them answered `false`, which is what makes this the rule that speaks for the whole list.
 example : Eval {} ∅ [lgtm| List.findIndex([1 : int], fun (x : int) => x == 2)] (.option none) :=
-  .EListFindIndexNone (vs := [.int 1]) _ _ (.ECons _ _ (.EIntLit 1) (.ENil _)) (.ELam _ _)
+  Eval.listFindIndex_none_intro (vs := [.int 1]) (.ECons _ _ (.EIntLit 1) (.ENil _)) (.ELam _ _)
     (by rintro u hu
         simp at hu
         subst hu
@@ -868,7 +861,7 @@ example :
       [lgtm| List.findIndex([1, 2 : int],
         fun (x : int) => if x == 1 then ( true ) else ( unreachable "never reached" : bool ))]
       (.option (some (.int 0))) :=
-  .EListFindIndexSome (pre := []) (w := .int 1) (post := [.int 2]) _ _
+  Eval.listFindIndex_some_intro (pre := []) (w := .int 1) (post := [.int 2])
     (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))) (.ELam _ _) (by simp) (by simp)
     (.cons "x" (.int 1) .nil)
     (.EIteTrue _ _ _ (.EEquals _ _ (.EVarRef "x" rfl) (.EIntLit 1) (by simp [Value.beq?]))
@@ -878,9 +871,8 @@ example :
 -- and it is both rules it leaves stuck: neither has a closure to call.
 example (v : Value) : ¬Eval {} ∅ [lgtm| List.findIndex([ : int], 1)] v := by
   intro h
-  cases h with
-  | EListFindIndexSome _ _ _ hf _ _ _ _ => cases hf
-  | EListFindIndexNone _ _ _ hf _ _ => cases hf
+  obtain ⟨_, _, _, _, _, _, hf, _⟩ := Eval.listFindIndex_inv h
+  cases hf
 
 -- A predicate that does not answer with a `bool` is the thing that can go wrong here and nowhere
 -- else, and it rules out both rules at once: the element can neither match nor be turned down, so
@@ -917,7 +909,7 @@ example (v : Value) : ¬Eval {} ∅ [lgtm| List.findIndex([1 : int], fun (x : in
 -- so the answers are computed over the parameter of the `fun` rather than over `xs`.
 example : FuncDecl.Apply indexOfZero {} [] [.list [.int 1, .int 0]] (.option (some (.int 1))) :=
   .EApply _ (.cons "xs" (hasType_intList (is := [1, 0])) .nil)
-    (.EListFindIndexSome (pre := [.int 1]) (w := .int 0) (post := []) _ _ (.EVarRef "xs" rfl)
+    (Eval.listFindIndex_some_intro (pre := [.int 1]) (w := .int 0) (post := []) (.EVarRef "xs" rfl)
       (.ELam _ _)
       (by rintro u hu
           simp at hu
@@ -934,7 +926,7 @@ example : FuncDecl.Apply indexOfZero {} [] [.list [.int 1, .int 0]] (.option (so
 -- finds nothing is not stuck.
 example : FuncDecl.Apply indexOfZero {} [] [.list [.int 1]] (.option none) :=
   .EApply _ (.cons "xs" (hasType_intList (is := [1])) .nil)
-    (.EListFindIndexNone (vs := [.int 1]) _ _ (.EVarRef "xs" rfl) (.ELam _ _)
+    (Eval.listFindIndex_none_intro (vs := [.int 1]) (.EVarRef "xs" rfl) (.ELam _ _)
       (by rintro u hu
           simp at hu
           subst hu
@@ -1004,7 +996,7 @@ One rule where a search has two, and the premise over every element where a sear
 first match: each element is either kept or dropped, so there is nothing a filter leaves unasked and
 no short circuit to carry.
 
-`p` is the Lean predicate the rule computes with — `EListSortBy`'s `cmp` one argument in — so an
+`p` is the Lean predicate the rule computes with — `Eval.listSortBy_intro`'s `cmp` one argument in — so an
 example names it and then proves the calls agree with it at every element.  What can go wrong is a
 search's two: a second operand that is not a function, and a call answering with something other
 than a `bool`. -/
@@ -1018,12 +1010,12 @@ private def isZero : Value → Bool
 -- An empty list filters to an empty list: no element for the predicate to be applied to, so both
 -- premises are vacuous and the predicate is never entered.
 example : Eval {} ∅ [lgtm| List.filter([: int], fun (x : int) => x == 0)] (.list []) :=
-  .EListFilter (vs := []) (p := isZero) _ _ (.ENil _) (.ELam _ _) (by simp) (by simp)
+  Eval.listFilter_intro (vs := []) (p := isZero) (.ENil _) (.ELam _ _) (by simp) (by simp)
 
 -- An element the predicate accepts is kept and one it turns down is dropped, so unlike a mapping
 -- this is a form whose result may be shorter than the list it was given.
 example : Eval {} ∅ [lgtm| List.filter([0, 1 : int], fun (x : int) => x == 0)] (.list [.int 0]) :=
-  .EListFilter (vs := [.int 0, .int 1]) (p := isZero) _ _
+  Eval.listFilter_intro (vs := [.int 0, .int 1]) (p := isZero)
     (.ECons _ _ (.EIntLit 0) (.ECons _ _ (.EIntLit 1) (.ENil _))) (.ELam _ _)
     (by rintro u hu
         simp at hu
@@ -1036,7 +1028,7 @@ example : Eval {} ∅ [lgtm| List.filter([0, 1 : int], fun (x : int) => x == 0)]
 -- A predicate no element satisfies is the empty list, which is a value like any other: a filter
 -- that keeps nothing is not stuck, the same way a search that finds nothing is not.
 example : Eval {} ∅ [lgtm| List.filter([1 : int], fun (x : int) => x == 0)] (.list []) :=
-  .EListFilter (vs := [.int 1]) (p := isZero) _ _ (.ECons _ _ (.EIntLit 1) (.ENil _)) (.ELam _ _)
+  Eval.listFilter_intro (vs := [.int 1]) (p := isZero) (.ECons _ _ (.EIntLit 1) (.ENil _)) (.ELam _ _)
     (by rintro u hu
         simp at hu
         subst hu
@@ -1050,8 +1042,8 @@ example : Eval {} ∅ [lgtm| List.filter([1 : int], fun (x : int) => x == 0)] (.
 -- search stuck: there is no closure to call.
 example (v : Value) : ¬Eval {} ∅ [lgtm| List.filter([ : int], 1)] v := by
   intro h
-  cases h with
-  | EListFilter _ _ _ hf _ _ => cases hf
+  obtain ⟨_, _, _, _, _, _, _, hf, _⟩ := Eval.listFilter_inv h
+  cases hf
 
 -- A predicate that does not answer with a `bool` is the other thing that can go wrong, and there
 -- is no `p` for which the call could have agreed: the element can be neither kept nor dropped.
@@ -1080,7 +1072,7 @@ back shorter than it went in. -/
 -- search's do, so the answers are computed over the parameter of the `fun` rather than over `xs`.
 example : FuncDecl.Apply onlyZeros {} [] [.list [.int 1, .int 0]] (.list [.int 0]) :=
   .EApply _ (.cons "xs" (hasType_intList (is := [1, 0])) .nil)
-    (.EListFilter (vs := [.int 1, .int 0]) (p := isZero) _ _ (.EVarRef "xs" rfl) (.ELam _ _)
+    (Eval.listFilter_intro (vs := [.int 1, .int 0]) (p := isZero) (.EVarRef "xs" rfl) (.ELam _ _)
       (by rintro u hu
           simp at hu
           rcases hu with rfl | rfl <;> exact .cons "x" (by constructor) .nil)
@@ -1149,66 +1141,67 @@ only things that can go wrong, which is exactly what typing rules out. -/
 
 -- A position the list has an element at is that element, in an option.
 example : Eval {} ∅ [lgtm| [1, 2 : int][0]] (.option (some (.int 1))) :=
-  .EListIndex _ _ (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))) (.EIntLit 0)
+  Eval.listIndex_intro (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))) (.EIntLit 0)
 
 example : Eval {} ∅ [lgtm| [1, 2 : int][1]] (.option (some (.int 2))) :=
-  .EListIndex _ _ (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))) (.EIntLit 1)
+  Eval.listIndex_intro (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))) (.EIntLit 1)
 
 -- The position is an expression like any other and is evaluated whatever it took to arrive at it,
 -- the way a comparison's operands are: neither operand is in a position to make the other
 -- unnecessary.
 example : Eval {} ∅ [lgtm| [1, 2 : int][0 + 1]] (.option (some (.int 2))) :=
-  .EListIndex _ _ (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _)))
+  Eval.listIndex_intro (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _)))
     (.EPlus (n₁ := 0) (n₂ := 1) _ _ (.EIntLit 0) (.EIntLit 1))
 
 -- A position past the end is the empty option rather than anything going wrong, which is the whole
 -- of why the form has an option type — exactly as a key the map does not bind is for a get.
 example : Eval {} ∅ [lgtm| [1, 2 : int][2]] (.option none) :=
-  .EListIndex _ _ (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))) (.EIntLit 2)
+  Eval.listIndex_intro (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))) (.EIntLit 2)
 
 -- An empty list holds nothing anywhere, so every position reads as empty out of one.
 example : Eval {} ∅ [lgtm| [ : int][0]] (.option none) :=
-  .EListIndex _ _ (.ENil _) (.EIntLit 0)
+  Eval.listIndex_intro (.ENil _) (.EIntLit 0)
 
 -- And a negative position is empty too.  `i.toNat` would read it as `0`, which is the one position
 -- almost every list does have, so `Value.index?` turns it down before the lookup rather than after.
 example : Eval {} ∅ [lgtm| [1, 2 : int][0 - 1]] (.option none) :=
-  .EListIndex _ _ (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _)))
+  Eval.listIndex_intro (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _)))
     (.EMinus _ _ (.EIntLit 0) (.EIntLit 1))
 
 -- A first operand that is not a list leaves this stuck, as a non-map leaves a get stuck.  It takes
 -- the `Expression` to write rather than the surface syntax: brackets are read as an index only where
 -- what they index is a list, and as a lookup everywhere else.
-example (v : Value) : ¬Eval {} ∅ (Expression.listIndex (.intLit 1) (.intLit 0)) v := by
+example (v : Value) : ¬Eval {} ∅ (Expression.prim (.builtin .listIndex) []
+    [.intLit 1, .intLit 0]) v := by
   intro h
-  cases h with
-  | EListIndex _ _ hl _ => cases hl
+  obtain ⟨_, _, hl, _⟩ := Eval.listIndex_inv h
+  cases hl
 
 -- And a position that is not an `int` leaves it stuck, which is the other of the two: the lookup
 -- reads a position, so a string in its place has no lookup at all.
 example (v : Value) : ¬Eval {} ∅ [lgtm| [1 : int]["a"]] v := by
   intro h
-  cases h with
-  | EListIndex _ _ _ hi => cases hi
+  obtain ⟨_, _, _, hi, _⟩ := Eval.listIndex_inv h
+  cases hi
 
 -- Arrays: built from a list, indexed like one, and read back into one.
 example : Eval {} ∅ [lgtm| Array.fromList([1, 2 : int])[1]] (.option (some (.int 2))) :=
-  .EArrayIndex _ _ (.EArrayFromList _ (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))))
+  Eval.arrayIndex_intro (Eval.arrayFromList_intro (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))))
     (.EIntLit 1)
 
 example : Eval {} ∅ [lgtm| Array.fromList([1, 2 : int])[2]] (.option none) :=
-  .EArrayIndex _ _ (.EArrayFromList _ (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))))
+  Eval.arrayIndex_intro (Eval.arrayFromList_intro (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))))
     (.EIntLit 2)
 
 example :
     Eval {} ∅ [lgtm| Array.toList(Array.fromList([1, 2 : int]))] (.list [.int 1, .int 2]) :=
-  .EArrayToList _ (.EArrayFromList _ (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))))
+  Eval.arrayToList_intro (Eval.arrayFromList_intro (.ECons _ _ (.EIntLit 1) (.ECons _ _ (.EIntLit 2) (.ENil _))))
 
 -- A list is not an array, so converting one as if it were is stuck.
 example (v : Value) : ¬Eval {} ∅ [lgtm| Array.toList([1 : int])] v := by
   intro h
-  cases h with
-  | EArrayToList _ ha => cases ha
+  obtain ⟨_, ha, _⟩ := Eval.arrayToList_inv h
+  cases ha
 
 /-- The element of `xs` at `i`, and zero where there is none: the two halves of an index, which is
 what an option result is for.  `getOr` over a hashmap further down is the same declaration written
@@ -1221,7 +1214,8 @@ in the same brackets, and the type of what is indexed is the whole of what tells
 -- The brackets over a `list int` parameter elaborated to an index rather than a lookup, which is
 -- what makes the declaration check at all.
 example : elemOr.body =
-    Expression.optionMatch (.listIndex (.varRef "xs") (.varRef "i")) (.intLit 0) "x"
+    Expression.optionMatch (.prim (.builtin .listIndex) []
+        [.varRef "xs", .varRef "i"]) (.intLit 0) "x"
       (.varRef "x") :=
   rfl
 
@@ -1230,19 +1224,19 @@ example : elemOr.body =
 example : FuncDecl.Apply elemOr {} [] [.list [.int 1, .int 2], .int 1] (.int 2) :=
   .EApply _ (.cons "xs" (hasType_intList (is := [1, 2])) (.cons "i" (.int 1) .nil))
     (.EOptionMatchSome _ _ _ _
-      (.EListIndex (vs := [.int 1, .int 2]) (n := 1) _ _ (.EVarRef "xs" rfl) (.EVarRef "i" rfl))
+      (Eval.listIndex_intro (vs := [.int 1, .int 2]) (n := 1) (.EVarRef "xs" rfl) (.EVarRef "i" rfl))
       (.EVarRef "x" rfl))
 
 example : FuncDecl.Apply elemOr {} [] [.list [.int 1, .int 2], .int 5] (.int 0) :=
   .EApply _ (.cons "xs" (hasType_intList (is := [1, 2])) (.cons "i" (.int 5) .nil))
     (.EOptionMatchNone _ _ _ _
-      (.EListIndex (vs := [.int 1, .int 2]) (n := 5) _ _ (.EVarRef "xs" rfl) (.EVarRef "i" rfl))
+      (Eval.listIndex_intro (vs := [.int 1, .int 2]) (n := 5) (.EVarRef "xs" rfl) (.EVarRef "i" rfl))
       (.EIntLit 0))
 
 example : FuncDecl.Apply elemOr {} [] [.list [.int 1, .int 2], .int (-1)] (.int 0) :=
   .EApply _ (.cons "xs" (hasType_intList (is := [1, 2])) (.cons "i" (.int (-1)) .nil))
     (.EOptionMatchNone _ _ _ _
-      (.EListIndex (vs := [.int 1, .int 2]) (n := -1) _ _ (.EVarRef "xs" rfl) (.EVarRef "i" rfl))
+      (Eval.listIndex_intro (vs := [.int 1, .int 2]) (n := -1) (.EVarRef "xs" rfl) (.EVarRef "i" rfl))
       (.EIntLit 0))
 
 -- Soundness covers the form: the declared result type comes back whatever the list held and
@@ -1255,20 +1249,20 @@ example (vs : List Value) (i : Int) (v : Value)
 -- Only a list can be indexed, and only by an `int`: a body indexing the position by the list, or
 -- the list by itself, is turned down.
 example :
-    ¬({ elemOr with body := Expression.listIndex (.varRef "i") (.varRef "xs") } :
+    ¬({ elemOr with body := Expression.prim (.builtin .listIndex) [] [.varRef "i", .varRef "xs"] } :
         FuncDecl).WellTyped {} [] := by
   simp [elemOr, List.lookup]
 
 -- And what an index produces is an option of the element type, not the element type: declaring the
 -- result as the option is the one thing this body does not check at.
 #guard
-  !(({ elemOr with body := Expression.listIndex (.varRef "xs") (.varRef "i") } :
+  !(({ elemOr with body := Expression.prim (.builtin .listIndex) [] [.varRef "xs", .varRef "i"] } :
           FuncDecl).check
       {} []).isOk
 
 #guard
   (({ elemOr with
-            body := Expression.listIndex (.varRef "xs") (.varRef "i")
+            body := Expression.prim (.builtin .listIndex) [] [.varRef "xs", .varRef "i"]
             resultType := [lgtm_ty| option int] } :
           FuncDecl).check
       {} []).isOk
@@ -1282,7 +1276,7 @@ that into membership — with no position in the statement, since a list is homo
 position it was found at says nothing more. -/
 private theorem elemOr.mem_of_eval {vs : List Value} {i : Int} {w : Value}
     (h : Eval {} ⟨[("xs", .list vs), ("i", .int i)], []⟩
-      (Expression.listIndex (.varRef "xs") (.varRef "i")) (.option (some w))) :
+      (Expression.prim (.builtin .listIndex) [] [.varRef "xs", .varRef "i"]) (.option (some w))) :
     w ∈ vs := by
   obtain ⟨vs', n, hl, hi, heq⟩ := h.listIndex_inv
   cases hl with
@@ -1553,7 +1547,7 @@ example :
       (.list [.int 2, .int 1]) :=
   .EApply _ (.cons "b" (.bool true) (.cons "xs" (hasType_intList (is := [1, 2])) .nil))
     (.EIteTrue _ _ _ (.EVarRef "b" rfl)
-      (.EListReverse (vs := [.int 1, .int 2]) _ (.EVarRef "xs" rfl)))
+      (Eval.listReverse_intro (vs := [.int 1, .int 2]) (.EVarRef "xs" rfl)))
 
 example :
     FuncDecl.Apply maybeReverse {} [] [.bool false, .list [.int 1, .int 2]]
@@ -3092,32 +3086,32 @@ can be — `int`, and `Int`'s own `min` and `max` are what they come out as. -/
 -- Both operands are evaluated and the smaller or the larger of the two is the value, whichever side
 -- it was written on.
 example : Eval {} ∅ [lgtm| Comparable.min(1, 2)] (.int 1) :=
-  .EMin _ _ (.EIntLit 1) (.EIntLit 2)
+  Eval.min_intro (.EIntLit 1) (.EIntLit 2)
 
 example : Eval {} ∅ [lgtm| Comparable.min(2, 1)] (.int 1) :=
-  .EMin _ _ (.EIntLit 2) (.EIntLit 1)
+  Eval.min_intro (.EIntLit 2) (.EIntLit 1)
 
 example : Eval {} ∅ [lgtm| Comparable.max(1, 2)] (.int 2) :=
-  .EMax _ _ (.EIntLit 1) (.EIntLit 2)
+  Eval.max_intro (.EIntLit 1) (.EIntLit 2)
 
 example : Eval {} ∅ [lgtm| Comparable.max(2, 1)] (.int 2) :=
-  .EMax _ _ (.EIntLit 2) (.EIntLit 1)
+  Eval.max_intro (.EIntLit 2) (.EIntLit 1)
 
 -- Two equal operands are the one pair the two forms agree on, which is the opposite of how `<` and
 -- `<=` differ there.
 example : Eval {} ∅ [lgtm| Comparable.min(1, 1)] (.int 1) :=
-  .EMin _ _ (.EIntLit 1) (.EIntLit 1)
+  Eval.min_intro (.EIntLit 1) (.EIntLit 1)
 
 example : Eval {} ∅ [lgtm| Comparable.max(1, 1)] (.int 1) :=
-  .EMax _ _ (.EIntLit 1) (.EIntLit 1)
+  Eval.max_intro (.EIntLit 1) (.EIntLit 1)
 
 -- The operands are expressions like any others, so what is compared is what they evaluated to.
 example : Eval {} ∅ [lgtm| Comparable.min(1 + 1, 5 - 2)] (.int 2) :=
-  .EMin _ _ (.EPlus (n₁ := 1) (n₂ := 1) _ _ (.EIntLit 1) (.EIntLit 1))
+  Eval.min_intro (.EPlus (n₁ := 1) (n₂ := 1) _ _ (.EIntLit 1) (.EIntLit 1))
     (.EMinus (n₁ := 5) (n₂ := 2) _ _ (.EIntLit 5) (.EIntLit 2))
 
 example : Eval {} ∅ [lgtm| Comparable.max(Comparable.min(1, 2), 3)] (.int 3) :=
-  .EMax _ _ (.EMin _ _ (.EIntLit 1) (.EIntLit 2)) (.EIntLit 3)
+  Eval.max_intro (Eval.min_intro (.EIntLit 1) (.EIntLit 2)) (.EIntLit 3)
 
 -- Nothing but an `int` is accepted on either side, so a `string` operand is stuck where a `<` of
 -- two `string`s is not.
@@ -3126,13 +3120,13 @@ example : Eval {} ∅ [lgtm| "a" < "b"] (.bool true) :=
 
 example (v : Value) : ¬Eval {} ∅ [lgtm| Comparable.min("a", "b")] v := by
   intro h
-  cases h with
-  | EMin _ _ h₁ _ => cases h₁
+  obtain ⟨_, _, h₁, _⟩ := Eval.min_inv h
+  cases h₁
 
 example (v : Value) : ¬Eval {} ∅ [lgtm| Comparable.max(1, "b")] v := by
   intro h
-  cases h with
-  | EMax _ _ _ h₂ => cases h₂
+  obtain ⟨_, _, _, h₂, _⟩ := Eval.max_inv h
+  cases h₂
 
 /-- Clamp `x` up to `lo` and down to `hi`. -/
 @[lgtm] private def clamp(x : int)(lo : int)(hi : int) : int :=
@@ -3142,13 +3136,13 @@ example (v : Value) : ¬Eval {} ∅ [lgtm| Comparable.max(1, "b")] v := by
 
 example : FuncDecl.Apply clamp {} [] [.int 7, .int 0, .int 5] (.int 5) :=
   .EApply _ (.cons "x" (.int 7) (.cons "lo" (.int 0) (.cons "hi" (.int 5) .nil)))
-    (.EMin (n₁ := max 7 0) (n₂ := 5) _ _
-      (.EMax (n₁ := 7) (n₂ := 0) _ _ (.EVarRef "x" rfl) (.EVarRef "lo" rfl)) (.EVarRef "hi" rfl))
+    (Eval.min_intro (n₁ := max 7 0) (n₂ := 5)
+      (Eval.max_intro (n₁ := 7) (n₂ := 0) (.EVarRef "x" rfl) (.EVarRef "lo" rfl)) (.EVarRef "hi" rfl))
 
 example : FuncDecl.Apply clamp {} [] [.int (-3), .int 0, .int 5] (.int 0) :=
   .EApply _ (.cons "x" (.int (-3)) (.cons "lo" (.int 0) (.cons "hi" (.int 5) .nil)))
-    (.EMin (n₁ := max (-3) 0) (n₂ := 5) _ _
-      (.EMax (n₁ := -3) (n₂ := 0) _ _ (.EVarRef "x" rfl) (.EVarRef "lo" rfl)) (.EVarRef "hi" rfl))
+    (Eval.min_intro (n₁ := max (-3) 0) (n₂ := 5)
+      (Eval.max_intro (n₁ := -3) (n₂ := 0) (.EVarRef "x" rfl) (.EVarRef "lo" rfl)) (.EVarRef "hi" rfl))
 
 -- Soundness covers the new forms: an `int` comes back because the body is a minimum, which is all
 -- its type says.
@@ -3163,20 +3157,19 @@ private theorem clamp.eq_min_max {x lo hi : Int} {res : Value}
     (h : FuncDecl.Apply clamp {} [] [.int x, .int lo, .int hi] res) :
     res = .int (min (max x lo) hi) := by
   obtain ⟨-, -, hbody⟩ := h
-  cases hbody with
-  | EMin _ _ h₁ h₂ =>
-    cases h₂ with
-    | EVarRef _ hlhi =>
-      cases h₁ with
-      | EMax _ _ h₃ h₄ =>
-        cases h₃ with
-        | EVarRef _ hlx =>
-          cases h₄ with
-          | EVarRef _
-            hllo =>
-            simp [clamp, FuncDecl.callEnv, Env.extend, Globals.env, Env.lookup,
-              List.lookup] at hlx hllo hlhi
-            grind
+  obtain ⟨_, _, h₁, h₂, rfl⟩ := Eval.min_inv hbody
+  cases h₂ with
+  | EVarRef _ hlhi =>
+    obtain ⟨_, _, h₃, h₄, hmax⟩ := Eval.max_inv h₁
+    cases hmax
+    cases h₃ with
+    | EVarRef _ hlx =>
+      cases h₄ with
+      | EVarRef _
+        hllo =>
+        simp [clamp, FuncDecl.callEnv, Env.extend, Globals.env, Env.lookup,
+          List.lookup] at hlx hllo hlhi
+        grind
 
 -- Which is enough to reason about a call without mentioning the relation again.
 example {x lo hi : Int} {res : Value} (hx : lo ≤ x) (hxhi : x ≤ hi)
@@ -3629,34 +3622,34 @@ since the keys are literals. -/
 -- An empty map binds nothing, and its two annotations go nowhere: a value carries no type, so the
 -- two below produce the same value and it is only the type checker that tells them apart.
 example : Eval {} ∅ [lgtm| hashmap(string, int)] (.hashmap []) :=
-  .EHashmapEmpty .string .int
+  Eval.hashmapEmpty_intro
 
 example : Eval {} ∅ [lgtm| hashmap(int, string)] (.hashmap []) :=
-  .EHashmapEmpty .int .string
+  Eval.hashmapEmpty_intro
 
 -- And to nothing else, so an empty map is not an empty list.
 example : ¬Eval {} ∅ [lgtm| hashmap(string, int)] (.list []) := by
-  intro h; cases h
+  intro h; cases Eval.hashmapEmpty_inv h
 
 -- A put evaluates all three of its operands and puts the new binding on the front of what is left
 -- of the map.
 example :
     Eval {} ∅ [lgtm| Map.insert(hashmap(string, int), "a", 1)] (.hashmap [(.string "a", .int 1)]) :=
-  .EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl
+  Eval.hashmapPut_intro (Eval.hashmapEmpty_intro) (.EStringLit "a") (.EIntLit 1) rfl
 
 -- All three are evaluated, whatever it took to arrive at them: none of them is in a position to
 -- make another unnecessary, the way a comparison's two operands are not.
 example :
     Eval {} ∅ [lgtm| Map.insert(hashmap(string, int), "a", 1 + 2)]
       (.hashmap [(.string "a", .int 3)]) :=
-  .EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a")
+  Eval.hashmapPut_intro (Eval.hashmapEmpty_intro) (.EStringLit "a")
     (.EPlus (n₁ := 1) (n₂ := 2) _ _ (.EIntLit 1) (.EIntLit 2)) rfl
 
 -- Two keys are two bindings, the later one in front.
 example :
     Eval {} ∅ [lgtm| Map.insert(Map.insert(hashmap(string, int), "a", 1), "b", 2)]
       (.hashmap [(.string "b", .int 2), (.string "a", .int 1)]) :=
-  .EHashmapPut _ _ _ (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
+  Eval.hashmapPut_intro (Eval.hashmapPut_intro (Eval.hashmapEmpty_intro) (.EStringLit "a") (.EIntLit 1) rfl)
     (.EStringLit "b") (.EIntLit 2) rfl
 
 -- Putting a key the map already binds drops the previous binding rather than shadowing it, which
@@ -3665,31 +3658,31 @@ example :
 example :
     Eval {} ∅ [lgtm| Map.insert(Map.insert(hashmap(string, int), "a", 1), "a", 2)]
       (.hashmap [(.string "a", .int 2)]) :=
-  .EHashmapPut _ _ _ (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
+  Eval.hashmapPut_intro (Eval.hashmapPut_intro (Eval.hashmapEmpty_intro) (.EStringLit "a") (.EIntLit 1) rfl)
     (.EStringLit "a") (.EIntLit 2) rfl
 
 -- A get hands back the option of what the key is bound to.
 example : Eval {} ∅ [lgtm| Map.insert(hashmap(string, int), "a", 1)["a"]] (.option (some (.int 1))) :=
-  .EHashmapGet _ _ (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
+  Eval.hashmapGet_intro (Eval.hashmapPut_intro (Eval.hashmapEmpty_intro) (.EStringLit "a") (.EIntLit 1) rfl)
     (.EStringLit "a") rfl
 
 -- A key the map does not bind is the empty option, which is a value like any other rather than
 -- anything going wrong: this is the whole of why a get has an option type.
 example : Eval {} ∅ [lgtm| Map.insert(hashmap(string, int), "a", 1)["b"]] (.option none) :=
-  .EHashmapGet _ _ (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
+  Eval.hashmapGet_intro (Eval.hashmapPut_intro (Eval.hashmapEmpty_intro) (.EStringLit "a") (.EIntLit 1) rfl)
     (.EStringLit "b") rfl
 
 -- An empty map binds nothing, so every key reads as empty out of one.
 example : Eval {} ∅ [lgtm| hashmap(string, int)["a"]] (.option none) :=
-  .EHashmapGet _ _ (.EHashmapEmpty _ _) (.EStringLit "a") rfl
+  Eval.hashmapGet_intro (Eval.hashmapEmpty_intro) (.EStringLit "a") rfl
 
 -- And a put is what a later get sees, which is the property the two forms exist to have between
 -- them.
 example :
     Eval {} ∅ [lgtm| Map.insert(Map.insert(hashmap(string, int), "a", 1), "a", 2)["a"]]
       (.option (some (.int 2))) :=
-  .EHashmapGet _ _
-    (.EHashmapPut _ _ _ (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
+  Eval.hashmapGet_intro
+    (Eval.hashmapPut_intro (Eval.hashmapPut_intro (Eval.hashmapEmpty_intro) (.EStringLit "a") (.EIntLit 1) rfl)
       (.EStringLit "a") (.EIntLit 2) rfl)
     (.EStringLit "a") rfl
 
@@ -3721,17 +3714,17 @@ private theorem hasType_mapEmpty {td : TypeDecls} {kt vt : Ty} :
 -- a key it does not are the two option rules, exactly as for any other option.
 example : FuncDecl.Apply getOr {} [] [.hashmap [(.string "a", .int 1)], .string "a"] (.int 1) :=
   .EApply _ (.cons "m" hasType_mapA (.cons "k" (.string "a") .nil))
-    (.EOptionMatchSome _ _ _ _ (.EHashmapGet _ _ (.EVarRef "m" rfl) (.EVarRef "k" rfl) rfl)
+    (.EOptionMatchSome _ _ _ _ (Eval.hashmapGet_intro (.EVarRef "m" rfl) (.EVarRef "k" rfl) rfl)
       (.EVarRef "x" rfl))
 
 example : FuncDecl.Apply getOr {} [] [.hashmap [(.string "a", .int 1)], .string "b"] (.int 0) :=
   .EApply _ (.cons "m" hasType_mapA (.cons "k" (.string "b") .nil))
-    (.EOptionMatchNone _ _ _ _ (.EHashmapGet _ _ (.EVarRef "m" rfl) (.EVarRef "k" rfl) rfl)
+    (.EOptionMatchNone _ _ _ _ (Eval.hashmapGet_intro (.EVarRef "m" rfl) (.EVarRef "k" rfl) rfl)
       (.EIntLit 0))
 
 example : FuncDecl.Apply getOr {} [] [.hashmap [], .string "a"] (.int 0) :=
   .EApply _ (.cons "m" hasType_mapEmpty (.cons "k" (.string "a") .nil))
-    (.EOptionMatchNone _ _ _ _ (.EHashmapGet _ _ (.EVarRef "m" rfl) (.EVarRef "k" rfl) rfl)
+    (.EOptionMatchNone _ _ _ _ (Eval.hashmapGet_intro (.EVarRef "m" rfl) (.EVarRef "k" rfl) rfl)
       (.EIntLit 0))
 
 -- Soundness covers the new forms: the declared result type comes back whatever the map held and
@@ -3740,8 +3733,7 @@ example : FuncDecl.Apply getOr {} [] [.hashmap [], .string "a"] (.int 0) :=
 example (kvs : KeyValues) (k : String) (v : Value)
     (h : FuncDecl.Apply getOr {} [] [.hashmap kvs, .string k] v) : v.HasType {} .int :=
   h.hasType Globals.wellTyped_nil
-    (by
-      simp [getOr, List.lookup]; grind)
+    (by simp [getOr, List.lookup])
 
 -- An argument of the wrong type is stuck at the call, as it is for any other parameter: a map from
 -- `string` to `int` is what the declaration asks for, and a list is not one.
@@ -3761,7 +3753,7 @@ example :
     FuncDecl.Apply bind {} [] [.hashmap [], .string "a", .int 1]
       (.hashmap [(.string "a", .int 1)]) :=
   .EApply _ (.cons "m" hasType_mapEmpty (.cons "k" (.string "a") (.cons "v" (.int 1) .nil)))
-    (.EHashmapPut _ _ _ (.EVarRef "m" rfl) (.EVarRef "k" rfl) (.EVarRef "v" rfl) rfl)
+    (Eval.hashmapPut_intro (.EVarRef "m" rfl) (.EVarRef "k" rfl) (.EVarRef "v" rfl) rfl)
 
 -- A put over a key the map already binds replaces it, which is what the result carrying one pair
 -- rather than two says.
@@ -3769,7 +3761,7 @@ example :
     FuncDecl.Apply bind {} [] [.hashmap [(.string "a", .int 1)], .string "a", .int 2]
       (.hashmap [(.string "a", .int 2)]) :=
   .EApply _ (.cons "m" hasType_mapA (.cons "k" (.string "a") (.cons "v" (.int 2) .nil)))
-    (.EHashmapPut _ _ _ (.EVarRef "m" rfl) (.EVarRef "k" rfl) (.EVarRef "v" rfl) rfl)
+    (Eval.hashmapPut_intro (.EVarRef "m" rfl) (.EVarRef "k" rfl) (.EVarRef "v" rfl) rfl)
 
 /-- What a get means, for every map and key rather than for one: a lookup that produced a value
 produced one the map binds.
@@ -3780,15 +3772,14 @@ is what turns that into membership. -/
 private theorem getOr.mem_of_eval {kvs : KeyValues} {k w : Value}
     (h : Eval {} ⟨[("m", .hashmap kvs), ("k", k)], []⟩ [lgtm| m[k]] (.option (some w))) :
     ∃ k', (k', w) ∈ kvs := by
-  cases h with
-  | EHashmapGet _ _ hm hk hlookup =>
-    cases hm with
-    | EVarRef _ hlm =>
-      cases hk with
-      | EVarRef _ hlk =>
-        simp only [Env.lookup, List.lookup] at hlm hlk
-        simp_all
-        exact KeyValues.mem_of_lookup? hlookup
+  obtain ⟨_, _, hm, hk, hlookup⟩ := Eval.hashmapGet_inv h
+  cases hm with
+  | EVarRef _ hlm =>
+    cases hk with
+    | EVarRef _ hlk =>
+      simp only [Env.lookup, List.lookup] at hlm hlk
+      simp_all
+      exact KeyValues.mem_of_lookup? hlookup
 
 -- A key that cannot be compared with the keys the map carries leaves both forms stuck, which is the
 -- only thing that can go wrong here and is exactly what `Ty.comparable` on the key type rules out.
@@ -3797,15 +3788,14 @@ example (body : Expression) (w : Value) :
     ¬Eval {} ⟨[("m", .hashmap [(.closure [] [] [] body, .int 1)])], []⟩
         [lgtm| m[~(Expression.lam [] body)]] (.option w) := by
   intro h
-  cases h with
-  | EHashmapGet _ _ hm hk hlookup =>
-    cases hm with
-    | EVarRef _ hlm =>
-      cases hk with
-      | ELam _ _ =>
-        simp [Env.lookup, List.lookup] at hlm
-        subst hlm
-        simp [KeyValues.lookup?, Value.beq?] at hlookup
+  obtain ⟨_, _, hm, hk, hlookup⟩ := Eval.hashmapGet_inv h
+  cases hm with
+  | EVarRef _ hlm =>
+    cases hk with
+    | ELam _ _ =>
+      simp [Env.lookup, List.lookup] at hlm
+      subst hlm
+      simp [KeyValues.lookup?, Value.beq?] at hlookup
 
 /-! ### Converting a map to a list
 
@@ -3817,21 +3807,21 @@ order they were put in, since nothing canonicalizes a `Value.hashmap`. -/
 -- An empty map converts to the empty list, and the empty list is a list like any other: the tuple
 -- type it would have held is the type checker's business, since no value carries one.
 example : Eval {} ∅ [lgtm| Map.toList(hashmap(string, int))] (.list []) :=
-  .EHashmapToList _ (.EHashmapEmpty _ _)
+  Eval.hashmapToList_intro (Eval.hashmapEmpty_intro)
 
 -- One binding is one tuple: the key first and the value it is bound to second.
 example :
     Eval {} ∅ [lgtm| Map.toList(Map.insert(hashmap(string, int), "a", 1))]
       (.list [.tuple [.string "a", .int 1]]) :=
-  .EHashmapToList _ (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
+  Eval.hashmapToList_intro (Eval.hashmapPut_intro (Eval.hashmapEmpty_intro) (.EStringLit "a") (.EIntLit 1) rfl)
 
 -- Two bindings are two tuples, in the order the map carries them — the later put first, which is
 -- where it went when it was put.  This is the order a conversion exposes and nothing else fixes.
 example :
     Eval {} ∅ [lgtm| Map.toList(Map.insert(Map.insert(hashmap(string, int), "a", 1), "b", 2))]
       (.list [.tuple [.string "b", .int 2], .tuple [.string "a", .int 1]]) :=
-  .EHashmapToList _
-    (.EHashmapPut _ _ _ (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
+  Eval.hashmapToList_intro
+    (Eval.hashmapPut_intro (Eval.hashmapPut_intro (Eval.hashmapEmpty_intro) (.EStringLit "a") (.EIntLit 1) rfl)
       (.EStringLit "b") (.EIntLit 2) rfl)
 
 -- A key put twice is bound once, so it converts to one tuple and not two: what `KeyValues.erase?`
@@ -3839,8 +3829,8 @@ example :
 example :
     Eval {} ∅ [lgtm| Map.toList(Map.insert(Map.insert(hashmap(string, int), "a", 1), "a", 2))]
       (.list [.tuple [.string "a", .int 2]]) :=
-  .EHashmapToList _
-    (.EHashmapPut _ _ _ (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
+  Eval.hashmapToList_intro
+    (Eval.hashmapPut_intro (Eval.hashmapPut_intro (Eval.hashmapEmpty_intro) (.EStringLit "a") (.EIntLit 1) rfl)
       (.EStringLit "a") (.EIntLit 2) rfl)
 
 /-- The list one binding converts to has the list-of-tuple type the type checker gives a
@@ -3870,19 +3860,18 @@ one. -/
 -- something answers `false` — on the length alone, with nothing underneath compared.
 example : FuncDecl.Apply isEmpty {} [] [.hashmap []] (.bool true) :=
   .EApply _ (.cons "m" hasType_mapEmpty .nil)
-    (.EEquals _ _ (.EHashmapToList _ (.EVarRef "m" rfl)) (.ENil _) rfl)
+    (.EEquals _ _ (Eval.hashmapToList_intro (.EVarRef "m" rfl)) (.ENil _) rfl)
 
 example : FuncDecl.Apply isEmpty {} [] [.hashmap [(.string "a", .int 1)]] (.bool false) :=
   .EApply _ (.cons "m" hasType_mapA .nil)
-    (.EEquals _ _ (.EHashmapToList _ (.EVarRef "m" rfl)) (.ENil _) rfl)
+    (.EEquals _ _ (Eval.hashmapToList_intro (.EVarRef "m" rfl)) (.ENil _) rfl)
 
 -- Soundness covers the form: a `bool` comes back whatever the map held, and the list in the middle
 -- has the type `Eval.hasType` reads off the map's.
 example (kvs : KeyValues) (v : Value) (h : FuncDecl.Apply isEmpty {} [] [.hashmap kvs] v) :
     v.HasType {} .bool :=
   h.hasType Globals.wellTyped_nil
-    (by
-      simp [isEmpty, List.lookup]; grind)
+    (by simp [isEmpty, List.lookup])
 
 -- An argument that is not a map is stuck at the call, as it is for any other parameter.
 example (v : Value) : ¬FuncDecl.Apply isEmpty {} [] [.list []] v := by
@@ -3899,14 +3888,13 @@ comparison stands between a binding and the tuple it becomes. -/
 private theorem isEmpty.mem_of_eval {kvs : KeyValues} {vs : List Value}
     (h : Eval {} ⟨[("m", .hashmap kvs)], []⟩ [lgtm| Map.toList(m)] (.list vs)) {v : Value}
     (hv : v ∈ vs) : ∃ p ∈ kvs, v = .tuple [p.1, p.2] := by
-  cases h with
-  | EHashmapToList _ hm =>
-    cases hm with
-    | EVarRef _ hlm =>
-      simp only [Env.lookup, List.lookup] at hlm
-      simp_all
-      obtain ⟨a, b, hab, rfl⟩ := hv
-      exact ⟨a, b, hab, rfl⟩
+  obtain ⟨_, hm, rfl⟩ := Eval.hashmapToList_inv h
+  cases hm with
+  | EVarRef _ hlm =>
+    simp only [Env.lookup, List.lookup] at hlm
+    simp_all
+    obtain ⟨a, b, hab, rfl⟩ := hv
+    exact ⟨a, b, hab, rfl⟩
 
 /-! ### Mapping over a map
 
@@ -3923,7 +3911,7 @@ function at all, and a function the key and the value do not fit. -/
 -- premises over the bindings are vacuous and the function is never entered.
 example : Eval {} ∅
     [lgtm| Map.map(hashmap(string, int), fun (k : string) (v : int) => v + 1)] (.hashmap []) :=
-  .EHashmapMap (kvs' := []) _ _ (.EHashmapEmpty _ _) (.ELam _ _) rfl (by simp) (by simp)
+  Eval.hashmapMap_intro (kvs' := []) (Eval.hashmapEmpty_intro) (.ELam _ _) rfl (by simp) (by simp)
 
 -- One binding is one call, and the key it was bound under is the key it comes back under: the
 -- function is handed both halves of the binding and only the value half is replaced.
@@ -3931,8 +3919,8 @@ example : Eval {} ∅
     [lgtm| Map.map(Map.insert(hashmap(string, int), "a", 1),
       fun (k : string) (v : int) => v + 1)]
     (.hashmap [(.string "a", .int 2)]) :=
-  .EHashmapMap (kvs' := [(.string "a", .int 2)]) _ _
-    (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
+  Eval.hashmapMap_intro (kvs' := [(.string "a", .int 2)])
+    (Eval.hashmapPut_intro (Eval.hashmapEmpty_intro) (.EStringLit "a") (.EIntLit 1) rfl)
     (.ELam _ _) rfl
     (by rintro p hp
         simp at hp
@@ -3949,8 +3937,8 @@ example : Eval {} ∅
     [lgtm| Map.map(Map.insert(hashmap(string, int), "a", 1),
       fun (k : string) (v : int) => k)]
     (.hashmap [(.string "a", .string "a")]) :=
-  .EHashmapMap (kvs' := [(.string "a", .string "a")]) _ _
-    (.EHashmapPut _ _ _ (.EHashmapEmpty _ _) (.EStringLit "a") (.EIntLit 1) rfl)
+  Eval.hashmapMap_intro (kvs' := [(.string "a", .string "a")])
+    (Eval.hashmapPut_intro (Eval.hashmapEmpty_intro) (.EStringLit "a") (.EIntLit 1) rfl)
     (.ELam _ _) rfl
     (by rintro p hp
         simp at hp
@@ -3965,8 +3953,8 @@ example : Eval {} ∅
 -- can go wrong here and is exactly what typing rules out.
 example (v : Value) : ¬Eval {} ∅ [lgtm| Map.map(hashmap(string, int), 1)] v := by
   intro h
-  cases h with
-  | EHashmapMap _ _ _ hf _ _ _ => cases hf
+  obtain ⟨_, _, _, _, _, _, _, hf, _⟩ := Eval.hashmapMap_inv h
+  cases hf
 
 /-- Every value of `m` with one added to it, the keys left as they were: the shortest declaration
 the form is in, and the one place a map is read by something other than a key.
@@ -3984,7 +3972,7 @@ example :
     FuncDecl.Apply bump {} [] [.hashmap [(.string "a", .int 1)]]
       (.hashmap [(.string "a", .int 2)]) :=
   .EApply _ (.cons "m" hasType_mapA .nil)
-    (.EHashmapMap (kvs' := [(.string "a", .int 2)]) _ _ (.EVarRef "m" rfl) (.ELam _ _) rfl
+    (Eval.hashmapMap_intro (kvs' := [(.string "a", .int 2)]) (.EVarRef "m" rfl) (.ELam _ _) rfl
       (by
         rintro p hp
         simp at hp
@@ -4000,7 +3988,7 @@ example :
 -- the function to.
 example : FuncDecl.Apply bump {} [] [.hashmap []] (.hashmap []) :=
   .EApply _ (.cons "m" hasType_mapEmpty .nil)
-    (.EHashmapMap (kvs' := []) _ _ (.EVarRef "m" rfl) (.ELam _ _) rfl (by simp) (by simp))
+    (Eval.hashmapMap_intro (kvs' := []) (.EVarRef "m" rfl) (.ELam _ _) rfl (by simp) (by simp))
 
 -- Soundness covers the form: the declared map type comes back whatever the map held, with the key
 -- half carried through from the argument and the value half read off the function's body.
@@ -4010,35 +3998,34 @@ example (kvs : KeyValues) (v : Value) (h : FuncDecl.Apply bump {} [] [.hashmap k
     (by
       -- The two types the function's parameters are compared against are the map's, and `string` is
       -- the key type the comparability condition is about.
-      simp [bump, List.lookup]
-      exact ⟨.string, .int, ⟨rfl, rfl⟩, .int, ⟨⟨rfl, rfl⟩, rfl⟩, by decide, rfl, rfl⟩)
+      simp [bump, List.lookup])
 
 -- A function the key and the value do not fit is the other thing that can go wrong: the arguments
 -- are the binding, so `ArgsHaveType` turns down a function expecting an `int` key exactly as a call
 -- with the wrong argument types is turned down.
 example (v : Value) :
     ¬ Eval {} ⟨[("m", .hashmap [(.string "a", .int 1)])], []⟩
-      (Expression.hashmapMap (.varRef "m") (.lam [("k", .int), ("v", .int)] (.varRef "v"))) v := by
+      (Expression.prim (.builtin .hashmapMap) []
+          [.varRef "m", .lam [("k", .int), ("v", .int)] (.varRef "v")]) v := by
   intro h
-  cases h with
-  | @EHashmapMap _ _ _ _ _ _ kvs' _ _ hm hf hkeys hat _ =>
-      cases hm with
-      | EVarRef _ hlm =>
-          cases hf with
-          | ELam _ _ =>
-              simp [Env.lookup, List.lookup] at hlm
-              subst hlm
-              -- The keys of the map it built are the keys it was given, so it has one binding, and
-              -- that binding's key is the `string` the function has no parameter for.
-              obtain ⟨q', rfl⟩ : ∃ q', kvs' = [q'] := by
-                cases kvs' with
-                | nil => simp at hkeys
-                | cons q' rest =>
-                    cases rest with
-                    | nil => exact ⟨q', rfl⟩
-                    | cons _ _ => simp at hkeys
-              cases hat ((.string "a", .int 1), q') (by simp) with
-              | cons _ hv _ => cases hv
+  obtain ⟨_, kvs', _, _, _, _, hm, hf, hkeys, hat, _, -⟩ := Eval.hashmapMap_inv h
+  cases hm with
+  | EVarRef _ hlm =>
+      cases hf with
+      | ELam _ _ =>
+          simp [Env.lookup, List.lookup] at hlm
+          subst hlm
+          -- The keys of the map it built are the keys it was given, so it has one binding, and
+          -- that binding's key is the `string` the function has no parameter for.
+          obtain ⟨q', rfl⟩ : ∃ q', kvs' = [q'] := by
+            cases kvs' with
+            | nil => simp at hkeys
+            | cons q' rest =>
+                cases rest with
+                | nil => exact ⟨q', rfl⟩
+                | cons _ _ => simp at hkeys
+          cases hat ((.string "a", .int 1), q') (by simp) with
+          | cons _ hv _ => cases hv
 
 /-- What a mapping means, for every map rather than for one: the keys of the map it produces are the
 keys of the map it was given.
@@ -4052,13 +4039,13 @@ well. -/
 private theorem bump.keys_of_eval {kvs kvs' : KeyValues}
     (h : Eval {} ⟨[("m", .hashmap kvs)], []⟩ bump.body (.hashmap kvs')) :
     kvs.map Prod.fst = kvs'.map Prod.fst := by
-  cases h with
-  | EHashmapMap _ _ hm _ hkeys _ _ =>
-      cases hm with
-      | EVarRef _ hlm =>
-          simp [Env.lookup, List.lookup] at hlm
-          subst hlm
-          exact hkeys
+  obtain ⟨_, _, _, _, _, _, hm, _, hkeys, _, _, hv⟩ := Eval.hashmapMap_inv h
+  obtain rfl := Value.hashmap.inj hv
+  cases hm with
+  | EVarRef _ hlm =>
+      simp [Env.lookup, List.lookup] at hlm
+      subst hlm
+      exact hkeys
 
 /-! ## Tuples
 

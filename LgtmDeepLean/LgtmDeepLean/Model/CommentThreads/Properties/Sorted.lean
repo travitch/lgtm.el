@@ -82,7 +82,7 @@ The facts about lists this development needs that the library states the other w
 /-- A list with an element the predicate accepts splits at the *first* such element: everything
 before it is turned down, and it is accepted.
 
-What `Eval.EListFindIndexSome` asks for, which is the search's short circuit read as a fact about
+What `Eval.listFindIndex_some_intro` asks for, which is the search's short circuit read as a fact about
 the list — `pre ++ w :: post` with `pre` all turned down is the whole of what makes `pre.length` the
 index found.  Classical, since nothing is assumed decidable: the split exists, and which element it
 is at is not computed here. -/
@@ -607,7 +607,7 @@ model's `linearizeRecWithFuel` is total by a fuel parameter, whatever `commentTr
 /-- The order `linearize`'s sort puts two child refs in: the manager's timestamp order, with a
 junk `false` answer on a ref the manager does not cover.
 
-Total, because `Eval.EListSortBy` needs a `Value → Value → Bool`; what two refs' created timestamps
+Total, because `Eval.listSortBy_intro` needs a `Value → Value → Bool`; what two refs' created timestamps
 really are is `Int`s as long as the manager covers both, which is what `CommentThreads.NodesCovered`
 supplies at every pair this sort asks about, so the junk answer is never reached. -/
 private def refLe (manager a b : Value) : Bool :=
@@ -691,7 +691,7 @@ private theorem CommentThread.linearize.apply_comparisonFunction_body {td : Type
     (by simp)
 
 /-- A node the pool holds is held in its `commentTreeNodes` map under the ref it is registered
-under, as the two premises `Eval.EHashmapGet` asks for: the map it ran in, and the answer
+under, as the two premises `Eval.hashmapGet_intro` asks for: the map it ran in, and the answer
 `KeyValues.lookup?` gave.
 
 `CommentThreads.node?` is one `Value.lookupField?`, which collapses a missing field, a key no answer
@@ -732,7 +732,8 @@ private theorem CommentThread.linearize.eval_childBody {td : TypeDecls} {gs : Gl
       [.struct "CommentThreads" thfvs, manager, node] (.list cs)) :
     Eval.Yields td env
       (.optionMatch
-        (.hashmapGet (.structGet (.varRef "threads") "commentTreeNodes") (.varRef "childRef"))
+        (.prim (.builtin .hashmapGet) []
+            [.structGet (.varRef "threads") "commentTreeNodes", .varRef "childRef"])
         (.unreachable (.list (.struct "Comment"))
           "All comments must have an entry in commentTreeNodes")
         "childThread"
@@ -763,7 +764,7 @@ The remaining hypotheses pay for the other `unreachable` and for the sort.  `Nod
 registered node names a comment the manager holds, which is what `expectComment` needs at the head
 of the list and at each pair the sort compares; `CommentManager.WellFormed` is what gives those
 comments `int` timestamps (`CommentManager.timestampIsInt`), which is what `refLe` compares and so
-what makes `Eval.EListSortBy` have a `cmp` to be held to at every pair of children. -/
+what makes `Eval.listSortBy_intro` have a `cmp` to be held to at every pair of children. -/
 @[lgtm_result]
 theorem CommentThread.linearize.apply_exists {td : TypeDecls} {gs : Globals}
     {threads manager thread ref : Value}
@@ -824,7 +825,8 @@ theorem CommentThread.linearize.apply_exists {td : TypeDecls} {gs : Globals}
         ["CommentThread.linearize"] →
       Eval.Yields td env
         (.optionMatch
-          (.hashmapGet (.structGet (.varRef "threads") "commentTreeNodes") (.varRef "childRef"))
+          (.prim (.builtin .hashmapGet) []
+              [.structGet (.varRef "threads") "commentTreeNodes", .varRef "childRef"])
           (.unreachable (.list (.struct "Comment"))
             "All comments must have an entry in commentTreeNodes")
           "childThread"

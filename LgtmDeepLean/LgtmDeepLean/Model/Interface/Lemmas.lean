@@ -890,7 +890,7 @@ theorem exists_listFoldl {td : TypeDecls} {env : Env} {e i f : Expression} {vs :
     (hf : Yields td env f (.closure cb cg ps body)) (h0 : P [] a)
     (hstep : ∀ d acc x, x ∈ vs → P d acc → ArgsHaveType td ps [acc, x] ∧
       ∃ acc', Yields td (Env.extend ⟨cb, cg⟩ ps [acc, x]) body acc' ∧ P (d ++ [x]) acc') :
-    ∃ v, Yields td env (.listFoldl e i f) v ∧ P vs v := by
+    ∃ v, Yields td env (.prim (.builtin .listFoldl) [] [e, i, f]) v ∧ P vs v := by
   have aux : ∀ (rest : List Value) d a, (∀ x ∈ rest, x ∈ vs) → P d a →
       ∃ accs, rest.length = accs.length ∧
         (∀ p ∈ List.foldSteps a rest accs, ArgsHaveType td ps [p.1.1, p.1.2] ∧
@@ -911,7 +911,7 @@ theorem exists_listFoldl {td : TypeDecls} {env : Env} {e i f : Expression} {vs :
       · exact ⟨hat, hacc'⟩
       · exact hall p hp
   obtain ⟨accs, hlen, hall, hP⟩ := aux vs [] a (fun _ h => h) h0
-  exact ⟨_, Eval.EListFoldl _ _ _ he hi hf hlen (fun p hp => (hall p hp).1)
+  exact ⟨_, Eval.listFoldl_intro he hi hf hlen (fun p hp => (hall p hp).1)
     (fun p hp => (hall p hp).2) rfl, by simpa using hP⟩
 
 /-- A search has a value when the predicate answers a `bool` at every element. -/
@@ -920,7 +920,7 @@ theorem exists_listFindIndex {td : TypeDecls} {env : Env} {e f : Expression} {vs
     (he : Yields td env e (.list vs)) (hf : Yields td env f (.closure cb cg ps body))
     (hall : ∀ u ∈ vs, ArgsHaveType td ps [u] ∧
       ∃ b, Yields td (Env.extend ⟨cb, cg⟩ ps [u]) body (.bool b)) :
-    ∃ o, Yields td env (.listFindIndex e f) (.option o) := by
+    ∃ o, Yields td env (.prim (.builtin .listFindIndex) [] [e, f]) (.option o) := by
   have split : ∀ ws : List Value, (∀ u ∈ ws, u ∈ vs) →
       (∀ u ∈ ws, Yields td (Env.extend ⟨cb, cg⟩ ps [u]) body (.bool false)) ∨
       ∃ pre w post, ws = pre ++ w :: post ∧
@@ -955,7 +955,7 @@ theorem exists_hashmapMap {td : TypeDecls} {env : Env} {m f : Expression} {kvs :
     (hm : Yields td env m (.hashmap kvs)) (hf : Yields td env f (.closure cb cg ps body))
     (hall : ∀ p ∈ kvs, ArgsHaveType td ps [p.1, p.2] ∧
       ∃ w, Yields td (Env.extend ⟨cb, cg⟩ ps [p.1, p.2]) body w ∧ Q w) :
-    ∃ kvs', Yields td env (.hashmapMap m f) (.hashmap kvs') ∧
+    ∃ kvs', Yields td env (.prim (.builtin .hashmapMap) [] [m, f]) (.hashmap kvs') ∧
       kvs.map Prod.fst = kvs'.map Prod.fst ∧ ∀ p ∈ kvs', Q p.2 := by
   have aux : ∀ ws : KeyValues, (∀ p ∈ ws, p ∈ kvs) → ∃ ws', ws.map Prod.fst = ws'.map Prod.fst ∧
       (∀ p ∈ ws.zip ws', ArgsHaveType td ps [p.1.1, p.1.2] ∧
@@ -976,7 +976,7 @@ theorem exists_hashmapMap {td : TypeDecls} {env : Env} {m f : Expression} {kvs :
         · exact hQ
         · exact hq p hp
   obtain ⟨kvs', hk, hz, hq⟩ := aux kvs (fun _ h => h)
-  exact ⟨kvs', Eval.EHashmapMap _ _ hm hf hk (fun p hp => (hz p hp).1) (fun p hp => (hz p hp).2),
+  exact ⟨kvs', Eval.hashmapMap_intro hm hf hk (fun p hp => (hz p hp).1) (fun p hp => (hz p hp).2),
     hk, hq⟩
 
 
@@ -1107,19 +1107,23 @@ theorem CommentBatch.isWellFormed.step_exists {td : TypeDecls} {cb : Bindings} {
       k.HasType td (.struct "ServerId") → env.lookup "c" = some c →
       env.lookup x = some k → Eval.Yields td env (.structGet (.varRef sv) f) (.hashmap M) →
       (∃ b, Eval.Yields td env
-        (.optionMatch (.hashmapGet (.structGet (.varRef sv) f) (.varRef x)) (.boolLit lit) "t"
+        (.optionMatch (.prim (.builtin .hashmapGet) []
+            [.structGet (.varRef sv) f, .varRef x]) (.boolLit lit) "t"
           (.lt (.structGet (.varRef "c") "createdTimestamp") (.varRef "t"))) (.bool b)) ∧
       (∃ b, Eval.Yields td env
-        (.optionMatch (.hashmapGet (.structGet (.varRef sv) f) (.varRef x)) (.boolLit lit) "t"
+        (.optionMatch (.prim (.builtin .hashmapGet) []
+            [.structGet (.varRef sv) f, .varRef x]) (.boolLit lit) "t"
           (.lt (.varRef "t") (.structGet (.varRef "c") "createdTimestamp"))) (.bool b)) ∧
       (∃ m : Int, Eval.Yields td env
-        (.optionMatch (.hashmapGet (.structGet (.varRef sv) f) (.varRef x))
+        (.optionMatch (.prim (.builtin .hashmapGet) [] [.structGet (.varRef sv) f, .varRef x])
           (.structGet (.varRef "c") "createdTimestamp") "t"
-          (.max (.varRef "t") (.structGet (.varRef "c") "createdTimestamp"))) (.int m)) ∧
+          (.prim (.builtin .intMax) []
+              [.varRef "t", .structGet (.varRef "c") "createdTimestamp"])) (.int m)) ∧
       (∃ m : Int, Eval.Yields td env
-        (.optionMatch (.hashmapGet (.structGet (.varRef sv) f) (.varRef x))
+        (.optionMatch (.prim (.builtin .hashmapGet) [] [.structGet (.varRef sv) f, .varRef x])
           (.structGet (.varRef "c") "createdTimestamp") "t"
-          (.min (.varRef "t") (.structGet (.varRef "c") "createdTimestamp"))) (.int m)) := by
+          (.prim (.builtin .intMin) []
+              [.varRef "t", .structGet (.varRef "c") "createdTimestamp"])) (.int m)) := by
     intro env M sv x f k lit hM hk hcE hxE hsE
     rcases KeyValues.lookup?_int hSid hM hk with hn | ⟨t, ht⟩
     · have hg := Eval.Yields.hashmapGet hsE (.varRef hxE) hn
@@ -1897,7 +1901,7 @@ theorem Eval.Yields.exists_listFlatMap {td : TypeDecls} {env : Env} {e f : Expre
     (he : Yields td env e (.list vs)) (hf : Yields td env f (.closure cb cg ps body))
     (hall : ∀ u ∈ vs, ArgsHaveType td ps [u] ∧
       ∃ ws, Yields td (Env.extend ⟨cb, cg⟩ ps [u]) body (.list ws) ∧ ∀ w ∈ ws, Q w) :
-    ∃ ws, Yields td env (.listFlatMap e f) (.list ws) ∧ ∀ w ∈ ws, Q w := by
+    ∃ ws, Yields td env (.prim (.builtin .listFlatMap) [] [e, f]) (.list ws) ∧ ∀ w ∈ ws, Q w := by
   have aux : ∀ us : List Value, (∀ u ∈ us, u ∈ vs) → ∃ wss : List (List Value),
       us.length = wss.length ∧
       (∀ p ∈ us.zip wss, ArgsHaveType td ps [p.1] ∧
@@ -1928,7 +1932,7 @@ theorem Eval.Yields.exists_listFlatMap_mem {td : TypeDecls} {env : Env} {e f : E
     (he : Yields td env e (.list vs)) (hf : Yields td env f (.closure cb cg ps body))
     (hall : ∀ u ∈ vs, ArgsHaveType td ps [u] ∧
       ∃ ws, Yields td (Env.extend ⟨cb, cg⟩ ps [u]) body (.list ws) ∧ ∀ w ∈ ws, Q w) :
-    ∃ ws, Yields td env (.listFlatMap e f) (.list ws) ∧ (∀ w ∈ ws, Q w) ∧
+    ∃ ws, Yields td env (.prim (.builtin .listFlatMap) [] [e, f]) (.list ws) ∧ (∀ w ∈ ws, Q w) ∧
       ∀ u ∈ vs, ∀ ws', Yields td (Env.extend ⟨cb, cg⟩ ps [u]) body (.list ws') → ∀ w ∈ ws', w ∈ ws := by
   have aux : ∀ us : List Value, (∀ u ∈ us, u ∈ vs) → ∃ wss : List (List Value),
       us.length = wss.length ∧
@@ -2028,9 +2032,10 @@ theorem CommentBootstrapState.allComments.apply_exists {td : TypeDecls} {gs : Gl
     exact ⟨cs, .tupleGet (.varRef hlk) rfl, hcs⟩
   have hflat : ∀ (env : Env) (f : String) (M : KeyValues), CommentBootstrapState.FileMapTy td M →
       Eval.Yields td env (.structGet (.varRef "bootstrapState") f) (.hashmap M) →
-      ∃ ws, Eval.Yields td env (.listFlatMap (.hashmapToList (.structGet (.varRef "bootstrapState") f))
-        (.lam [("entry", .tuple [.struct "ModifiedFileRef", .list (.struct "Comment")])]
-          (.tupleGet (.varRef "entry") 1))) (.list ws) ∧
+      ∃ ws, Eval.Yields td env (.prim (.builtin .listFlatMap) []
+          [.prim (.builtin .hashmapToList) [] [.structGet (.varRef "bootstrapState") f],
+            .lam [("entry", .tuple [.struct "ModifiedFileRef", .list (.struct "Comment")])]
+              (.tupleGet (.varRef "entry") 1)]) (.list ws) ∧
         (∀ w ∈ ws, w.HasType td (.struct "Comment")) ∧
         ∀ q ∈ M, ∀ ds, q.2 = .list ds → ∀ c ∈ ds, c ∈ ws := by
     intro env f M hM hm
@@ -3078,7 +3083,7 @@ theorem CommentThreads.asAlist.sortThreadLists.apply_exists {td : TypeDecls} {gs
       obtain ⟨r, node, hr, hn⟩ := (hroots p.1 (List.of_mem_zip (Value.mem_sortByKey.mp hp)).1).2.2
       exact ⟨node, r, hr, hn⟩
   refine ⟨ts, .EApply _ hargs ?_, fun t ht => ?_⟩
-  · refine Eval.Yields.let_ (Eval.EListSortOn _ _
+  · refine Eval.Yields.let_ (Eval.listSortOn_intro
       (Eval.Yields.tupleGet (.varRef (by yields_lookup)) rfl) Eval.Yields.lam hklen
       (fun p hp => .cons "c" (hroots p.1 (List.of_mem_zip hp).1).1 .nil)
       (fun p hp => by
@@ -3117,7 +3122,7 @@ theorem Eval.Yields.existsQ_listSortBy {td : TypeDecls} {env : Env} {e f : Expre
     (hcall : ∀ a ∈ vs, ∀ b ∈ vs, ArgsHaveType td ps [a, b] ∧
       ∃ r : Bool, Eval.Yields td (Env.extend ⟨cb, cg⟩ ps [a, b]) body (.bool r))
     (hQ : ∀ vs', (∀ x, x ∈ vs' ↔ x ∈ vs) → Q (.list vs')) :
-    ∃ v, Eval.Yields td env (.listSortBy e f) v ∧ Q v := by
+    ∃ v, Eval.Yields td env (.prim (.builtin .listSortBy) [] [e, f]) v ∧ Q v := by
   classical
   let cmp : Value → Value → Bool := fun a b =>
     if h : a ∈ vs ∧ b ∈ vs then Classical.choose (hcall a h.1 b h.2).2 else false
@@ -3303,9 +3308,10 @@ theorem Eval.Yields.listFindIndex_cases {td : TypeDecls} {env : Env} {e f : Expr
     (he : Eval.Yields td env e (.list vs)) (hf : Eval.Yields td env f (.closure cb cg ps body))
     (hall : ∀ u ∈ vs, ArgsHaveType td ps [u] ∧
       ∃ b, Eval.Yields td (Env.extend ⟨cb, cg⟩ ps [u]) body (.bool b)) :
-    Eval.Yields td env (.listFindIndex e f) (.option none) ∨
+    Eval.Yields td env (.prim (.builtin .listFindIndex) [] [e, f]) (.option none) ∨
       ∃ i : Nat, i < vs.length ∧
-        Eval.Yields td env (.listFindIndex e f) (.option (some (.int (i : Int)))) := by
+        Eval.Yields td env (.prim (.builtin .listFindIndex) [] [e, f])
+          (.option (some (.int (i : Int)))) := by
   have split : ∀ ws : List Value, (∀ u ∈ ws, u ∈ vs) →
       (∀ u ∈ ws, Eval.Yields td (Env.extend ⟨cb, cg⟩ ps [u]) body (.bool false)) ∨
       ∃ pre w post, ws = pre ++ w :: post ∧
@@ -3345,7 +3351,8 @@ theorem Eval.Yields.exists_optionMatch_findIndex {td : TypeDecls} {env : Env} {e
     (hn : ∃ v, Eval.Yields td env nbody v)
     (hs : ∀ i : Nat, i < vs.length →
       ∃ v, Eval.Yields td ⟨(x, .int (i : Int)) :: env.bindings, env.globals⟩ sbody v) :
-    ∃ v, Eval.Yields td env (.optionMatch (.listFindIndex e f) nbody x sbody) v := by
+    ∃ v, Eval.Yields td env
+      (.optionMatch (.prim (.builtin .listFindIndex) [] [e, f]) nbody x sbody) v := by
   rcases Eval.Yields.listFindIndex_cases he hf hall with hnone | ⟨i, hi, hsome⟩
   · obtain ⟨v, hv⟩ := hn
     exact ⟨v, .optionMatch_none hnone hv⟩
@@ -3362,7 +3369,8 @@ theorem Eval.Yields.existsQ_optionMatch_findIndex {td : TypeDecls} {env : Env}
     (hn : ∃ v, Eval.Yields td env nbody v ∧ Q v)
     (hs : ∀ i : Nat, i < vs.length →
       ∃ v, Eval.Yields td ⟨(x, .int (i : Int)) :: env.bindings, env.globals⟩ sbody v ∧ Q v) :
-    ∃ v, Eval.Yields td env (.optionMatch (.listFindIndex e f) nbody x sbody) v ∧ Q v := by
+    ∃ v, Eval.Yields td env
+      (.optionMatch (.prim (.builtin .listFindIndex) [] [e, f]) nbody x sbody) v ∧ Q v := by
   rcases Eval.Yields.listFindIndex_cases he hf hall with hnone | ⟨i, hi, hsome⟩
   · obtain ⟨v, hv, hq⟩ := hn
     exact ⟨v, .optionMatch_none hnone hv, hq⟩
@@ -3569,7 +3577,7 @@ theorem CommentThreads.previousThread.apply_exists {td : TypeDecls} {gs : Global
       obtain ⟨x, hx, -⟩ := htVal last hlast
       obtain ⟨r, hr⟩ := hts last hlast
       exact ⟨_, .listMatch_cons (.varRef (by yields_lookup))
-        (.listMatch_cons (hrev ▸ Eval.EListReverse _ (Eval.Yields.lcons (.varRef (by yields_lookup))
+        (.listMatch_cons (hrev ▸ Eval.listReverse_intro (Eval.Yields.lcons (.varRef (by yields_lookup))
             (.varRef (by yields_lookup))))
           (.optionSome (.structNew (.cons "version" (.varRef (by yields_lookup))
             (.cons "thread" (.varRef (by yields_lookup))

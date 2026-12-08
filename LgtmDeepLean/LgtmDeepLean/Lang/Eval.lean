@@ -3,6 +3,7 @@ module
 public import LgtmDeepLean.Lang.IR
 public import LgtmDeepLean.Lang.TypeCheck
 public import LgtmDeepLean.Lang.Value
+public import LgtmDeepLean.Lang.Prim
 
 /-! # Evaluation
 
@@ -183,27 +184,7 @@ is why the *type* of each has to come from the declaration when `Eval.hasType` t
   EMinus (e₁ : Expression) (e₂ : Expression) :
     Eval td env e₁ (.int n₁) →
       Eval td env e₂ (.int n₂) → Eval td env (.minus e₁ e₂) (.int (n₁ - n₂))
-  /-- The smaller and the larger of two `int`s, which is `Int`'s own `min` and `max`: both operands
-are evaluated, the way `EPlus`'s are, so neither form short-circuits on an operand that already
-settles the answer. -/
-  |
-  EMin (e₁ : Expression) (e₂ : Expression) :
-    Eval td env e₁ (.int n₁) →
-      Eval td env e₂ (.int n₂) → Eval td env (.min e₁ e₂) (.int (min n₁ n₂))
-  |
-  EMax (e₁ : Expression) (e₂ : Expression) :
-    Eval td env e₁ (.int n₁) →
-      Eval td env e₂ (.int n₂) → Eval td env (.max e₁ e₂) (.int (max n₁ n₂))
   | EStringLit (s : String) : Eval td env (.stringLit s) (.string s)
-  /-- A string's length is its count of characters, cast to an `Int` as `EListLength`'s is. -/
-  |
-  EStringLength (e : Expression) :
-    Eval td env e (.string s) → Eval td env (.stringLength e) (.int (s.length : Int))
-  /-- A path's file name is `String.posixFileName` of the string, as an option of strings. -/
-  |
-  EFilePathFileName (e : Expression) :
-    Eval td env e (.string s) →
-      Eval td env (.filePathFileName e) (.option (s.posixFileName.map .string))
   /-- An empty option evaluates to the empty value, and its annotation goes nowhere: a value carries no
 type, so what the annotation is for is `Expression.infer` alone — exactly as `ENil` drops `lnil`'s. -/
   | ENone (ty : Ty) : Eval td env (.optionNone ty) (.option none)
@@ -288,297 +269,6 @@ what typing rules out. -/
     Eval td env scrut (.list (w :: ws)) →
       Eval td ⟨(hd, w) :: (tl, .list ws) :: env.bindings, env.globals⟩ cbody v →
       Eval td env (.listMatch scrut nbody hd tl cbody) v
-  /-- An index evaluates the list and the index and hands back the option of what the list holds at
-that position.
-
-One rule rather than the two a match on a list has, and for the reason `EHashmapGet` is one:
-`Value.index?` is a function on a list and a position that answers for both cases, so a proof is left
-with the list, the index, and what that said about the two rather than with a case to choose.  An
-index the list has no element at is not among the things that can go wrong — it is the empty option,
-which is a value like any other, exactly as a key the map does not bind is.
-
-Both operands are always evaluated, the way a comparison's two are: neither is in a position to make
-the other unnecessary.  Unlike a get there is no premise beyond them, since nothing is compared — the
-lookup is total, so a non-list first operand and a non-`int` second are the only things that can go
-wrong here, and that is what typing rules out. -/
-  |
-  EListIndex (l i : Expression) :
-    Eval td env l (.list vs) →
-      Eval td env i (.int n) → Eval td env (.listIndex l i) (.option (Value.index? vs n))
-  /-- A filter evaluates the list and the predicate, calls the predicate once per element, and hands
-back the elements it accepted in the order they were in.
-
-`p` is `EListSortBy`'s `cmp` one argument in, and the rule turns on it for the same reason:
-`List.filter` needs a `Value → Bool` and a DSL function is not one, so the rule asks for a Lean
-function and then holds it to the DSL one — `Eval ... body (.bool (p u))` at every element is what
-says the two agree.  A predicate that gets stuck on some element is a filter with no such `p` to be
-had, and so no value.
-
-Every element is spoken for, unlike `EListFindIndexSome`, whose premise stops at the first match:
-each element is either kept or dropped, so there is nothing a filter can leave unasked and no short
-circuit to carry.
-
-What comes back is the elements that went in, which is what `EListReverse` and the sorts also
-hand back; how many of them there are is the one thing nothing here pins down, and that is where
-this parts company with `EListMap`. -/
-  |
-  EListFilter (e f : Expression) :
-    Eval td env e (.list vs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      (∀ u ∈ vs, ArgsHaveType td ps [u]) →
-      (∀ u ∈ vs, Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [u]) body (.bool (p u))) →
-      Eval td env (.listFilter e f) (.list (vs.filter p))
-  /-- Map `f` over `e` (of type List α).
-
-The length equality clause is a guarantee that the result list is always
-the same length as the input. -/
-  |
-  EListMap (e f : Expression) :
-    Eval td env e (.list vs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      vs.length = vs'.length →
-      (∀ p ∈ vs.zip vs', ArgsHaveType td ps [p.1]) →
-      (∀ p ∈ vs.zip vs', Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [p.1]) body p.2) →
-      Eval td env (.listMap e f) (.list vs')
-  /-- A flat mapping over a list is `EListMap`'s call per element with the results run together: each
-call produces a list, and what comes back is those lists one after another.
-
-`vss` is a `List (List Value)` where a mapping's `vs'` is a `List Value`, and that is the whole of
-the difference between the two rules.  The lengths that agree are still the operand's and the calls'
-— one list produced per element — so the premises line up premise for premise; `List.flatten` is
-what then makes the result a list of elements again, and it is a function rather than a premise for
-the reason `Value.sortByKey` is one: the order the pieces go in is settled by the list that was
-given, so there is nothing for a premise to pin down.
-
-The length is what no premise mentions, unlike `EListMap`, whose first premise over the elements is
-exactly the guarantee that the result is as long as its operand.  A call returning the empty list
-drops its element and one returning several puts several in its place, which is what a mapping
-cannot do and what this form is for.
-
-The calls are `EListMap`'s otherwise: the element is the one argument, `ArgsHaveType` holds it to
-the closure's parameter, and the body is evaluated in the environment the closure captured.  What
-each one must produce is a `.list`, which is the one thing asked of a call's result here and is what
-typing guarantees. -/
-  |
-  EListFlatMap (e f : Expression) :
-    Eval td env e (.list vs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      vs.length = vss.length →
-      (∀ p ∈ vs.zip vss, ArgsHaveType td ps [p.1]) →
-      (∀ p ∈ vs.zip vss, Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [p.1]) body (.list p.2)) →
-      Eval td env (.listFlatMap e f) (.list vss.flatten)
-  /-- A length evaluates the list and hands back how many elements it has, as an `int`.
-
-`List.length` is a `Nat` and `Value.int` holds an `Int`, so the count is cast on the way out: the IR
-has no natural number type, and a length is one of the few places a `Nat` would otherwise appear.
-The cast is total and loses nothing — a length is never negative — which is why this needs no premise
-beyond evaluating the operand.
-
-The elements are not looked at, only counted, so unlike `EListReverse` this is a rule whose result
-mentions none of them.  A non-list operand leaves it stuck, which is the only thing that can go
-wrong here and is exactly what typing rules out. -/
-  |
-  EListLength (e : Expression) :
-    Eval td env e (.list vs) → Eval td env (.listLength e) (.int (vs.length : Int))
-  /-- A search evaluates the list and the predicate, calls the predicate on the elements in order,
-and hands back the index of the first one that answered `true`.
-
-Two rules rather than one, the way `ite` has two: the value is an option, and which of its two shapes
-it is is what the calls answered.  `pre ++ w :: post` is what says *first* — every element before `w`
-answered `false`, `w` answered `true`, and how many came before it is the index.
-
-`post` is the one thing no premise speaks of, and that is the short circuit: the elements after the
-match are never handed to the predicate, so a search whose predicate would be stuck on one of them
-has a value anyway.  That is where this parts company with `EListSortBy`, whose comparison must
-answer for every pair of elements it is asked about.
-
-The calls are `EListMap`'s otherwise: the element is the one argument, `ArgsHaveType` holds it to the
-closure's parameter, and the body is evaluated in the environment the closure captured.  What each one
-must produce is a `.bool`, which is the one thing asked of a call's result here and is what typing
-guarantees.
-
-The index is a `Nat` cast to the `Int` a `Value.int` holds, exactly as `EListLength`'s count is: the
-IR has no natural number type, and a position is never negative. -/
-  |
-  EListFindIndexSome (e f : Expression) :
-    Eval td env e (.list (pre ++ w :: post)) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      (∀ u ∈ pre, ArgsHaveType td ps [u]) →
-      (∀ u ∈ pre, Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [u]) body (.bool false)) →
-      ArgsHaveType td ps [w] →
-      Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [w]) body (.bool true) →
-      Eval td env (.listFindIndex e f) (.option (some (.int (pre.length : Int))))
-  /-- And a search that found nothing: every element answered `false`, so there is no index and the
-value is the empty option.
-
-This is the one of the two rules that speaks for the whole list, where the other stops at the first
-match — a search that finds nothing is the search that has been made to look at every element. -/
-  |
-  EListFindIndexNone (e f : Expression) :
-    Eval td env e (.list vs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      (∀ u ∈ vs, ArgsHaveType td ps [u]) →
-      (∀ u ∈ vs, Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [u]) body (.bool false)) →
-      Eval td env (.listFindIndex e f) (.option none)
-  |
-  EListReverse (e : Expression) :
-    Eval td env e (.list vs) → Eval td env (.listReverse e) (.list vs.reverse)
-  /-- A sort evaluates the list and the projection, calls the projection once per element to get that
-element's key, and hands the elements back in the order their keys put them in.
-
-The calls are `EListMap`'s, premise for premise: one argument apiece, `ArgsHaveType` holding the
-element to the closure's parameter rather than entering a function it was not written for, and the
-body evaluated in the environment the closure captured rather than in the one the sort was written
-in.  What they produce is where the two forms part company — a key rather than an element.  The keys
-go into `Value.sortByKey` and nowhere else, and what comes back out is the list that went in,
-reordered: a sort calls a function per element and still returns a list of the type it was given.
-
-`Value.sortByKey` is stable, so the elements of equal keys come back in the order they were in.
-
-The last premise is what makes a pair of keys the comparison has no answer for stuck, the way
-`ELt`'s is, and it is over the keys rather than over the elements: `Ty.orderable` is asked of the
-projection's result type and of nothing else, so the elements are of no type the ordering has to
-reach the bottom of. -/
-  |
-  EListSortOn (e f : Expression) :
-    Eval td env e (.list vs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      vs.length = ks.length →
-      (∀ p ∈ vs.zip ks, ArgsHaveType td ps [p.1]) →
-      (∀ p ∈ vs.zip ks, Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [p.1]) body p.2) →
-      (∀ k ∈ ks, ∀ k' ∈ ks, (Value.cmp? k k').isSome) →
-      Eval td env (.listSortOn e f) (.list ((Value.sortByKey (vs.zip ks)).map Prod.fst))
-  /-- A sort by a comparison evaluates the list and the comparison, calls the comparison on each pair
-of elements, and hands the elements back in the order those answers put them in.
-
-`cmp` is the function the whole rule turns on: `Value.sortWith` needs a `Value → Value → Bool` and a
-DSL function is not one, so the rule asks for a Lean function and then holds it to the DSL one —
-`Eval ... body (.bool (cmp a b))` at every pair of elements is what says the two agree.  A comparison
-that gets stuck on some pair of them is a sort with no such `cmp` to be had, and so no value, exactly
-as `EListSortOn` has none where a key cannot be compared.  Over pairs rather than over the elements
-singly, which is what sets this apart from every other rule that calls a function: a key is read off
-one element and a comparison is asked about two.
-
-Only pairs drawn from the list are spoken for, which is all `mergeSort` ever asks about; what `cmp`
-answers elsewhere decides nothing.
-
-The calls are `EListSortOn`'s otherwise, premise for premise: `ArgsHaveType` holding the two
-elements to the closure's parameters rather than entering a function they do not fit, and the body
-evaluated in the environment the closure captured.  There is no premise over the answers, where
-`EListSortOn` has one over the keys: a `bool` is the answer and there is nothing further to compare.
-
-`Value.sortWith` is stable, so elements the comparison does not separate come back in the order they
-were in. -/
-  |
-  EListSortBy (e f : Expression) :
-    Eval td env e (.list vs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      (∀ a ∈ vs, ∀ b ∈ vs, ArgsHaveType td ps [a, b]) →
-      (∀ a ∈ vs,
-        ∀ b ∈ vs, Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [a, b]) body (.bool (cmp a b))) →
-      Eval td env (.listSortBy e f) (.list (Value.sortWith cmp vs))
-  /-- A left fold evaluates the list, the initial accumulator and the step function, then calls the
-step on the accumulator and each element in order, and hands back the last accumulator.
-
-`accs` are the accumulators after each step, one per element, so `List.foldSteps` pairs each call's
-arguments with what it produced, the way `EListMap`'s zip pairs an element with its result.  An
-empty list makes no calls and hands back the initial accumulator. -/
-  |
-  EListFoldl (e i f : Expression) :
-    Eval td env e (.list vs) →
-      Eval td env i a →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      vs.length = accs.length →
-      (∀ p ∈ List.foldSteps a vs accs, ArgsHaveType td ps [p.1.1, p.1.2]) →
-      (∀ p ∈ List.foldSteps a vs accs,
-        Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [p.1.1, p.1.2]) body p.2) →
-      accs.getLastD a = v → Eval td env (.listFoldl e i f) v
-  /-- An array index evaluates the array and the position and reads the element there, if any:
-`EListIndex` over an array. -/
-  |
-  EArrayIndex (a i : Expression) :
-    Eval td env a (.array vs) →
-      Eval td env i (.int n) → Eval td env (.arrayIndex a i) (.option (Value.arrayIndex? vs n))
-  /-- Converting an array to a list keeps its elements in order. -/
-  |
-  EArrayToList (a : Expression) :
-    Eval td env a (.array vs) → Eval td env (.arrayToList a) (.list vs.toList)
-  /-- Converting a list to an array keeps its elements in order. -/
-  |
-  EArrayFromList (l : Expression) :
-    Eval td env l (.list vs) → Eval td env (.arrayFromList l) (.array vs.toArray)
-  /-- The empty hashmap, binding nothing.  Its two annotations go nowhere, for the reason `ENil` drops
-`lnil`'s and `ENone` drops `optionNone`'s: a value carries no type, so what they are for is
-`Expression.infer` alone. -/
-  | EHashmapEmpty (kt vt : Ty) : Eval td env (.hashmapEmpty kt vt) (.hashmap [])
-  /-- A put evaluates the map, the key and the value, and rebinds: the new binding on the front of
-what the map had with any binding for that key dropped.
-
-All three are always evaluated, the way a comparison's two operands are: none of them is in a
-position to make another unnecessary.
-
-`KeyValues.erase?` is where the keys are compared, and its `none` is what leaves this stuck — a key
-in the map that the new one cannot be compared with, which is the only thing that can go wrong here
-and is exactly what `Ty.comparable` on the key type rules out.  Putting the new binding on the front
-of an *erase* rather than in place is what makes this a map rather than a stack of shadowed
-bindings: a key is bound once, so there is never a later binding for `KeyValues.lookup?` to walk
-past. -/
-  |
-  EHashmapPut (m k v : Expression) :
-    Eval td env m (.hashmap kvs) →
-      Eval td env k vk →
-      Eval td env v vv →
-      KeyValues.erase? kvs vk = some kvs' →
-      Eval td env (.hashmapPut m k v) (.hashmap ((vk, vv) :: kvs'))
-  /-- A get evaluates the map and the key and hands back the option of what that key is bound to.
-
-One rule rather than the two `optionMatch` has, and for the reason `EEquals` is one rule: what a
-proof is left with here is not a choice between branches but the map, the key, and what
-`KeyValues.lookup?` said about the two.  A key the map does not bind is not one of the things that
-can go wrong — it is the empty option, which is a value like any other — and the `none` that leaves
-this stuck is the one a put's does. -/
-  |
-  EHashmapGet (m k : Expression) :
-    Eval td env m (.hashmap kvs) →
-      Eval td env k vk →
-      KeyValues.lookup? kvs vk = some o → Eval td env (.hashmapGet m k) (.option o)
-  /-- A mapping evaluates the map and the function, then calls that function once per binding — the
-key and the value it is bound to as the two arguments — and binds the key to what the call produced.
-
-The keys are the map's own, which is what `kvs.map Prod.fst = kvs'.map Prod.fst` says: a mapping
-rebinds no key, drops no binding and introduces none, so nothing is compared and this needs no
-`KeyValues` premise, exactly as `EHashmapToList` needs none.  The order is the map's too, for the
-same reason a conversion's is — one value apiece is replaced and nothing is moved.
-
-The two premises over the zip are `EApp`'s two, one per binding: `ArgsHaveType` is what makes a
-function the key and the value do not fit stuck rather than entered with arguments it was not
-written for, and the body is evaluated in the environment the closure captured extended with its
-parameters, which is where a call evaluates it.  A second operand that evaluates to something other
-than a closure is the only other thing that can go wrong here, and that is what typing rules out. -/
-  |
-  EHashmapMap (m f : Expression) :
-    Eval td env m (.hashmap kvs) →
-      Eval td env f (.closure cbindings cglobals ps body) →
-      kvs.map Prod.fst = kvs'.map Prod.fst →
-      (∀ p ∈ kvs.zip kvs', ArgsHaveType td ps [p.1.1, p.1.2]) →
-      (∀ p ∈ kvs.zip kvs',
-        Eval td (Env.extend ⟨cbindings, cglobals⟩ ps [p.1.1, p.1.2]) body p.2.2) →
-      Eval td env (.hashmapMap m f) (.hashmap kvs')
-  /-- A `toList` evaluates the map and hands its bindings back as a list, one two-element tuple per
-binding: the key beside the value it is bound to.
-
-Nothing is compared and nothing can go wrong, so this has no `KeyValues`
-premise — the bindings are already the list this produces, and the walk is `List.map` over them.
-
-The order is the map's own, which is the order the bindings were put in: `Value.hashmap` canonicalizes
-nothing, so two maps binding the same keys to the same values convert to lists that differ whenever
-they were built in different orders.  That is the same fact `Ty.comparable` turns a hashmap type down
-for, and converting does not escape it — `tuple [kt, vt]` is comparable where `hashmap kt vt` is not,
-but what two converted maps then compare equal is the bindings *and* their order. -/
-  |
-  EHashmapToList (m : Expression) :
-    Eval td env m (.hashmap kvs) →
-      Eval td env (.hashmapToList m) (.list (kvs.map fun p => .tuple [p.1, p.2]))
   /-- Building a tuple evaluates one expression per element and keeps the values in the order they
 were given, which is the order the type the expression is inferred at gives them.
 
@@ -601,6 +291,23 @@ at it. -/
   |
   ETupleGet (e : Expression) (i : Nat) :
     Eval td env e (.tuple vs) → vs[i]? = some v → Eval td env (.tupleGet e i) v
+  /-- A primitive evaluates its operands left to right, then runs its implementation over their
+values.  Each call the implementation makes is a record of `trace`: a closure, taken apart, called
+with arguments that fit its parameters and answered by evaluating its body in the environment it
+captured — the two premises over `trace`, which are `EApp`'s.  `Prog.Replays` is what holds the
+implementation to those answers, and mentions no evaluation itself.
+
+The trace is guessed, the way `EApp`'s argument values are, and that is what keeps this one
+relation: the implementation is an ordinary Lean function, and the only evaluation it needs is of
+closure bodies, which happens here. -/
+  |
+  EPrim (r : PrimRef) (tys : List Ty) (args : List Expression) :
+    r.spec? = some s →
+      args.length = vs.length →
+      (∀ p ∈ args.zip vs, Eval td env p.1 p.2) →
+      (∀ c ∈ trace, ArgsHaveType td c.ps c.args) →
+      (∀ c ∈ trace, Eval td (Env.extend ⟨c.cb, c.cg⟩ c.ps c.args) c.body c.res) →
+      (s.impl vs).Replays trace v → Eval td env (.prim r tys args) v
 
 /-! `Expression.unreachable` is the one form with no rule above, and the omission is the whole of
 what the form is.  Every other way to be stuck is something typing rules out — a condition that is
@@ -680,13 +387,6 @@ produced beside what the operation made of them. -/
   cases h with
   | EMinus _ _ h₁ h₂ => exact ⟨_, _, h₁, h₂, rfl⟩
 
-@[grind →] public theorem Eval.min_inv {td : TypeDecls} {env : Env} {e₁ e₂ : Expression} {v : Value}
-    (h : Eval td env (.min e₁ e₂) v) :
-    ∃ n₁ n₂ : Int, Eval td env e₁ (.int n₁) ∧ Eval td env e₂ (.int n₂) ∧
-      v = .int (min n₁ n₂) := by
-  cases h with
-  | EMin _ _ h₁ h₂ => exact ⟨_, _, h₁, h₂, rfl⟩
-
 /-- A negation hands back the `Bool` its operand produced beside its own answer, the way the
 arithmetic above hands back the `Int`s.  `boolAnd` and `boolOr` have none of these: each has two
 rules, and which one fired is what the operands' values say rather than the form. -/
@@ -734,19 +434,6 @@ public theorem Eval.structGet_varRef_eq {td : TypeDecls} {env : Env} {x : String
   cases h with
   | ETupleNew _ hlen hev => exact ⟨_, rfl, hlen, hev⟩
 
-@[grind →] public theorem Eval.hashmapGet_inv {td : TypeDecls} {env : Env} {m k : Expression}
-    {o : Option Value} (h : Eval td env (.hashmapGet m k) (.option o)) :
-    ∃ kvs vk, Eval td env m (.hashmap kvs) ∧ Eval td env k vk ∧
-      KeyValues.lookup? kvs vk = some o := by
-  cases h with
-  | EHashmapGet _ _ hm hk hlookup => exact ⟨_, _, hm, hk, hlookup⟩
-
-@[grind →] public theorem Eval.hashmapToList_inv {td : TypeDecls} {env : Env} {m : Expression}
-    {vs : List Value} (h : Eval td env (.hashmapToList m) (.list vs)) :
-    ∃ kvs, Eval td env m (.hashmap kvs) ∧ vs = kvs.map fun p => .tuple [p.1, p.2] := by
-  cases h with
-  | EHashmapToList _ hm => exact ⟨_, hm, rfl⟩
-
 /-- A match on an option whose empty case is an `unreachable` took the other case: there is no rule
 for an `unreachable`, so a value for the match at all is a value for the scrutinee. -/
 @[grind →] public theorem Eval.optionMatch_unreachable_inv {td : TypeDecls} {env : Env} {scrut : Expression}
@@ -791,170 +478,11 @@ be the one meant, so there is no half to rule out and the case split is what a p
   | EExceptMatchError _ _ _ _ _ hscrut hbody => exact ⟨_, .inl ⟨hscrut, hbody⟩⟩
   | EExceptMatchOk _ _ _ _ _ hscrut hbody => exact ⟨_, .inr ⟨hscrut, hbody⟩⟩
 
-/-- An index inverted is its one rule read backwards: the list, the position, and the option
-`Value.index?` made of the two.
-
-No disjunction, unlike `Eval.listFindIndex_inv`: one rule answers for an index the list has an
-element at and for one it does not, so what the value is is settled by the function rather than by a
-case a proof has to make. -/
-@[grind →] public theorem Eval.listIndex_inv {td : TypeDecls} {env : Env} {l i : Expression} {v : Value}
-    (h : Eval td env (.listIndex l i) v) :
-    ∃ vs n, Eval td env l (.list vs) ∧ Eval td env i (.int n) ∧
-      v = .option (Value.index? vs n) := by
-  cases h with
-  | EListIndex _ _ hl hi => exact ⟨_, _, hl, hi, rfl⟩
-
-/-- A length inverted: the list its operand produced, and how many elements it had.  The cast to the
-`Int` a `Value.int` holds is the rule's own, so what this hands back is the `Nat` the list has and
-the equation it stands in. -/
-@[grind →] public theorem Eval.listLength_inv {td : TypeDecls} {env : Env} {e : Expression} {v : Value}
-    (h : Eval td env (.listLength e) v) :
-    ∃ vs, Eval td env e (.list vs) ∧ v = .int (vs.length : Int) := by
-  cases h with
-  | EListLength _ he => exact ⟨_, he, rfl⟩
-
-/-- An array index inverted: the array, the position, and what `Value.arrayIndex?` read there. -/
-@[grind →] public theorem Eval.arrayIndex_inv {td : TypeDecls} {env : Env} {a i : Expression}
-    {v : Value} (h : Eval td env (.arrayIndex a i) v) :
-    ∃ vs n, Eval td env a (.array vs) ∧ Eval td env i (.int n) ∧
-      v = .option (Value.arrayIndex? vs n) := by
-  cases h with
-  | EArrayIndex _ _ ha hi => exact ⟨_, _, ha, hi, rfl⟩
-
-@[grind →] public theorem Eval.arrayToList_inv {td : TypeDecls} {env : Env} {a : Expression}
-    {v : Value} (h : Eval td env (.arrayToList a) v) :
-    ∃ vs, Eval td env a (.array vs) ∧ v = .list vs.toList := by
-  cases h with
-  | EArrayToList _ ha => exact ⟨_, ha, rfl⟩
-
-@[grind →] public theorem Eval.arrayFromList_inv {td : TypeDecls} {env : Env} {l : Expression}
-    {v : Value} (h : Eval td env (.arrayFromList l) v) :
-    ∃ vs, Eval td env l (.list vs) ∧ v = .array vs.toArray := by
-  cases h with
-  | EArrayFromList _ hl => exact ⟨_, hl, rfl⟩
-
-/-- A string length inverted: the string its operand produced, and its length. -/
-@[grind →] public theorem Eval.stringLength_inv {td : TypeDecls} {env : Env} {e : Expression}
-    {v : Value} (h : Eval td env (.stringLength e) v) :
-    ∃ s, Eval td env e (.string s) ∧ v = .int (s.length : Int) := by
-  cases h with
-  | EStringLength _ he => exact ⟨_, he, rfl⟩
-
-/-- A file name inverted: the string its operand produced, and its file name. -/
-@[grind →] public theorem Eval.filePathFileName_inv {td : TypeDecls} {env : Env} {e : Expression}
-    {v : Value} (h : Eval td env (.filePathFileName e) v) :
-    ∃ s, Eval td env e (.string s) ∧ v = .option (s.posixFileName.map .string) := by
-  cases h with
-  | EFilePathFileName _ he => exact ⟨_, he, rfl⟩
-
-/-- A filter inverted: the list, the predicate's answer at every element, and the value as the
-filtering of the one by the other.
-
-`p` is existential, the way `Eval.listSortBy_inv`'s `cmp` is — the rule holds an arbitrary Lean
-function to the DSL one only at the elements of the list, so no inversion can hand back more than
-*some* such function.  What this hands back beside it is the calls, which is what that one cannot:
-a filter asks about every element, so the answers are there to be read, and `List.mem_filter` over
-them is how a proof says which elements came back.
-
-`ArgsHaveType` premises are dropped as they are everywhere here. -/
-@[grind →] public theorem Eval.listFilter_inv {td : TypeDecls} {env : Env} {e f : Expression}
-    {v : Value} (h : Eval td env (.listFilter e f) v) :
-    ∃ vs p cb cg ps body, Eval td env e (.list vs) ∧ Eval td env f (.closure cb cg ps body) ∧
-      (∀ u ∈ vs, Eval td (Env.extend ⟨cb, cg⟩ ps [u]) body (.bool (p u))) ∧
-        v = .list (vs.filter p) := by
-  cases h with
-  | EListFilter _ _ he hf _ hev => exact ⟨_, _, _, _, _, _, he, hf, hev, rfl⟩
-
-@[grind →] public theorem Eval.listMap_inv {td : TypeDecls} {env : Env} {e f : Expression} {v : Value}
-    (h : Eval td env (.listMap e f) v) :
-    ∃ vs vs' cb cg ps body, Eval td env e (.list vs) ∧ Eval td env f (.closure cb cg ps body) ∧
-      vs.length = vs'.length ∧
-      (∀ p ∈ vs.zip vs', Eval td (Env.extend ⟨cb, cg⟩ ps [p.1]) body p.2) ∧ v = .list vs' := by
-  cases h with
-  | EListMap _ _ he hf hlen _ hev => exact ⟨_, _, _, _, _, _, he, hf, hlen, hev, rfl⟩
-
-@[grind →] public theorem Eval.listFlatMap_inv {td : TypeDecls} {env : Env} {e f : Expression} {v : Value}
-    (h : Eval td env (.listFlatMap e f) v) :
-    ∃ vs vss cb cg ps body, Eval td env e (.list vs) ∧ Eval td env f (.closure cb cg ps body) ∧
-      vs.length = vss.length ∧
-      (∀ p ∈ vs.zip vss, Eval td (Env.extend ⟨cb, cg⟩ ps [p.1]) body (.list p.2)) ∧
-      v = .list vss.flatten := by
-  cases h with
-  | EListFlatMap _ _ he hf hlen _ hev => exact ⟨_, _, _, _, _, _, he, hf, hlen, hev, rfl⟩
-
-/-- The keys are what the sort's order is read off, so they are what this hands back beside the
-elements: the value is the elements paired with their keys and reordered, which is the rule's own
-`Value.sortByKey`.
-
-The comparability premise is dropped with the `ArgsHaveType` ones.  It is what makes a sort whose
-keys cannot all be compared stuck, and the order the value carries is `Value.sortByKey`'s whether or
-not a proof has it to hand. -/
-@[grind →] public theorem Eval.listSortOn_inv {td : TypeDecls} {env : Env} {e f : Expression} {v : Value}
-    (h : Eval td env (.listSortOn e f) v) :
-    ∃ vs ks cb cg ps body, Eval td env e (.list vs) ∧ Eval td env f (.closure cb cg ps body) ∧
-      vs.length = ks.length ∧
-      (∀ p ∈ vs.zip ks, Eval td (Env.extend ⟨cb, cg⟩ ps [p.1]) body p.2) ∧
-      v = .list ((Value.sortByKey (vs.zip ks)).map Prod.fst) := by
-  cases h with
-  | EListSortOn _ _ he hf hlen _ hev _ => exact ⟨_, _, _, _, _, _, he, hf, hlen, hev, rfl⟩
-
-/-- Sorting by a comparison rearranges and nothing else, which is all this says: the `cmp` the rule
-holds to the DSL function is existential here, so what is left is that the value is *some* stable
-sort of the elements — enough for every fact about which elements it holds, and for nothing about
-the order they are in.  A proof that needs the order has to `cases` the evaluation and work from the
-comparison's own answers. -/
-@[grind →] public theorem Eval.listSortBy_inv {td : TypeDecls} {env : Env} {e f : Expression} {v : Value}
-    (h : Eval td env (.listSortBy e f) v) :
-    ∃ vs cmp, Eval td env e (.list vs) ∧ v = .list (Value.sortWith cmp vs) := by
-  cases h with
-  | EListSortBy _ _ he _ _ _ => exact ⟨_, _, he, rfl⟩
-
-/-- A fold inverted: the list, the initial accumulator, the closure, and the run of calls ending at
-the value. -/
-@[grind →] public theorem Eval.listFoldl_inv {td : TypeDecls} {env : Env} {e i f : Expression}
-    {v : Value} (h : Eval td env (.listFoldl e i f) v) :
-    ∃ vs a accs cb cg ps body, Eval td env e (.list vs) ∧ Eval td env i a ∧
-      Eval td env f (.closure cb cg ps body) ∧ vs.length = accs.length ∧
-      (∀ p ∈ List.foldSteps a vs accs,
-        Eval td (Env.extend ⟨cb, cg⟩ ps [p.1.1, p.1.2]) body p.2) ∧ v = accs.getLastD a := by
-  cases h with
-  | EListFoldl _ _ _ he hi hf hlen _ hev hlast =>
-    exact ⟨_, _, _, _, _, _, _, he, hi, hf, hlen, hev, hlast.symm⟩
-
-/-- A search inverted is its two rules read as the two shapes its value can have: an index, with
-every element before it one the predicate turned down and the element at it the one it accepted, or
-the empty option with every element turned down.
-
-Which disjunct holds is settled by the value rather than by anything a proof has to choose — an
-`.option (some ...)` is the first rule's and an `.option none` the second's, since neither rule
-produces the other's shape.  So a proof that knows what the search answered has one case to make.
-
-`post` is existential and nothing is said about it: the elements after the match were never handed to
-the predicate, which is the short circuit the rule carries and the one thing this inversion cannot
-hand back.
-
-`ArgsHaveType` premises are dropped as they are everywhere here. -/
-@[grind →] public theorem Eval.listFindIndex_inv {td : TypeDecls} {env : Env} {e f : Expression} {v : Value}
-    (h : Eval td env (.listFindIndex e f) v) :
-    ∃ vs cb cg ps body, Eval td env e (.list vs) ∧ Eval td env f (.closure cb cg ps body) ∧
-      ((∃ pre w post,
-            vs = pre ++ w :: post ∧
-              (∀ u ∈ pre, Eval td (Env.extend ⟨cb, cg⟩ ps [u]) body (.bool false)) ∧
-                Eval td (Env.extend ⟨cb, cg⟩ ps [w]) body (.bool true) ∧
-                  v = .option (some (.int (pre.length : Int)))) ∨
-        (∀ u ∈ vs, Eval td (Env.extend ⟨cb, cg⟩ ps [u]) body (.bool false)) ∧ v = .option none) := by
-  cases h with
-  | EListFindIndexSome _ _ he hf _ hpre _ hw =>
-    exact ⟨_, _, _, _, _, he, hf, .inl ⟨_, _, _, rfl, hpre, hw, rfl⟩⟩
-  | EListFindIndexNone _ _ he hf _ hall => exact ⟨_, _, _, _, _, he, hf, .inr ⟨hall, rfl⟩⟩
-
 /-! ### The shapes a form gives
 
 And where no type is to hand: a form whose every rule builds a value of one shape produces one,
-whatever its operands did.  A get is the case that keeps arising — its option is what `optionMatch`
-matches on, and a mismatch rule one step out asks about it — but every form with a fixed result
-shape is one of these, and a form with two rules that agree on the shape (`boolAnd`, `listFindIndex`)
-is too.
+whatever its operands did.  Every form with a fixed result shape is one of these, and a form with
+two rules that agree on the shape (`boolAnd`) is too.
 
 `Expression.shape` is the question read syntactically: which shape, where the form settles one.  So
 one theorem answers for all of them at once, and a new form adds a line to the function below rather
@@ -967,29 +495,23 @@ field or element read, and an `unreachable`.  Those produce whatever their subex
 environment produced, so there is nothing syntactic to read — what a proof has instead is the
 inversion principle, which hands back the subexpression's own value.
 
-A `lt` and a `le` and an `equals` are `bool` whatever they compared, a `listIndex` and a
-`listFindIndex` and a `hashmapGet` are options whether or not they found anything, and a
-`listLength` is an `int` because the count is cast on the way out — in each case the rule builds the
-constructor rather than passing one through. -/
+A `lt` and a `le` and an `equals` are `bool` whatever they compared — the rule builds the
+constructor rather than passing one through.  A primitive's shape is the head of its scheme's result
+type, where that settles one (`PTy.shape?`), which `PrimSpec.shape` answers for. -/
 @[expose] public def Expression.shape : Expression → Option Value.Shape
   | .lam .. => some .closure
   | .boolLit _ | .boolAnd .. | .boolOr .. | .boolNot _ | .equals .. | .lt .. | .le .. => some .bool
-  | .intLit _ | .plus .. | .minus .. | .min .. | .max .. | .listLength _ | .stringLength _ =>
-    some .int
+  | .intLit _ | .plus .. | .minus .. => some .int
   | .stringLit _ => some .string
-  | .optionNone _ | .optionSome _ | .listIndex .. | .listFindIndex .. | .hashmapGet ..
-      | .arrayIndex .. | .filePathFileName _ =>
-    some .option
+  | .optionNone _ | .optionSome _ => some .option
   | .exceptOk .. | .exceptError .. => some .except
-  | .lnil _ | .lcons .. | .listFilter .. | .listMap .. | .listFlatMap .. | .listReverse _ |
-      .listSortOn .. | .listSortBy .. | .hashmapToList _ | .arrayToList _ => some .list
-  | .arrayFromList _ => some .array
-  | .hashmapEmpty .. | .hashmapPut .. | .hashmapMap .. => some .hashmap
+  | .lnil _ | .lcons .. => some .list
   | .tupleNew _ => some .tuple
   | .structNew .. | .structUpdate .. => some .struct
   | .indNew .. => some .ind
   | .app .. | .ite .. | .let_ .. | .varRef _ | .structGet .. | .indMatch .. | .optionMatch .. |
-      .exceptMatch .. | .listMatch .. | .listFoldl .. | .tupleGet .. | .unreachable .. => none
+      .exceptMatch .. | .listMatch .. | .tupleGet .. | .unreachable .. => none
+  | .prim r _ _ => r.sig?.bind (·.scheme.result.shape?)
 
 /-- And what it says is true of the value: the whole family of shape lemmas, one theorem.
 
@@ -1000,18 +522,18 @@ hypothesis is `none = some s` there.
 
 A caller spends this through the `Value.is*_of_shape` lemmas (Value.lean), which is where a shape
 equation becomes the predicate a `Stuck.not_*` lemma asks for:
-`Value.isList_of_shape (hu.shape rfl)` is "what a `listMap` produced is a list". -/
+`Value.isList_of_shape (hu.shape rfl)` is "what a `List.map` produced is a list". -/
 public theorem Eval.shape {td : TypeDecls} {env : Env} {e : Expression} {v : Value}
     {s : Value.Shape} (h : Eval td env e v) (hs : e.shape = some s) : v.shape = s := by
-  cases h <;> simp_all [Expression.shape, Value.shape, Env.closure]
+  cases h with
+  | EPrim r tys args hspec _ _ _ _ hrep =>
+    rw [Expression.shape, PrimRef.sig?_of_spec? hspec, Option.bind_some] at hs
+    exact _root_.PrimSpec.shape _ _ _ _ _ hrep hs
+  | _ => simp_all [Expression.shape, Value.shape, Env.closure]
 
 /-! The ones the model's progress proofs reach for by name, each one `Eval.shape` at its form.
 `Value.IsOption` and `Value.IsBool` rather than a shape equation because that is what the mismatch
 rules of `Stuck` negate. -/
-
-@[grind →] public theorem Eval.isOption_hashmapGet {td : TypeDecls} {env : Env} {m k : Expression} {v : Value}
-    (h : Eval td env (.hashmapGet m k) v) : v.IsOption :=
-  Value.isOption_of_shape (h.shape rfl)
 
 @[grind →] public theorem Eval.isBool_le {td : TypeDecls} {env : Env} {l r : Expression} {v : Value}
     (h : Eval td env (.le l r) v) : v.IsBool :=
@@ -1020,18 +542,6 @@ rules of `Stuck` negate. -/
 @[grind →] public theorem Eval.isBool_equals {td : TypeDecls} {env : Env} {l r : Expression} {v : Value}
     (h : Eval td env (.equals l r) v) : v.IsBool :=
   Value.isBool_of_shape (h.shape rfl)
-
-/-- An index and a search both produce options, the one because a position the list has nothing at
-is an answer like any other and the other because a list the predicate accepts nothing in is: in
-both cases the `none` is a value rather than a failure, which is why both rules build an option
-whatever happened underneath. -/
-@[grind →] public theorem Eval.isOption_listIndex {td : TypeDecls} {env : Env} {l i : Expression} {v : Value}
-    (h : Eval td env (.listIndex l i) v) : v.IsOption :=
-  Value.isOption_of_shape (h.shape rfl)
-
-@[grind →] public theorem Eval.isOption_listFindIndex {td : TypeDecls} {env : Env} {e f : Expression}
-    {v : Value} (h : Eval td env (.listFindIndex e f) v) : v.IsOption :=
-  Value.isOption_of_shape (h.shape rfl)
 
 
 /-- Evaluating a well-typed expression produces a value of its inferred type.
@@ -1227,147 +737,6 @@ public theorem Eval.hasType {td : TypeDecls} {env : Env} {ctx : Context} {e : Ex
           (Env.hasType_cons (hall _ (List.mem_cons_self ..))
             (Env.hasType_cons (.list fun u hu => hall u (List.mem_cons_of_mem _ hu)) henv))
           (by simpa using hcb)
-  | EListIndex l i _ _ ihl
-    _ =>
-    obtain ⟨t', hl, -, rfl⟩ := Expression.infer_listIndex_eq_some.mp ht
-    -- Which position produced the element does not matter: a list is homogeneous, so having found
-    -- one at all is what types the result, exactly as having found a binding types a get.
-    cases ihl henv hl with
-    | list hall =>
-      cases hidx : Value.index? _ _ with
-      | none => exact .optionNone
-      | some w => exact .optionSome (hall w (Value.mem_of_index? hidx))
-  | EListFilter e f _ _ _ _ ihl _
-    _ =>
-    obtain ⟨t', hl, -, rfl⟩ := Expression.infer_listFilter_eq_some.mp ht
-    -- The predicate contributes nothing to the type: its answers decide which elements come back,
-    -- and the ones that do are the list's own.  So this is `EListSortBy`'s case with a filtering in
-    -- place of a reordering, and `List.mem_filter` in place of `Value.hasType_sortWith`.
-    cases ihl henv hl with
-    | list hall => exact .list fun v hv => hall v (List.mem_filter.mp hv).1
-  | @EListMap _ _ _ _ _ _ vs' e f _ _ hlen hat _ _ ihf
-    ihev =>
-    obtain ⟨t', r, -, hf, rfl⟩ := Expression.infer_listMap_eq_some.mp ht
-    -- The function is a closure whose body was checked against a context of its own, exactly as in
-    -- `EApp`, so what each call produced is of the closure's result type — which is the element
-    -- type of the list the mapping built.  The list it was given contributes nothing: its element
-    -- type is the function's parameter type and goes no further, so this needs no induction
-    -- hypothesis for its first operand.
-    obtain ⟨cctx, r', hcenv, hbodyty, heqf⟩ := Value.hasType_closure_iff.mp (ihf henv hf)
-    injection heqf with _ hr
-    subst hr
-    exact
-      .list
-        (Value.hasType_listMap hlen fun p hp =>
-          ihev p hp (Env.hasType_extend (hat p hp) hcenv) (by simpa using hbodyty))
-  | @EListFlatMap _ _ _ _ _ _ vss e f _ _ hlen hat _ _ ihf
-    ihev =>
-    obtain ⟨t', r, -, hf, rfl⟩ := Expression.infer_listFlatMap_eq_some.mp ht
-    -- `EListMap`'s case with one more step: the closure's result type is a *list* type here, so what
-    -- each call produced is a list of the elements the flattening hands back, and taking that list's
-    -- own `Value.HasType` apart is what gets down to them.  The list the form was given contributes
-    -- nothing, exactly as it contributes nothing there.
-    obtain ⟨cctx, r', hcenv, hbodyty, heqf⟩ := Value.hasType_closure_iff.mp (ihf henv hf)
-    injection heqf with _ hr
-    subst hr
-    refine .list (Value.hasType_listFlatMap hlen fun p hp => ?_)
-    cases ihev p hp (Env.hasType_extend (hat p hp) hcenv) (by simpa using hbodyty) with
-    | list hall => exact hall
-  | EListSortOn e f _ _ _ _ _ _ ihl _
-    _ =>
-    obtain ⟨t', r, hl, -, -, rfl⟩ := Expression.infer_listSortOn_eq_some.mp ht
-    -- The projection contributes nothing to the type: its calls produced the keys, and those are
-    -- dropped once the order is settled.  So this mapping-shaped rule is proved from the
-    -- induction hypothesis for its *first* operand, which is where `EListMap` needs none.
-    cases ihl henv hl with
-    | list hall => exact .list (Value.hasType_sortByKey hall)
-  | EListSortBy e f _ _ _ _ ihl _
-    _ =>
-    obtain ⟨t', hl, -, rfl⟩ := Expression.infer_listSortBy_eq_some.mp ht
-    -- The comparison contributes nothing to the type either, and here there is not even a key for
-    -- it to have produced: its answers settled the order and are `bool`s whatever the elements were.
-    cases ihl henv hl with
-    | list hall => exact .list (Value.hasType_sortWith hall)
-  | EListFoldl e i f _ _ _ hlen hat _ hlast _ ihi ihf
-    ihev =>
-    obtain ⟨t', -, hi, hf⟩ := Expression.infer_listFoldl_eq_some.mp ht
-    -- Every call returns the closure's result type, which is the accumulator's.
-    obtain ⟨cctx, r', hcenv, hbodyty, heqf⟩ := Value.hasType_closure_iff.mp (ihf henv hf)
-    injection heqf with _ hr
-    subst hr hlast
-    exact List.foldSteps_induct (P := (Value.HasType td · t)) hlen (ihi henv hi) fun p hp _ =>
-      ihev p hp (Env.hasType_extend (hat p hp) hcenv) (by simpa using hbodyty)
-  | EArrayIndex a i _ _ iha
-    _ =>
-    obtain ⟨t', ha, -, rfl⟩ := Expression.infer_arrayIndex_eq_some.mp ht
-    cases iha henv ha with
-    | array hall =>
-      cases hidx : Value.arrayIndex? _ _ with
-      | none => exact .optionNone
-      | some w => exact .optionSome (hall w (Value.mem_of_arrayIndex? hidx))
-  | EArrayToList a _
-    iha =>
-    obtain ⟨t', ha, rfl⟩ := Expression.infer_arrayToList_eq_some.mp ht
-    cases iha henv ha with
-    | array hall => exact .list hall
-  | EArrayFromList l _
-    ihl =>
-    obtain ⟨t', hl, rfl⟩ := Expression.infer_arrayFromList_eq_some.mp ht
-    cases ihl henv hl with
-    | list hall => exact .array (by simpa using hall)
-  | EHashmapPut m k v _ _ _ herase ihm ihk
-    ihv =>
-    obtain ⟨kt, vt, hm, hk, hv, -, rfl⟩ := Expression.infer_hashmapPut_eq_some.mp ht
-    obtain ⟨kt', vt', hkeys, hvals, heq⟩ := Value.hasType_hashmap_iff.mp (ihm henv hm)
-    obtain ⟨rfl, rfl⟩ : kt = kt' ∧ vt = vt' := by simpa using heq
-    -- The new binding is typed by the induction hypotheses for the key and the value expressions;
-    -- every other binding is one the map already carried, so the map's own type speaks for it.
-    refine .hashmap (fun p hp => ?_) (fun p hp => ?_) <;> rcases List.mem_cons.mp hp with rfl | hp'
-    · simpa using ihk henv hk
-    · exact hkeys p (KeyValues.mem_of_erase? herase hp')
-    · simpa using ihv henv hv
-    · exact hvals p (KeyValues.mem_of_erase? herase hp')
-  | @EHashmapGet _ _ _ o m k _ _ hlookup ihm
-    ihk =>
-    obtain ⟨kt, vt, hm, hk, -, rfl⟩ := Expression.infer_hashmapGet_eq_some.mp ht
-    obtain ⟨kt', vt', -, hvals, heq⟩ := Value.hasType_hashmap_iff.mp (ihm henv hm)
-    obtain ⟨rfl, rfl⟩ : kt = kt' ∧ vt = vt' := by simpa using heq
-    -- Which key produced the value does not matter: every value a hashmap carries is at the one
-    -- type its hashmap type gives, so having found a binding at all is what types the result.
-    cases o with
-    | none => exact .optionNone
-    | some w =>
-      obtain ⟨k', hk'⟩ := KeyValues.mem_of_lookup? hlookup
-      exact .optionSome (hvals (k', w) hk')
-  | @EHashmapMap _ _ _ _ _ _ kvs' m f _ _ hkeys hat _ ihm ihf
-    ihev =>
-    obtain ⟨kt, vt, r, hm, hf, -, rfl⟩ := Expression.infer_hashmapMap_eq_some.mp ht
-    obtain ⟨kt', vt', hkeystys, -, heq⟩ := Value.hasType_hashmap_iff.mp (ihm henv hm)
-    obtain ⟨rfl, rfl⟩ : kt = kt' ∧ vt = vt' := by simpa using heq
-    -- The function is a closure whose body was checked against a context of its own, exactly as in
-    -- `EApp`, so what each call produced is of the closure's result type — which is the value half
-    -- of the map the mapping built.
-    obtain ⟨cctx, r', hcenv, hbodyty, heqf⟩ := Value.hasType_closure_iff.mp (ihf henv hf)
-    injection heqf with _ hr
-    subst hr
-    obtain ⟨hkeys', hvals'⟩ :
-      (∀ p ∈ kvs', Value.HasType td p.1 kt) ∧ ∀ p ∈ kvs', Value.HasType td p.2 r :=
-      KeyValues.hasType_map hkeys hkeystys fun p hp =>
-        ihev p hp (Env.hasType_extend (hat p hp) hcenv) (by simpa using hbodyty)
-    exact .hashmap hkeys' hvals'
-  | EHashmapToList m _
-    ihm =>
-    obtain ⟨kt, vt, hm, -, rfl⟩ := Expression.infer_hashmapToList_eq_some.mp ht
-    obtain ⟨kt', vt', hkeys, hvals, heq⟩ := Value.hasType_hashmap_iff.mp (ihm henv hm)
-    obtain ⟨rfl, rfl⟩ : kt = kt' ∧ vt = vt' := by simpa using heq
-    -- Every element is a binding of the map, so the two halves of the map's own type are what
-    -- type the two positions of the tuple it became.
-    refine .list fun v hv => ?_
-    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hv
-    refine .tuple (by simp) fun q hq => ?_
-    rcases (by simpa using hq : q = (p.1, kt) ∨ q = (p.2, vt)) with rfl | rfl
-    · exact hkeys p hp
-    · exact hvals p hp
   | ETupleNew es hlen hev
     ihev =>
     obtain ⟨ts, hts, rfl⟩ := Expression.infer_tupleNew_eq_some.mp ht
@@ -1382,11 +751,20 @@ public theorem Eval.hasType {td : TypeDecls} {env : Env} {ctx : Context} {e : Ex
     -- The value and the type are two lists of the same length, so the value at the index and the
     -- type at it are a pair the tuple's own `Value.HasType` already speaks for.
     exact htys _ (List.mem_zip_of_getElem? hget hi)
-  | @EFilePathFileName _ s e _ _ =>
-    obtain ⟨-, rfl⟩ := Expression.infer_filePathFileName_eq_some.mp ht
-    cases s.posixFileName with
-    | none => exact .optionNone
-    | some n => exact .optionSome (.string n)
+  | EPrim r tys args hs hlen _ hat _ hrep ihargs ihcalls =>
+    obtain ⟨sig, ts, hsig, hts, happ⟩ := Expression.infer_prim_eq_some.mp ht
+    rw [PrimRef.sig?_of_spec? hs, Option.some.injEq] at hsig
+    subst hsig
+    obtain ⟨σ, rfl, hholds, rfl⟩ := Scheme.apply_sound happ
+    -- The operands are of the parameter types, so the spec's safety applies, and every call the
+    -- replay made answered at its closure's result type, which is `EApp`'s case once per call.
+    obtain ⟨hvlen, hvall⟩ :=
+      Value.hasType_zip_of_inferList hlen hts fun p hp t' ht' => ihargs p hp henv ht'
+    refine hrep.safe (_root_.PrimSpec.safe _ td σ _ hholds ⟨hvlen, hvall⟩) fun c hc ps r hf => ?_
+    obtain ⟨cctx, r', hcenv, hbody, heq⟩ := Value.hasType_closure_iff.mp hf
+    injection heq with _ hr
+    subst hr
+    exact ihcalls c hc (Env.hasType_extend (hat c hc) hcenv) (by simpa using hbody)
   | _ => grind [Value.HasType]
 
 /-- `Apply d gs args v`: calling `d` with `args` among the globals `gs` returns `v`.

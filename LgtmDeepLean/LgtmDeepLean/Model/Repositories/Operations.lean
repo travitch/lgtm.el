@@ -10,6 +10,19 @@ meta import LgtmDeepLean.Lang.Syntax
   commitsWithoutRepository : list string
   repositoriesWithoutCommits : list string
 
+/-- Assign a list of COMMITS-IN-CHANGE to a list of REPOSITORY-PATHS.
+
+The result is a hash table mapping each repository to commit
+metadata.  The metadata includes the list of commits from COMMITS
+in order and, separately, the base commit that the sequence of commits
+is applied against in the repository history.
+
+This returns a list of `lgtm-repository' objects.
+
+This function is a wrapper around the real worker
+function (`lgtm--assign-commits-to-repository-histories') that handles
+interacting with git repositories.
+-/
 @[lgtm, private_api] def assignCommitsToRepositoryHistories (historyIndex : list (tuple(string, array(tuple(string, string))))) (commitsInChange : list string) : except (struct RepositoryErrors) (list (struct Repository)) :=
   let perRepositoryInfo0 :=
     List.foldl(historyIndex, hashmap(string, struct PerRepositoryInfo),
