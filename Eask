@@ -9,6 +9,9 @@
 
 (files "lgtm.el"
        "lgtm-core.el"
+       ;; TODO: Add "lgtm-core-lean.el" once its struct definitions no longer
+       ;; conflict with the ones in lgtm-core.el (e.g., `lgtm-comment' uses
+       ;; `backend-id' rather than `backend-data').
        "lgtm-github.el")
 
 (script "test" "echo \"Error: no test specified\" && exit 1")
