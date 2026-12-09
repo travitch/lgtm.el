@@ -319,7 +319,7 @@ theorem CommentThreads.nextThread.saturates {td : TypeDecls} {gs : Globals}
     (hRoots : ∀ p ∈ ts.zip roots, p.1.field? "value" = some p.2)
     (hSplit : ts = init ++ [last])
     (hLast : last.field? "value" = some ref)
-    (h : CommentThreads.nextThread.Apply td gs [threads, manager, version, selection] v) :
+    (h : CommentThreads.nextThread.Apply td gs [threads, manager, version, .option (some selection)] v) :
     ∃ w, v = .option (some w) ∧
       w.field? "version" = some version ∧
       w.field? "thread" = some last ∧
@@ -371,7 +371,7 @@ theorem CommentThreads.nextThread.selectsNext {td : TypeDecls} {gs : Globals}
     (hSplit : ts = pre ++ cur :: next :: post)
     (hCur : cur.field? "value" = some ref)
     (hNext : next.field? "value" = some nextRef)
-    (h : CommentThreads.nextThread.Apply td gs [threads, manager, version, selection] v) :
+    (h : CommentThreads.nextThread.Apply td gs [threads, manager, version, .option (some selection)] v) :
     ∃ w, v = .option (some w) ∧
       w.field? "version" = some version ∧
       w.field? "thread" = some next ∧
@@ -422,7 +422,7 @@ theorem CommentThreads.previousThread.saturates {td : TypeDecls} {gs : Globals}
     (hRoot : sel.field? "value" = some ref)
     (hOrd : CommentThreads.toThreadsOrdered.Apply td gs [threads, manager] (.list (first :: rest)))
     (hFirst : first.field? "value" = some ref)
-    (h : CommentThreads.previousThread.Apply td gs [threads, manager, version, selection] v) :
+    (h : CommentThreads.previousThread.Apply td gs [threads, manager, version, .option (some selection)] v) :
     ∃ w, v = .option (some w) ∧
       w.field? "version" = some version ∧
       w.field? "thread" = some first ∧
@@ -461,7 +461,7 @@ theorem CommentThreads.previousThread.selectsPrevious {td : TypeDecls} {gs : Glo
     (hSplit : ts = pre ++ prev :: cur :: post)
     (hPrev : prev.field? "value" = some prevRef)
     (hCur : cur.field? "value" = some ref)
-    (h : CommentThreads.previousThread.Apply td gs [threads, manager, version, selection] v) :
+    (h : CommentThreads.previousThread.Apply td gs [threads, manager, version, .option (some selection)] v) :
     ∃ w, v = .option (some w) ∧
       w.field? "version" = some version ∧
       w.field? "thread" = some prev ∧

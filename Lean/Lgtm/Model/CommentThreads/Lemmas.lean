@@ -545,6 +545,13 @@ theorem List.eq_of_append_cons_first {α : Type} {P : α → Prop} {A B C D : Li
         (fun u hu => hC u (List.mem_cons_of_mem _ hu))
       exact ⟨rfl, rfl, rfl⟩
 
+/-- The selection `nextThread` and `previousThread` move on from: the one they are given, if it is in
+the version asked for. -/
+def CommentThreads.thread.current : Expression :=
+  .optionMatch (.varRef "selection") (.optionNone (.struct "SelectedComment")) "s"
+    (.ite (.equals (.varRef "version") (.structGet (.varRef "s") "version"))
+      (.optionSome (.varRef "s")) (.optionNone (.struct "SelectedComment")))
+
 /-- The body `nextThread` and `previousThread` share, with the index they read the answer at, the
 names they bind it and the thread at it to, and the branch for another version left open.
 `CommentThreads.thread.apply_inv` is applied to each at `rfl`, which is what holds this to them. -/
@@ -557,19 +564,19 @@ def CommentThreads.thread.body (idxName thrName : String)
         (.optionMatch (.prim (.builtin .listIndex) [] [.varRef "orderedThreads", .varRef "idx"])
           (.unreachable (.struct "CommentThread") "Thread indexing is required to be total") "thread"
           (.varRef "thread")))
-      (.ite (.equals (.varRef "version") (.structGet (.varRef "selection") "version"))
-        (.optionMatch
-          (.prim (.builtin .listFindIndex) [] [.varRef "orderedThreads",
-            .lam [("thread", .struct "CommentThread")]
-              (.equals (.structGet (.varRef "thread") "value")
-                (.structGet (.structGet (.varRef "selection") "thread") "value"))])
-          (.optionNone (.struct "SelectedComment")) "currentIndex"
-          (.let_ idxName nextIndex
-            (.let_ thrName (.app (.varRef "expectThreadAt") [.varRef idxName])
-              (.optionSome (.structNew "SelectedComment"
-                [("version", .varRef "version"), ("thread", .varRef thrName),
-                  ("comment", .structGet (.varRef thrName) "value")])))))
-        otherVersion))
+      (.let_ "current" CommentThreads.thread.current
+        (.optionMatch (.varRef "current") otherVersion "selection"
+          (.optionMatch
+            (.prim (.builtin .listFindIndex) [] [.varRef "orderedThreads",
+              .lam [("thread", .struct "CommentThread")]
+                (.equals (.structGet (.varRef "thread") "value")
+                  (.structGet (.structGet (.varRef "selection") "thread") "value"))])
+            (.optionNone (.struct "SelectedComment")) "currentIndex"
+            (.let_ idxName nextIndex
+              (.let_ thrName (.app (.varRef "expectThreadAt") [.varRef idxName])
+                (.optionSome (.structNew "SelectedComment"
+                  [("version", .varRef "version"), ("thread", .varRef thrName),
+                    ("comment", .structGet (.varRef thrName) "value")]))))))))
 
 /-- What the search's `==` compared at a thread `u`: its root against the selected thread's. -/
 def CommentThreads.thread.Compared (selection u : Value) (b : Bool) : Prop :=
@@ -602,7 +609,7 @@ theorem CommentThreads.thread.apply_inv {td : TypeDecls} {gs : Globals} {d : Fun
     {idxOf : List Value → Int → Int} {threads manager version selection v : Value}
     (hparams : d.parameters = [("threads", Ty.struct "CommentThreads"),
       ("manager", .struct "CommentManager"), ("version", .ind "FileVersion"),
-      ("selection", .struct "SelectedComment")])
+      ("selection", .option (.struct "SelectedComment"))])
     (hbody : d.body = CommentThreads.thread.body idxName thrName nextIndex otherVersion)
     (hidx₁ : idxName ≠ "expectThreadAt") (hidx₂ : idxName ≠ "version")
     (hthr : thrName ≠ "version")
@@ -613,7 +620,7 @@ theorem CommentThreads.thread.apply_inv {td : TypeDecls} {gs : Globals} {d : Fun
       Eval td env nextIndex w → w = .int (idxOf ts i))
     (hVersion : selection.field? "version" = some version)
     (hVersionEq : Value.beq? version version = some true)
-    (h : d.Apply td gs [threads, manager, version, selection] v) :
+    (h : d.Apply td gs [threads, manager, version, .option (some selection)] v) :
     ∃ ts, CommentThreads.toThreadsOrdered.Apply td gs [threads, manager] (.list ts) ∧
       ((∃ pre w post t a w', ts = pre ++ w :: post ∧
           (∀ u ∈ pre, CommentThreads.thread.Compared selection u false) ∧
@@ -635,20 +642,45 @@ theorem CommentThreads.thread.apply_inv {td : TypeDecls} {gs : Globals} {d : Fun
   -- `expectThreadAt`
   obtain ⟨clo, hlam, hev⟩ := Eval.let_inv hev
   obtain rfl := Eval.lam_inv hlam
-  -- the version comparison takes the first branch
+  -- `current`: the selection, the version comparison taking the first branch
+  obtain ⟨cur, hcur, hev⟩ := Eval.let_inv hev
+  obtain rfl : cur = .option (some selection) := by
+    cases hcur with
+    | EOptionMatchNone _ _ _ _ hscrut _ =>
+      have e := Eval.varRef_inv hscrut
+      simp [lgtm_env] at e
+    | EOptionMatchSome _ _ _ _ hscrut hcur =>
+    have e := Eval.varRef_inv hscrut
+    simp [lgtm_env] at e
+    subst e
+    cases hcur with
+    | EIteFalse _ _ _ hc _ =>
+      exfalso
+      cases hc with
+      | EEquals _ _ h1 h2 hb =>
+        have e1 := Eval.varRef_inv h1
+        obtain ⟨_, _, hs, hf⟩ := Eval.structGet_inv h2
+        have e2 := Eval.varRef_inv hs
+        simp [lgtm_env] at e1 e2
+        subst e1 e2
+        obtain rfl : _ = version :=
+          Option.some.inj (hf.symm.trans (by simpa [Value.field?] using hVersion))
+        simp [hVersionEq] at hb
+    | EIteTrue _ _ _ _ hthn =>
+    cases hthn with
+    | ESome _ hs =>
+    have e := Eval.varRef_inv hs
+    simp [lgtm_env] at e
+    rw [e]
+  -- the match on it takes the second branch, rebinding `selection`
   cases hev with
-  | EIteFalse _ _ _ hc _ =>
-    exfalso
-    cases hc with
-    | EEquals _ _ h1 h2 hb =>
-      have e1 := Eval.varRef_inv h1
-      obtain ⟨_, _, hs, hf⟩ := Eval.structGet_inv h2
-      have e2 := Eval.varRef_inv hs
-      simp [lgtm_env] at e1 e2
-      subst e1 e2
-      obtain rfl : _ = version := Option.some.inj (hf.symm.trans (by simpa [Value.field?] using hVersion))
-      simp [hVersionEq] at hb
-  | EIteTrue _ _ _ _ hev =>
+  | EOptionMatchNone _ _ _ _ hscrut _ =>
+    have e := Eval.varRef_inv hscrut
+    simp [lgtm_env] at e
+  | EOptionMatchSome _ _ _ _ hscrut hev =>
+  have e := Eval.varRef_inv hscrut
+  simp [lgtm_env] at e
+  subst e
   cases hev with
   | EOptionMatchNone _ _ _ _ hscrut hnone =>
     -- no thread's root matched
@@ -728,7 +760,7 @@ theorem CommentThreads.nextThread.apply_inv {td : TypeDecls} {gs : Globals}
     (hDeclares : Model.Declares td gs)
     (hVersionTy : version.HasType td (.ind "FileVersion"))
     (hVersion : selection.field? "version" = some version)
-    (h : CommentThreads.nextThread.Apply td gs [threads, manager, version, selection] v) :
+    (h : CommentThreads.nextThread.Apply td gs [threads, manager, version, .option (some selection)] v) :
     ∃ ts, CommentThreads.toThreadsOrdered.Apply td gs [threads, manager] (.list ts) ∧
       ((∃ pre w post t a w', ts = pre ++ w :: post ∧
           (∀ u ∈ pre, CommentThreads.thread.Compared selection u false) ∧
@@ -762,7 +794,7 @@ theorem CommentThreads.previousThread.apply_inv {td : TypeDecls} {gs : Globals}
     (hDeclares : Model.Declares td gs)
     (hVersionTy : version.HasType td (.ind "FileVersion"))
     (hVersion : selection.field? "version" = some version)
-    (h : CommentThreads.previousThread.Apply td gs [threads, manager, version, selection] v) :
+    (h : CommentThreads.previousThread.Apply td gs [threads, manager, version, .option (some selection)] v) :
     ∃ ts, CommentThreads.toThreadsOrdered.Apply td gs [threads, manager] (.list ts) ∧
       ((∃ pre w post t a w', ts = pre ++ w :: post ∧
           (∀ u ∈ pre, CommentThreads.thread.Compared selection u false) ∧

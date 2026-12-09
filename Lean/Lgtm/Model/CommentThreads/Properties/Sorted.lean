@@ -929,4 +929,225 @@ theorem CommentThread.linearize.not_stuck_body {td : TypeDecls} {gs : Globals}
   cases happly with
   | EApply _ _ hbody => exact Eval.not_stuck hbody
 
+/-! ## `linearizeWithDepth`
+
+The same construction as `linearize`'s, with the depth carried through the induction: the body is
+`linearize`'s with each comment paired with the depth, and the recursive call made one deeper. -/
+
+/-- `CommentThread.linearize.apply_expectComment` for `linearizeWithDepth`'s closure. -/
+private theorem CommentThread.linearizeWithDepth.apply_expectComment {td : TypeDecls}
+    {gs : Globals} {threads manager depth thread : Value} {callerEnv : Env} {argE : Expression}
+    {ref ca : Value}
+    (hGet : gs.lookup "CommentManager.get" = some CommentManager.get)
+    (hManager : manager.HasType td (.struct "CommentManager"))
+    (hrefHasType : ref.HasType td (.struct "CommentRef"))
+    (hcGet : CommentManager.get? manager ref = some ca)
+    (hcallerLookup : callerEnv.lookup "expectComment" =
+      some ((CommentThread.linearizeWithDepth.callEnv gs [threads, manager, depth, thread]).closure
+        [("ref", Ty.struct "CommentRef")]
+        (.optionMatch (.app (.varRef "CommentManager.get") [.varRef "manager", .varRef "ref"])
+          (.unreachable (.struct "Comment") "Comments are required to be present in the manager")
+          "c" (.varRef "c"))))
+    (hargE : Eval.Yields td callerEnv argE ref) :
+    Eval.Yields td callerEnv (.app (.varRef "expectComment") [argE]) ca := by
+  refine Eval.Yields.app_closure hcallerLookup (.cons hargE .nil) (.cons "ref" hrefHasType .nil) ?_
+  exact .optionMatch_some
+    (.app_global hGet (by yields_lookup)
+      (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup)) .nil))
+      (CommentManager.get.apply_of_get? hManager hrefHasType hcGet))
+    (.varRef (by yields_lookup))
+
+/-- `CommentThread.linearize.apply_comparisonFunction_body` for `linearizeWithDepth`. -/
+private theorem CommentThread.linearizeWithDepth.apply_comparisonFunction_body {td : TypeDecls}
+    {gs : Globals} {threads manager depth thread : Value} {a b ca cb : Value} {i j : Int}
+    {env1 : Env}
+    (hGet : gs.lookup "CommentManager.get" = some CommentManager.get)
+    (hManager : manager.HasType td (.struct "CommentManager"))
+    (ha : a.HasType td (.struct "CommentRef")) (hb : b.HasType td (.struct "CommentRef"))
+    (hcaGet : CommentManager.get? manager a = some ca)
+    (hcbGet : CommentManager.get? manager b = some cb)
+    (hcai : ca.field? "createdTimestamp" = some (.int i))
+    (hcbj : cb.field? "createdTimestamp" = some (.int j))
+    (hexpect : env1.lookup "expectComment" =
+      some ((CommentThread.linearizeWithDepth.callEnv gs [threads, manager, depth, thread]).closure
+        [("ref", Ty.struct "CommentRef")]
+        (.optionMatch (.app (.varRef "CommentManager.get") [.varRef "manager", .varRef "ref"])
+          (.unreachable (.struct "Comment") "Comments are required to be present in the manager")
+          "c" (.varRef "c")))) :
+    Eval td (Env.extend env1 [("a", Ty.struct "CommentRef"), ("b", Ty.struct "CommentRef")] [a, b])
+      (.le (.structGet (.app (.varRef "expectComment") [.varRef "a"]) "createdTimestamp")
+        (.structGet (.app (.varRef "expectComment") [.varRef "b"]) "createdTimestamp"))
+      (.bool (decide (i ≤ j))) := by
+  have hshift : (Env.extend env1 [("a", Ty.struct "CommentRef"), ("b", Ty.struct "CommentRef")]
+      [a, b]).lookup "expectComment" = env1.lookup "expectComment" := by yields_lookup
+  exact Eval.Yields.le
+    (.structGet (CommentThread.linearizeWithDepth.apply_expectComment (threads := threads)
+      (depth := depth) (thread := thread) hGet hManager ha hcaGet (hshift.trans hexpect)
+      (.varRef (by yields_lookup))) hcai)
+    (.structGet (CommentThread.linearizeWithDepth.apply_expectComment (threads := threads)
+      (depth := depth) (thread := thread) hGet hManager hb hcbGet (hshift.trans hexpect)
+      (.varRef (by yields_lookup))) hcbj)
+    (by simp)
+
+/-- `CommentThread.linearize.eval_childBody` for `linearizeWithDepth`, whose recursive call is made
+at one more than the depth it was called at. -/
+private theorem CommentThread.linearizeWithDepth.eval_childBody {td : TypeDecls} {gs : Globals}
+    {manager node r : Value} {d : Int} {cs : List Value} {env : Env} {thfvs : FieldValues}
+    {kvs : KeyValues}
+    (hLinearize : gs.lookup "CommentThread.linearizeWithDepth" =
+      some CommentThread.linearizeWithDepth)
+    (hEnv : Env.Describes env gs
+      [("threads", .struct "CommentThreads" thfvs), ("manager", manager), ("depth", .int d),
+        ("childRef", r)]
+      ["CommentThread.linearizeWithDepth"])
+    (hnodes : thfvs.lookup "commentTreeNodes" = some (.hashmap kvs))
+    (hlookup : KeyValues.lookup? kvs r = some (some node))
+    (happly : CommentThread.linearizeWithDepth.Apply td gs
+      [.struct "CommentThreads" thfvs, manager, .int (d + 1), node] (.list cs)) :
+    Eval.Yields td env
+      (.optionMatch
+        (.prim (.builtin .hashmapGet) []
+            [.structGet (.varRef "threads") "commentTreeNodes", .varRef "childRef"])
+        (.unreachable (.list (.tuple [.int, .struct "Comment"]))
+          "All comments must have an entry in commentTreeNodes")
+        "childThread"
+        (.app (.varRef "CommentThread.linearizeWithDepth")
+          [.varRef "threads", .varRef "manager", .plus (.varRef "depth") (.intLit 1),
+            .varRef "childThread"]))
+      (.list cs) := by
+  have hthreads := hEnv.lookup (x := "threads") (v := .struct "CommentThreads" thfvs) (by simp)
+  have hmanager := hEnv.lookup (x := "manager") (v := manager) (by simp)
+  have hdepth := hEnv.lookup (x := "depth") (v := .int d) (by simp)
+  have hchildRef := hEnv.lookup (x := "childRef") (v := r) (by simp)
+  refine Eval.Yields.optionMatch_some
+    (.hashmapGet (.structGet (.varRef hthreads) hnodes) (.varRef hchildRef) hlookup) ?_
+  exact .app_global (by simpa [hEnv.globals] using hLinearize) (hEnv.unshadowed _ (by simp))
+    (.cons (.varRef (by yields_lookup [hthreads])) (.cons (.varRef (by yields_lookup [hmanager]))
+      (.cons (.plus (.varRef (by yields_lookup [hdepth])) .intLit)
+        (.cons (.varRef (by yields_lookup)) .nil))))
+    (by simpa [hEnv.globals] using happly)
+
+/-- A call to `linearizeWithDepth` on a node the pool holds, at any depth, has a value: the
+hypotheses are `CommentThread.linearize.apply_exists`'s. -/
+@[lgtm_result]
+theorem CommentThread.linearizeWithDepth.apply_exists {td : TypeDecls} {gs : Globals}
+    {threads manager depth thread ref : Value}
+    (hDeclares : Model.Declares td gs)
+    (hThreadsWF : CommentThreads.WellFormed td threads)
+    (hManagerWF : CommentManager.WellFormed td manager)
+    (hCovered : CommentThreads.NodesCovered manager threads)
+    (hDepth : depth.HasType td .int)
+    (hNode : CommentThreads.node? threads ref = some thread) :
+    ∃ cs, CommentThread.linearizeWithDepth.Apply td gs [threads, manager, depth, thread]
+      (.list cs) := by
+  obtain ⟨d0, rfl⟩ := Value.hasType_int_iff.mp hDepth
+  obtain ⟨thfvs, rfl⟩ := Value.eq_struct_of_hasType hThreadsWF.hasType
+  obtain ⟨mv, hmfield, hmty⟩ :=
+    Value.hasType_field hThreadsWF.hasType hDeclares.commentThreads
+      (f := "commentTreeNodes") (t := .hashmap (.struct "CommentRef") (.struct "CommentThread")) rfl
+  obtain ⟨kvs, rfl⟩ := Value.eq_hashmap_of_hasType hmty
+  have hnodes : thfvs.lookup "commentTreeNodes" = some (.hashmap kvs) := by
+    simpa [Value.field?] using hmfield
+  refine WellFounded.induction hThreadsWF.childEdgeWf
+    (C := fun t => (∃ r, CommentThreads.node? (.struct "CommentThreads" thfvs) r = some t) →
+      ∀ d : Int, ∃ cs, CommentThread.linearizeWithDepth.Apply td gs
+        [.struct "CommentThreads" thfvs, manager, .int d, t] (.list cs))
+    thread (fun t ih hreg d => ?_) ⟨ref, hNode⟩ d0
+  obtain ⟨tref, htref⟩ := hreg
+  have ht : t.HasType td (.struct "CommentThread") :=
+    CommentThreads.hasType_node? hDeclares.toDeclaresTypes hThreadsWF htref
+  obtain ⟨tfvs, rfl⟩ := Value.eq_struct_of_hasType ht
+  have hrootField : (Value.struct "CommentThread" tfvs).field? "value" = some tref :=
+    hThreadsWF.rootMatchesKey _ _ htref
+  have hrootTy : tref.HasType td (.struct "CommentRef") := by
+    obtain ⟨rootv, hrootField', hrootTy⟩ :=
+      Value.hasType_field ht hDeclares.commentThread (f := "value") (t := .struct "CommentRef") rfl
+    obtain rfl : rootv = tref := Option.some.inj (hrootField'.symm.trans hrootField)
+    exact hrootTy
+  obtain ⟨rootComment, hrootGet⟩ := hCovered tref _ htref
+  obtain ⟨chv, hchField, hchTy⟩ :=
+    Value.hasType_field ht hDeclares.commentThread (f := "children")
+      (t := .list (.struct "CommentRef")) rfl
+  obtain ⟨childRefs, rfl, hchildTy⟩ := Value.eq_list_of_hasType hchTy
+  have hchildNode : ∀ r ∈ childRefs, ∃ node,
+      CommentThreads.node? (.struct "CommentThreads" thfvs) r = some node := fun r hr =>
+    hThreadsWF.childrenRegistered tref _ childRefs r htref hchField hr
+  have hchildStamp : ∀ r ∈ childRefs, ∃ c i, CommentManager.get? manager r = some c ∧
+      c.field? "createdTimestamp" = some (.int i) := by
+    intro r hr
+    obtain ⟨node, hnode⟩ := hchildNode r hr
+    obtain ⟨c, hc⟩ := hCovered r node hnode
+    obtain ⟨i, hi⟩ := CommentManager.timestampIsInt hDeclares.toDeclaresTypes hManagerWF hc
+    exact ⟨c, i, hc, hi⟩
+  -- One list per child, each the answer to the recursive call one level deeper.
+  have hchild : ∀ r ∈ childRefs, ∃ cs, ∀ env : Env,
+      Env.Describes env gs
+        [("threads", .struct "CommentThreads" thfvs), ("manager", manager), ("depth", .int d),
+          ("childRef", r)]
+        ["CommentThread.linearizeWithDepth"] →
+      Eval.Yields td env
+        (.optionMatch
+          (.prim (.builtin .hashmapGet) []
+              [.structGet (.varRef "threads") "commentTreeNodes", .varRef "childRef"])
+          (.unreachable (.list (.tuple [.int, .struct "Comment"]))
+            "All comments must have an entry in commentTreeNodes")
+          "childThread"
+          (.app (.varRef "CommentThread.linearizeWithDepth")
+            [.varRef "threads", .varRef "manager", .plus (.varRef "depth") (.intLit 1),
+              .varRef "childThread"]))
+        (.list cs) := by
+    intro r hr
+    obtain ⟨node, hnode⟩ := hchildNode r hr
+    obtain ⟨cs, hcs⟩ := ih node ⟨tref, childRefs, r, htref, hchField, hr, hnode⟩ ⟨r, hnode⟩ (d + 1)
+    exact ⟨cs, fun env hEnv =>
+      CommentThread.linearizeWithDepth.eval_childBody hDeclares.linearizeWithDepth hEnv hnodes
+        (CommentThreads.lookup?_of_node? hmfield hnode) hcs⟩
+  obtain ⟨vss, hvlen, hvev⟩ :=
+    exists_zip_of_forall_exists (l := Value.sortWith (refLe manager) childRefs)
+      fun r hr => hchild r (Value.mem_sortWith.mp hr)
+  refine ⟨.tuple [.int d, rootComment] :: vss.flatten,
+    .EApply _ (.cons "threads" hThreadsWF.hasType
+      (.cons "manager" hManagerWF.hasType (.cons "depth" (.int d) (.cons "thread" ht .nil)))) ?_⟩
+  refine Eval.Yields.let_ .lam ?_
+  refine .let_ .lam ?_
+  refine .let_ (.listSortBy (cmp := refLe manager)
+    (.structGet (.varRef (by yields_lookup)) hchField) (.varRef rfl) ?cmp) ?_
+  case cmp =>
+    intro a ha b hb
+    obtain ⟨ca, i, hcaGet, hcai⟩ := hchildStamp a ha
+    obtain ⟨cb, j, hcbGet, hcbj⟩ := hchildStamp b hb
+    refine ⟨.cons "a" (hchildTy a ha) (.cons "b" (hchildTy b hb) .nil), ?_⟩
+    rw [refLe_eq_decide hcaGet hcai hcbGet hcbj]
+    exact CommentThread.linearizeWithDepth.apply_comparisonFunction_body
+      (threads := .struct "CommentThreads" thfvs) (depth := .int d)
+      (thread := .struct "CommentThread" tfvs)
+      hDeclares.get hManagerWF.hasType (hchildTy a ha) (hchildTy b hb) hcaGet hcbGet hcai hcbj
+      (by yields_lookup)
+  refine .lcons (.tupleNew (.cons (.varRef (by yields_lookup))
+    (.cons (CommentThread.linearizeWithDepth.apply_expectComment
+      (threads := .struct "CommentThreads" thfvs) (depth := .int d)
+      (thread := .struct "CommentThread" tfvs)
+      hDeclares.get hManagerWF.hasType hrootTy hrootGet (by yields_lookup)
+      (.structGet (.varRef (by yields_lookup)) hrootField)) .nil))) ?_
+  exact .listFlatMap (.varRef (by yields_lookup)) .lam hvlen fun p hp =>
+    ⟨.cons "childRef" (hchildTy p.1 (Value.mem_sortWith.mp (List.of_mem_zip hp).1)) .nil,
+      hvev p hp _ (by constructor <;> yields_lookup [CommentThread.linearizeWithDepth])⟩
+
+/-- A call to `linearizeWithDepth` on a node the pool holds never goes wrong. -/
+@[lgtm_progress]
+theorem CommentThread.linearizeWithDepth.not_stuck_body {td : TypeDecls} {gs : Globals}
+    {threads manager depth thread ref : Value}
+    (hDeclares : Model.Declares td gs)
+    (hThreadsWF : CommentThreads.WellFormed td threads)
+    (hManagerWF : CommentManager.WellFormed td manager)
+    (hCovered : CommentThreads.NodesCovered manager threads)
+    (hDepth : depth.HasType td .int)
+    (hNode : CommentThreads.node? threads ref = some thread) :
+    ¬Stuck td (CommentThread.linearizeWithDepth.callEnv gs [threads, manager, depth, thread])
+      CommentThread.linearizeWithDepth.body := by
+  obtain ⟨cs, happly⟩ := CommentThread.linearizeWithDepth.apply_exists hDeclares hThreadsWF
+    hManagerWF hCovered hDepth hNode
+  cases happly with
+  | EApply _ _ hbody => exact Eval.not_stuck hbody
+
 end

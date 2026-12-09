@@ -3454,6 +3454,57 @@ theorem FileVersion.beq?_isSome {td : TypeDecls} {a b : Value}
   rcases FileVersion.eq_of_hasType hd ha with rfl | rfl <;>
     rcases FileVersion.eq_of_hasType hd hb with rfl | rfl <;> exact ⟨_, rfl⟩
 
+/-- The selection `nextThread` and `previousThread` move on from answers: nothing, or a
+`SelectedComment`. -/
+theorem CommentThreads.thread.current_yields {td : TypeDecls} {env : Env}
+    {version selection : Value}
+    (hfv : td.is.lookup "FileVersion" = some FileVersion)
+    (hsc : td.ss.lookup "SelectedComment" = some SelectedComment)
+    (hv : env.lookup "version" = some version) (hs : env.lookup "selection" = some selection)
+    (hVersion : version.HasType td (.ind "FileVersion"))
+    (hSelection : selection.HasType td (.option (.struct "SelectedComment"))) :
+    ∃ cur, Eval.Yields td env CommentThreads.thread.current cur ∧
+      (cur = .option none ∨
+        ∃ s, cur = .option (some s) ∧ s.HasType td (.struct "SelectedComment")) := by
+  cases hSelection with
+  | optionNone => exact ⟨_, .optionMatch_none (.varRef hs) .optionNone, .inl rfl⟩
+  | @optionSome s _ hsTy =>
+  obtain ⟨sv, hsvF, hsvTy⟩ := Value.hasType_field hsTy hsc
+    (f := "version") (t := .ind "FileVersion") rfl
+  obtain ⟨b, hb⟩ := FileVersion.beq?_isSome hfv hVersion hsvTy
+  have hc : Eval.Yields td ⟨("s", s) :: env.bindings, env.globals⟩
+      (.equals (.varRef "version") (.structGet (.varRef "s") "version")) (.bool b) :=
+    .equals (.varRef (by yields_lookup [hv])) (.structGet (.varRef (by yields_lookup)) hsvF) hb
+  cases b with
+  | false =>
+    exact ⟨_, .optionMatch_some (.varRef hs) (Eval.EIteFalse _ _ _ hc Eval.Yields.optionNone),
+      .inl rfl⟩
+  | true =>
+    exact ⟨_, .optionMatch_some (.varRef hs)
+      (Eval.EIteTrue _ _ _ hc (Eval.Yields.optionSome (.varRef (by yields_lookup)))),
+      .inr ⟨s, rfl, hsTy⟩⟩
+
+/-- `current_yields` under the `let` that binds it, carrying a property of the answer out. -/
+theorem CommentThreads.thread.existsQ_let_current {td : TypeDecls} {env : Env}
+    {version selection : Value} {body : Expression} {Q : Value → Prop}
+    (hfv : td.is.lookup "FileVersion" = some FileVersion)
+    (hsc : td.ss.lookup "SelectedComment" = some SelectedComment)
+    (hv : env.lookup "version" = some version) (hs : env.lookup "selection" = some selection)
+    (hVersion : version.HasType td (.ind "FileVersion"))
+    (hSelection : selection.HasType td (.option (.struct "SelectedComment")))
+    (hnone : ∃ v, Eval.Yields td ⟨("current", .option none) :: env.bindings, env.globals⟩ body v ∧
+      Q v)
+    (hsome : ∀ s, s.HasType td (.struct "SelectedComment") →
+      ∃ v, Eval.Yields td ⟨("current", .option (some s)) :: env.bindings, env.globals⟩ body v ∧
+        Q v) :
+    ∃ v, Eval.Yields td env (.let_ "current" CommentThreads.thread.current body) v ∧ Q v := by
+  obtain ⟨cur, hcurY, hcur⟩ :=
+    CommentThreads.thread.current_yields hfv hsc hv hs hVersion hSelection
+  refine Eval.Yields.existsQ_let_ hcurY ?_
+  rcases hcur with rfl | ⟨s, rfl, hsTy⟩
+  · exact hnone
+  · exact hsome s hsTy
+
 /-- `nextThread` answers on a pool `toThreadsOrdered` answers on and a selection of the right type. -/
 theorem CommentThreads.nextThread.apply_exists {td : TypeDecls} {gs : Globals}
     {threads manager version selection : Value}
@@ -3463,14 +3514,16 @@ theorem CommentThreads.nextThread.apply_exists {td : TypeDecls} {gs : Globals}
     (hCovered : CommentThreads.NodesCovered manager threads)
     (hRoots : CommentThreads.RootsRegistered threads)
     (hVersion : version.HasType td (.ind "FileVersion"))
-    (hSelection : selection.HasType td (.struct "SelectedComment")) :
+    (hSelection : selection.HasType td (.option (.struct "SelectedComment"))) :
     ∃ v, CommentThreads.nextThread.Apply td gs [threads, manager, version, selection] v ∧
       CommentThreads.SelectsThreadIn threads version v := by
   have hd := hDeclares.toDeclaresTypes
   obtain ⟨ts, hordApp, hts⟩ :=
     CommentThreads.toThreadsOrdered.apply_exists hDeclares hThreadsWF hManagerWF hCovered hRoots
-  obtain ⟨htTy, htVal, sv, sth, sref, hsvF, hsvTy, hsthF, hsrefF, hsrefTy⟩ :=
-    CommentThreads.thread.facts hd hThreadsWF hts hSelection
+  have htTy : ∀ t ∈ ts, t.HasType td (.struct "CommentThread") := fun t ht =>
+    let ⟨_, hr⟩ := hts t ht; CommentThreads.hasType_node? hd hThreadsWF hr
+  have htVal : ∀ t ∈ ts, ∃ x, t.field? "value" = some x ∧ x.HasType td (.struct "CommentRef") :=
+    fun t ht => Value.hasType_field (htTy t ht) hd.commentThread (f := "value") rfl
   have hargs : ArgsHaveType td CommentThreads.nextThread.parameters
       [threads, manager, version, selection] :=
     .cons "threads" hThreadsWF.hasType (.cons "manager" hManagerWF.hasType
@@ -3484,11 +3537,10 @@ theorem CommentThreads.nextThread.apply_exists {td : TypeDecls} {gs : Globals}
     (by yields_lookup) (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup)) .nil))
     hordApp) ?_
   refine Eval.Yields.existsQ_let_ Eval.Yields.lam ?_
-  obtain ⟨b, hb⟩ := FileVersion.beq?_isSome hd.fileVersion hVersion hsvTy
-  refine Eval.Yields.existsQ_ite (.equals (.varRef (by yields_lookup))
-    (.structGet (.varRef (by yields_lookup)) hsvF) hb) (fun _ => ?_) (fun _ => ?_)
-  rotate_left
-  · cases ts with
+  refine CommentThreads.thread.existsQ_let_current hd.fileVersion hd.selectedComment
+    (by yields_lookup) (by yields_lookup) hVersion hSelection ?_ (fun s hsTy => ?_)
+  · refine Eval.Yields.existsQ_optionMatch_none (.varRef (by yields_lookup)) ?_
+    cases ts with
     | nil => exact ⟨_, .listMatch_nil (.varRef (by yields_lookup)) Eval.Yields.optionNone, .inl rfl⟩
     | cons first rest =>
       obtain ⟨x, hx, -⟩ := htVal first List.mem_cons_self
@@ -3498,7 +3550,10 @@ theorem CommentThreads.nextThread.apply_exists {td : TypeDecls} {gs : Globals}
           (.cons "comment" (.structGet (.varRef (by yields_lookup)) hx) .nil))))),
         .inr ⟨_, _, r, x, rfl, hr, hx, by simp [Value.field?, List.lookup],
           by simp [Value.field?, List.lookup], by simp [Value.field?, List.lookup]⟩⟩
-  · refine Eval.Yields.existsQ_optionMatch_findIndex (vs := ts) (.varRef (by yields_lookup))
+  · refine Eval.Yields.existsQ_optionMatch_some (.varRef (by yields_lookup)) ?_
+    obtain ⟨-, -, sv, sth, sref, hsvF, hsvTy, hsthF, hsrefF, hsrefTy⟩ :=
+      CommentThreads.thread.facts hd hThreadsWF hts hsTy
+    refine Eval.Yields.existsQ_optionMatch_findIndex (vs := ts) (.varRef (by yields_lookup))
       Eval.Yields.lam (CommentThreads.thread.search_answers hd htTy htVal hsthF hsrefF hsrefTy
         fun _ => by yields_lookup) ⟨_, Eval.Yields.optionNone, .inl rfl⟩ fun i hi => ?_
     · have h0 : ¬min ((i : Int) + 1) ((ts.length : Int) - 1) < 0 := by omega
@@ -3543,14 +3598,16 @@ theorem CommentThreads.previousThread.apply_exists {td : TypeDecls} {gs : Global
     (hCovered : CommentThreads.NodesCovered manager threads)
     (hRoots : CommentThreads.RootsRegistered threads)
     (hVersion : version.HasType td (.ind "FileVersion"))
-    (hSelection : selection.HasType td (.struct "SelectedComment")) :
+    (hSelection : selection.HasType td (.option (.struct "SelectedComment"))) :
     ∃ v, CommentThreads.previousThread.Apply td gs [threads, manager, version, selection] v ∧
       CommentThreads.SelectsThreadIn threads version v := by
   have hd := hDeclares.toDeclaresTypes
   obtain ⟨ts, hordApp, hts⟩ :=
     CommentThreads.toThreadsOrdered.apply_exists hDeclares hThreadsWF hManagerWF hCovered hRoots
-  obtain ⟨htTy, htVal, sv, sth, sref, hsvF, hsvTy, hsthF, hsrefF, hsrefTy⟩ :=
-    CommentThreads.thread.facts hd hThreadsWF hts hSelection
+  have htTy : ∀ t ∈ ts, t.HasType td (.struct "CommentThread") := fun t ht =>
+    let ⟨_, hr⟩ := hts t ht; CommentThreads.hasType_node? hd hThreadsWF hr
+  have htVal : ∀ t ∈ ts, ∃ x, t.field? "value" = some x ∧ x.HasType td (.struct "CommentRef") :=
+    fun t ht => Value.hasType_field (htTy t ht) hd.commentThread (f := "value") rfl
   have hargs : ArgsHaveType td CommentThreads.previousThread.parameters
       [threads, manager, version, selection] :=
     .cons "threads" hThreadsWF.hasType (.cons "manager" hManagerWF.hasType
@@ -3564,11 +3621,10 @@ theorem CommentThreads.previousThread.apply_exists {td : TypeDecls} {gs : Global
     (by yields_lookup) (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup)) .nil))
     hordApp) ?_
   refine Eval.Yields.existsQ_let_ Eval.Yields.lam ?_
-  obtain ⟨b, hb⟩ := FileVersion.beq?_isSome hd.fileVersion hVersion hsvTy
-  refine Eval.Yields.existsQ_ite (.equals (.varRef (by yields_lookup))
-    (.structGet (.varRef (by yields_lookup)) hsvF) hb) (fun _ => ?_) (fun _ => ?_)
-  rotate_left
-  · cases ts with
+  refine CommentThreads.thread.existsQ_let_current hd.fileVersion hd.selectedComment
+    (by yields_lookup) (by yields_lookup) hVersion hSelection ?_ (fun s hsTy => ?_)
+  · refine Eval.Yields.existsQ_optionMatch_none (.varRef (by yields_lookup)) ?_
+    cases ts with
     | nil => exact ⟨_, .listMatch_nil (.varRef (by yields_lookup)) Eval.Yields.optionNone, .inl rfl⟩
     | cons first rest =>
       obtain ⟨last, init, hrev⟩ : ∃ last init, (first :: rest).reverse = last :: init := by
@@ -3586,7 +3642,10 @@ theorem CommentThreads.previousThread.apply_exists {td : TypeDecls} {gs : Global
               (.cons "comment" (.structGet (.varRef (by yields_lookup)) hx) .nil)))))),
         .inr ⟨_, _, r, x, rfl, hr, hx, by simp [Value.field?, List.lookup],
           by simp [Value.field?, List.lookup], by simp [Value.field?, List.lookup]⟩⟩
-  · refine Eval.Yields.existsQ_optionMatch_findIndex (vs := ts) (.varRef (by yields_lookup))
+  · refine Eval.Yields.existsQ_optionMatch_some (.varRef (by yields_lookup)) ?_
+    obtain ⟨-, -, sv, sth, sref, hsvF, hsvTy, hsthF, hsrefF, hsrefTy⟩ :=
+      CommentThreads.thread.facts hd hThreadsWF hts hsTy
+    refine Eval.Yields.existsQ_optionMatch_findIndex (vs := ts) (.varRef (by yields_lookup))
       Eval.Yields.lam (CommentThreads.thread.search_answers hd htTy htVal hsthF hsrefF hsrefTy
         fun _ => by yields_lookup) ⟨_, Eval.Yields.optionNone, .inl rfl⟩ fun i hi => ?_
     have h0 : ¬(if (i : Int) = 0 then 0 else (i : Int) - 1) < 0 := by split <;> omega
@@ -3631,15 +3690,6 @@ theorem selectNextThread.apply_exists {td : TypeDecls} {gs : Globals} {state ver
   have hfsTy := hfvals _ hmem
   obtain ⟨selv, hselF, hselTy⟩ := Value.hasType_field hfsTy hd.modifiedFileState
     (f := "selectedComment") (t := .option (.struct "SelectedComment")) rfl
-  cases hselTy with
-  | optionNone =>
-    exact ⟨_, .EApply _ hargs (Eval.Yields.optionMatch_some
-      (.structGet (.varRef (by yields_lookup)) harF)
-      (.optionMatch_some (.hashmapGet (.structGet (.structGet (.varRef (by yields_lookup)) hfmF)
-          (by exact hfsF)) (.varRef (by yields_lookup)) hlk)
-        (.optionMatch_none (.structGet (.varRef (by yields_lookup)) hselF)
-          (.varRef (by yields_lookup))))), hWF⟩
-  | @optionSome sel _ hsTy =>
   obtain ⟨t, hthrApp, hpool⟩ := ModifiedFileState.threadsFor.apply_eval (gs := gs) hd hfsTy hVersion
   have hpoolF : (fk : Value × Value) → fk = (k', fs) →
       fk.2.field? "baseThreads" = some t ∨ fk.2.field? "currentThreads" = some t := by
@@ -3653,7 +3703,7 @@ theorem selectNextThread.apply_exists {td : TypeDecls} {gs : Globals} {state ver
   have hcmWF := hWF.commentManager _ hcmF
   obtain ⟨htCov, htRoots⟩ := hWF.filePoolsCovered _ _ fkvs hcmF hfmF hfsF _ hmem t (hpoolF _ rfl)
   obtain ⟨sel1, happ, hsel1Q⟩ := CommentThreads.nextThread.apply_exists hDeclares htWF hcmWF htCov htRoots
-    hVersion hsTy
+    hVersion hselTy
   have hsel1Ty : sel1.HasType td (.option (.struct "SelectedComment")) :=
     happ.hasType hWellTyped (hWellTyped _ _ hDeclares.nextThread)
   obtain ⟨res, hres⟩ := State.withFileSelection.apply_exists (gs := gs) hd hstate hfrTy hfsTy
@@ -3669,19 +3719,18 @@ theorem selectNextThread.apply_exists {td : TypeDecls} {gs : Globals} {state ver
     (.structGet (.varRef (by yields_lookup)) harF)
     (.optionMatch_some (.hashmapGet (.structGet (.structGet (.varRef (by yields_lookup)) hfmF)
         (by exact hfsF)) (.varRef (by yields_lookup)) hlk)
-      (.optionMatch_some (.structGet (.varRef (by yields_lookup)) hselF)
-        (.let_ (.app_global (by yields_lookup using hDeclares.threadsFor) (by yields_lookup)
-            (.cons (.varRef (by yields_lookup))
-              (.cons (.varRef (by yields_lookup)) .nil)) hthrApp)
-          (.let_ (.app_global (by yields_lookup using hDeclares.nextThread)
-              (by yields_lookup)
-              (.cons (.varRef (by yields_lookup)) (.cons (.structGet (.varRef (by yields_lookup))
-                hcmF) (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup))
-                  .nil)))) happ)
-            (.app_global (by yields_lookup using hDeclares.withFileSelection) (by yields_lookup)
-              (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup))
-                (.cons (.varRef (by yields_lookup))
-                  (.cons (.varRef (by yields_lookup)) .nil)))) hres)))))),
+      (.let_ (.app_global (by yields_lookup using hDeclares.threadsFor) (by yields_lookup)
+          (.cons (.varRef (by yields_lookup))
+            (.cons (.varRef (by yields_lookup)) .nil)) hthrApp)
+        (.let_ (.app_global (by yields_lookup using hDeclares.nextThread)
+            (by yields_lookup)
+            (.cons (.varRef (by yields_lookup)) (.cons (.structGet (.varRef (by yields_lookup))
+              hcmF) (.cons (.varRef (by yields_lookup)) (.cons (.structGet
+                (.varRef (by yields_lookup)) hselF) .nil)))) happ)
+          (.app_global (by yields_lookup using hDeclares.withFileSelection) (by yields_lookup)
+            (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup))
+              (.cons (.varRef (by yields_lookup))
+                (.cons (.varRef (by yields_lookup)) .nil)))) hres))))),
     State.withFileSelection.wellFormed hDeclares hWellTyped hWF hlkAll hselValid hres⟩
 
 /-- `selectPreviousThread` answers under `selectNextThread.apply_exists`'s hypotheses. -/
@@ -3707,15 +3756,6 @@ theorem selectPreviousThread.apply_exists {td : TypeDecls} {gs : Globals} {state
   have hfsTy := hfvals _ hmem
   obtain ⟨selv, hselF, hselTy⟩ := Value.hasType_field hfsTy hd.modifiedFileState
     (f := "selectedComment") (t := .option (.struct "SelectedComment")) rfl
-  cases hselTy with
-  | optionNone =>
-    exact ⟨_, .EApply _ hargs (Eval.Yields.optionMatch_some
-      (.structGet (.varRef (by yields_lookup)) harF)
-      (.optionMatch_some (.hashmapGet (.structGet (.structGet (.varRef (by yields_lookup)) hfmF)
-          (by exact hfsF)) (.varRef (by yields_lookup)) hlk)
-        (.optionMatch_none (.structGet (.varRef (by yields_lookup)) hselF)
-          (.varRef (by yields_lookup))))), hWF⟩
-  | @optionSome sel _ hsTy =>
   obtain ⟨t, hthrApp, hpool⟩ := ModifiedFileState.threadsFor.apply_eval (gs := gs) hd hfsTy hVersion
   have hpoolF : (fk : Value × Value) → fk = (k', fs) →
       fk.2.field? "baseThreads" = some t ∨ fk.2.field? "currentThreads" = some t := by
@@ -3729,7 +3769,7 @@ theorem selectPreviousThread.apply_exists {td : TypeDecls} {gs : Globals} {state
   have hcmWF := hWF.commentManager _ hcmF
   obtain ⟨htCov, htRoots⟩ := hWF.filePoolsCovered _ _ fkvs hcmF hfmF hfsF _ hmem t (hpoolF _ rfl)
   obtain ⟨sel1, happ, hsel1Q⟩ := CommentThreads.previousThread.apply_exists hDeclares htWF hcmWF htCov htRoots
-    hVersion hsTy
+    hVersion hselTy
   have hsel1Ty : sel1.HasType td (.option (.struct "SelectedComment")) :=
     happ.hasType hWellTyped (hWellTyped _ _ hDeclares.previousThread)
   obtain ⟨res, hres⟩ := State.withFileSelection.apply_exists (gs := gs) hd hstate hfrTy hfsTy
@@ -3745,19 +3785,18 @@ theorem selectPreviousThread.apply_exists {td : TypeDecls} {gs : Globals} {state
     (.structGet (.varRef (by yields_lookup)) harF)
     (.optionMatch_some (.hashmapGet (.structGet (.structGet (.varRef (by yields_lookup)) hfmF)
         (by exact hfsF)) (.varRef (by yields_lookup)) hlk)
-      (.optionMatch_some (.structGet (.varRef (by yields_lookup)) hselF)
-        (.let_ (.app_global (by yields_lookup using hDeclares.threadsFor) (by yields_lookup)
-            (.cons (.varRef (by yields_lookup))
-              (.cons (.varRef (by yields_lookup)) .nil)) hthrApp)
-          (.let_ (.app_global (by yields_lookup using hDeclares.previousThread)
-              (by yields_lookup)
-              (.cons (.varRef (by yields_lookup)) (.cons (.structGet (.varRef (by yields_lookup))
-                hcmF) (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup))
-                  .nil)))) happ)
-            (.app_global (by yields_lookup using hDeclares.withFileSelection) (by yields_lookup)
-              (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup))
-                (.cons (.varRef (by yields_lookup))
-                  (.cons (.varRef (by yields_lookup)) .nil)))) hres)))))),
+      (.let_ (.app_global (by yields_lookup using hDeclares.threadsFor) (by yields_lookup)
+          (.cons (.varRef (by yields_lookup))
+            (.cons (.varRef (by yields_lookup)) .nil)) hthrApp)
+        (.let_ (.app_global (by yields_lookup using hDeclares.previousThread)
+            (by yields_lookup)
+            (.cons (.varRef (by yields_lookup)) (.cons (.structGet (.varRef (by yields_lookup))
+              hcmF) (.cons (.varRef (by yields_lookup)) (.cons (.structGet
+                (.varRef (by yields_lookup)) hselF) .nil)))) happ)
+          (.app_global (by yields_lookup using hDeclares.withFileSelection) (by yields_lookup)
+            (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup))
+              (.cons (.varRef (by yields_lookup))
+                (.cons (.varRef (by yields_lookup)) .nil)))) hres))))),
     State.withFileSelection.wellFormed hDeclares hWellTyped hWF hlkAll hselValid hres⟩
 
 /-- `selectPreviousComment` answers under `selectNextComment.apply_exists`'s hypotheses. -/

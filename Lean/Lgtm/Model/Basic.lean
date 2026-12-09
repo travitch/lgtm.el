@@ -49,17 +49,19 @@ and a type table built from them is read by `rfl`. -/
   repositoryRef : struct RepositoryRef
   modificationType : inductive ModificationType
   baseFileName : string
-  baseFileHash : struct GitRevision
+  -- `none` when there is no such version (an added or deleted file)
+  baseFileHash : option (struct GitRevision)
   currentFileName : string
-  currentFileHash : struct GitRevision
+  currentFileHash : option (struct GitRevision)
 
 @[lgtm, public_api] structure CommentFileLocation where
   version : inductive FileVersion
   fileRef : struct ModifiedFileRef
   startLine : int
-  startColumn : int
+  -- `none` when the backend does not track columns
+  startColumn : option int
   endLine : int
-  endColumn : int
+  endColumn : option int
 
 @[lgtm, public_api] inductive CommentLocation where
   | TopLevel
@@ -78,6 +80,7 @@ and a type table built from them is read by `rfl`. -/
   parent : option (struct ServerId)
   replyToId : option (struct ServerId)
   content : string
+  isPublished : bool
 
 @[lgtm] def Comment.isPersistedToServer (c : struct Comment) : bool :=
   match c.backendId with
@@ -145,7 +148,7 @@ and a type table built from them is read by `rfl`. -/
   changesetTitle : string
   changesetDescription : string
   reviewStateBackend : opaque
-  createReviewCommentFunction : (struct Comment) -> option (struct ServerId)
+  createReviewCommentFunction : (struct ModifiedFileManager, struct Comment) -> option (struct ServerId)
   getRemoteConversationsFunction : (struct ModifiedFileManager) -> option (list (struct Comment))
   updateReviewCommentFunction : (struct Comment) -> option (struct ServerId)
   deleteReviewCommentFunction : (struct Comment) -> string

@@ -96,6 +96,8 @@ structure Model.Declares (td : TypeDecls) (gs : Globals) : Prop extends Model.De
   sortThreadLists : gs.lookup "CommentThreads.asAlist.sortThreadLists" =
     some CommentThreads.asAlist.sortThreadLists
   linearize : gs.lookup "CommentThread.linearize" = some CommentThread.linearize
+  linearizeWithDepth :
+    gs.lookup "CommentThread.linearizeWithDepth" = some CommentThread.linearizeWithDepth
   assembleCommentTrees : gs.lookup "assembleCommentTrees" = some assembleCommentTrees
   registerServerCommentIds :
     gs.lookup "registerServerCommentIds" = some registerServerCommentIds
@@ -164,6 +166,6 @@ theorem Model.declares_modelProgram :
   ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
     rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
     rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end

@@ -1760,7 +1760,7 @@ private def testComment (ref sid : String) (parent : Option String) (ts : Int) :
       ("location", .ind "CommentLocation" "TopLevel" []), ("author", .string "someone"),
       ("createdTimestamp", .int ts), ("updatedTimestamp", .int ts),
       ("parent", .option (parent.map testServerId)), ("replyToId", .option none),
-      ("content", .string "hello")]
+      ("content", .string "hello"), ("isPublished", .bool true)]
 
 private theorem testRef_hasType (id : String) :
     (testRef id).HasType modelProgram.typeDecls (.struct "CommentRef") := by
@@ -1779,7 +1779,7 @@ private theorem testComment_hasType (ref sid : String) (parent : Option String) 
   refine Value.hasType_struct_of_fields rfl rfl fun p hp => ?_
   simp only [Comment, List.zip_cons_cons, List.zip_nil_right, List.mem_cons,
     List.not_mem_nil, or_false] at hp
-  rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact testRef_hasType ref
   · exact .optionSome (testServerId_hasType sid)
   · exact .ind rfl rfl (by simp) (by simp)
@@ -1791,6 +1791,7 @@ private theorem testComment_hasType (ref sid : String) (parent : Option String) 
     | some q => exact .optionSome (testServerId_hasType q)
   · exact .optionNone
   · exact .string _
+  · exact .bool _
 
 /-- A top-level comment and a reply to it. -/
 private def testBatch : List Value :=

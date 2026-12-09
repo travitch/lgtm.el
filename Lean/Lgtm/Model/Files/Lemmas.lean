@@ -37,6 +37,14 @@ theorem Model.DeclaresTypes.comparableModifiedFileRef {td : TypeDecls}
   have hgit : Value.Comparable td (.struct "GitRevision") :=
     Value.comparable_struct hd.gitRevision (by decide)
       (by simp [GitRevision, Value.comparable_string])
+  have hgitOpt : Value.Comparable td (.option (.struct "GitRevision")) := by
+    intro a b ha hb
+    cases ha with
+    | optionNone => cases hb <;> exact ⟨_, rfl⟩
+    | optionSome ha' =>
+      cases hb with
+      | optionNone => exact ⟨_, rfl⟩
+      | optionSome hb' => simpa [Value.beq?] using hgit _ _ ha' hb'
   have hrepo : Value.Comparable td (.struct "RepositoryRef") :=
     Value.comparable_struct hd.repositoryRef (by decide)
       (by simp [RepositoryRef, Value.comparable_string, hgit])
@@ -46,7 +54,7 @@ theorem Model.DeclaresTypes.comparableModifiedFileRef {td : TypeDecls}
       repeat' split at h
       all_goals first | exact (Option.some.inj h).symm | simp at h
   exact Value.comparable_struct hd.modifiedFileRef (by decide)
-    (by simp [ModifiedFileRef, Value.comparable_string, hgit, hrepo, hmod])
+    (by simp [ModifiedFileRef, Value.comparable_string, hgitOpt, hrepo, hmod])
 
 /-- `threadsFor` answers with the thread pool of the version it is asked for. -/
 theorem ModifiedFileState.threadsFor.apply_eval {td : TypeDecls} {gs : Globals} {fs v : Value}

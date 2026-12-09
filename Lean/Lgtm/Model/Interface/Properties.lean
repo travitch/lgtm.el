@@ -104,10 +104,12 @@ The body calls the server through a closure the configuration carries, so progre
 that closure not going wrong (`Value.CallNotStuck`).  Otherwise it needs the thread pools a comment
 can be added to to be well formed: `CommentThreads.addComment` is what reads them. -/
 
-/-- The configuration's `createReviewCommentFunction` never goes wrong on a `Comment`. -/
+/-- The configuration's `createReviewCommentFunction` never goes wrong on a file manager and a
+`Comment`. -/
 def State.CreateCommentNotStuck (td : TypeDecls) (state : Value) : Prop :=
   ∀ cfg f, state.field? "configuration" = some cfg → cfg.field? "createReviewCommentFunction" = some f →
-    ∀ c, c.HasType td (.struct "Comment") → Value.CallNotStuck td f [c]
+    ∀ fm c, fm.HasType td (.struct "ModifiedFileManager") → c.HasType td (.struct "Comment") →
+      Value.CallNotStuck td f [fm, c]
 
 /-- `completeCommentWithContent` never goes wrong on a `State` and a `string`, given that its thread
 pools are well formed and the server call does not go wrong.  It may still have no value, since
@@ -159,22 +161,29 @@ theorem completeCommentWithContent.not_stuck {td : TypeDecls} {gs : Globals}
   obtain ⟨cfg, hcfgF, hcfgTy⟩ := Value.hasType_field hstate hd.state
     (f := "configuration") (t := .struct "Configuration") rfl
   obtain ⟨fv, hfF, hfTy⟩ := Value.hasType_field hcfgTy hd.configuration
-    (f := "createReviewCommentFunction") (t := .fn [.struct "Comment"] (.option (.struct "ServerId"))) rfl
+    (f := "createReviewCommentFunction")
+    (t := .fn [.struct "ModifiedFileManager", .struct "Comment"] (.option (.struct "ServerId"))) rfl
+  obtain ⟨fm, hfmF, hfmTy⟩ := Value.hasType_field hstate hd.state
+    (f := "fileManager") (t := .struct "ModifiedFileManager") rfl
   obtain ⟨cb, cg, ps, fbody, rfl⟩ : fv.IsClosure := by
     cases fv with
     | closure => exact ⟨_, _, _, _, rfl⟩
     | _ => cases hfTy
   obtain ⟨cctx, r, henv, hinfer, hty⟩ := Value.hasType_closure_iff.mp hfTy
   obtain ⟨hps, rfl⟩ := Ty.fn.inj hty
-  obtain ⟨⟨x, tx⟩, rfl⟩ := List.length_eq_one_iff.mp (by simpa using congrArg List.length hps.symm)
-  obtain rfl : tx = .struct "Comment" := by simpa using hps.symm
+  obtain ⟨⟨y, ty⟩, ⟨x, tx⟩, rfl⟩ : ∃ a b, ps = [a, b] := by
+    rcases ps with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> simp at hps ⊢
+  obtain ⟨rfl, rfl⟩ : ty = .struct "ModifiedFileManager" ∧ tx = .struct "Comment" := by
+    simpa using hps.symm
   -- the server call answers with an optional `ServerId`, whenever it answers
   have hres : ∀ env v, Eval td env (Expression.varRef "comment1")
         (.struct "Comment" (FieldValues.update cfvs0 [("content", .string s)])) →
       Eval td env ((((Expression.varRef "state0").structGet "configuration").structGet
-        "createReviewCommentFunction").app [Expression.varRef "comment1"]) v →
+        "createReviewCommentFunction").app
+          [(Expression.varRef "state0").structGet "fileManager", Expression.varRef "comment1"]) v →
       Eval td env (((Expression.varRef "state0").structGet "configuration").structGet
-        "createReviewCommentFunction") (.closure cb cg [(x, .struct "Comment")] fbody) →
+        "createReviewCommentFunction")
+          (.closure cb cg [(y, .struct "ModifiedFileManager"), (x, .struct "Comment")] fbody) →
       v.HasType td (.option (.struct "ServerId")) := by
     intro env v hc1E hv hfE
     cases hv with
@@ -188,14 +197,17 @@ theorem completeCommentWithContent.not_stuck {td : TypeDecls} {gs : Globals}
       (Eval.Yields.structGet (.structGet (.varRef (by yields_lookup)) hcfgF) hfF)))
     (fun _ => Eval.not_stuck (Eval.Yields.exceptError .stringLit)) fun w hw => ?_
   · simp only [List.mem_cons, List.not_mem_nil, or_false]
-    rintro a rfl
-    exact Stuck.not_varRef (by yields_lookup)
+    rintro a (rfl | rfl)
+    · exact Eval.not_stuck (Eval.Yields.structGet (.varRef (by yields_lookup)) hfmF)
+    · exact Stuck.not_varRef (by yields_lookup)
   · intro vs hlen hvs
-    obtain rfl := Eval.Yields.eq_of_args hvs hlen (.cons (.varRef (by yields_lookup)) .nil)
-    exact .cons x hc1 .nil
+    obtain rfl := Eval.Yields.eq_of_args hvs hlen
+      (.cons (.structGet (.varRef (by yields_lookup)) hfmF) (.cons (.varRef (by yields_lookup)) .nil))
+    exact .cons y hfmTy (.cons x hc1 .nil)
   · intro vs hlen hvs
-    obtain rfl := Eval.Yields.eq_of_args hvs hlen (.cons (.varRef (by yields_lookup)) .nil)
-    exact hCreate _ _ hcfgF hfF _ hc1 _ _ _ _ rfl
+    obtain rfl := Eval.Yields.eq_of_args hvs hlen
+      (.cons (.structGet (.varRef (by yields_lookup)) hfmF) (.cons (.varRef (by yields_lookup)) .nil))
+    exact hCreate _ _ hcfgF hfF _ _ hfmTy hc1 _ _ _ _ rfl
   have hwTy : w.HasType td (.struct "ServerId") := by
     have := hres _ _ (Eval.Yields.varRef (by yields_lookup)) hw
       (Eval.Yields.structGet (.structGet (.varRef (by yields_lookup)) hcfgF) hfF)
@@ -292,10 +304,12 @@ theorem completeCommentWithContent.not_stuck {td : TypeDecls} {gs : Globals}
         or_false]
       rintro p (rfl | rfl) <;> exact Eval.EVarRef _ (by yields_lookup)
 
-/-- The configuration's `createReviewCommentFunction` always answers on a `Comment`. -/
+/-- The configuration's `createReviewCommentFunction` always answers on a file manager and a
+`Comment`. -/
 def State.CreateCommentReturns (td : TypeDecls) (state : Value) : Prop :=
   ∀ cfg f, state.field? "configuration" = some cfg → cfg.field? "createReviewCommentFunction" = some f →
-    ∀ c, c.HasType td (.struct "Comment") → Value.CallYields td f [c]
+    ∀ fm c, fm.HasType td (.struct "ModifiedFileManager") → c.HasType td (.struct "Comment") →
+      Value.CallYields td f [fm, c]
 
 /-- `completeCommentWithContent` always answers on a `State` and a `string`, given well-formed thread
 pools (including the parent of the comment being edited being registered where it is added) and a
@@ -353,28 +367,36 @@ theorem completeCommentWithContent.apply_exists {td : TypeDecls} {gs : Globals}
   obtain ⟨cfg, hcfgF, hcfgTy⟩ := Value.hasType_field hstate hd.state
     (f := "configuration") (t := .struct "Configuration") rfl
   obtain ⟨fv, hfF, hfTy⟩ := Value.hasType_field hcfgTy hd.configuration
-    (f := "createReviewCommentFunction") (t := .fn [.struct "Comment"] (.option (.struct "ServerId"))) rfl
+    (f := "createReviewCommentFunction")
+    (t := .fn [.struct "ModifiedFileManager", .struct "Comment"] (.option (.struct "ServerId"))) rfl
+  obtain ⟨fm, hfmF, hfmTy⟩ := Value.hasType_field hstate hd.state
+    (f := "fileManager") (t := .struct "ModifiedFileManager") rfl
   obtain ⟨cb, cg, ps, fbody, rfl⟩ : fv.IsClosure := by
     cases fv with
     | closure => exact ⟨_, _, _, _, rfl⟩
     | _ => cases hfTy
   obtain ⟨cctx, r, henv, hinfer, hty⟩ := Value.hasType_closure_iff.mp hfTy
   obtain ⟨hps, rfl⟩ := Ty.fn.inj hty
-  obtain ⟨⟨x, tx⟩, rfl⟩ := List.length_eq_one_iff.mp (by simpa using congrArg List.length hps.symm)
-  obtain rfl : tx = .struct "Comment" := by simpa using hps.symm
-  obtain ⟨o, hcall⟩ := hReturns _ _ hcfgF hfF _ hc1 _ _ _ _ rfl
+  obtain ⟨⟨y, ty⟩, ⟨x, tx⟩, rfl⟩ : ∃ a b, ps = [a, b] := by
+    rcases ps with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩ <;> simp at hps ⊢
+  obtain ⟨rfl, rfl⟩ : ty = .struct "ModifiedFileManager" ∧ tx = .struct "Comment" := by
+    simpa using hps.symm
+  obtain ⟨o, hcall⟩ := hReturns _ _ hcfgF hfF _ _ hfmTy hc1 _ _ _ _ rfl
   have hoTy : o.HasType td (.option (.struct "ServerId")) :=
-    Eval.hasType hcall (Env.hasType_extend (.cons x hc1 .nil) henv) (by simpa using hinfer)
+    Eval.hasType hcall (Env.hasType_extend (.cons y hfmTy (.cons x hc1 .nil)) henv)
+      (by simpa using hinfer)
   cases hoTy with
   | optionNone =>
     exact ⟨_, Eval.Yields.optionMatch_none
       (.app (.structGet (.structGet (.varRef (by yields_lookup)) hcfgF) hfF)
-        (.cons (.varRef (by yields_lookup)) .nil) (.cons x hc1 .nil) hcall)
+        (.cons (.structGet (.varRef (by yields_lookup)) hfmF) (.cons (.varRef (by yields_lookup)) .nil))
+      (.cons y hfmTy (.cons x hc1 .nil)) hcall)
       (.exceptError .stringLit)⟩
   | @optionSome w _ hwTy =>
   refine Eval.Yields.exists_optionMatch_some
     (.app (.structGet (.structGet (.varRef (by yields_lookup)) hcfgF) hfF)
-      (.cons (.varRef (by yields_lookup)) .nil) (.cons x hc1 .nil) hcall) ?_
+      (.cons (.structGet (.varRef (by yields_lookup)) hfmF) (.cons (.varRef (by yields_lookup)) .nil))
+      (.cons y hfmTy (.cons x hc1 .nil)) hcall) ?_
   have hc2 : (Value.struct "Comment" (FieldValues.update
       (FieldValues.update cfvs0 [("content", .string s)])
       [("backendId", .option (some w))])).HasType td (.struct "Comment") :=
@@ -480,7 +502,7 @@ theorem completeCommentWithContent.progress {td : TypeDecls} {gs : Globals} {sta
         completeCommentWithContent.body ∧
       ∃ v, completeCommentWithContent.Apply td gs [state, content] v :=
   ⟨completeCommentWithContent.not_stuck hDeclares hWF hcontent
-      fun cfg f hcfg hf c hc => (hReturns cfg f hcfg hf c hc).callNotStuck,
+      fun cfg f hcfg hf fm c hfm hc => (hReturns cfg f hcfg hf fm c hfm hc).callNotStuck,
     completeCommentWithContent.apply_exists hDeclares hWF hcontent hReturns⟩
 
 /-! # What a successful `completeCommentWithContent` did -/

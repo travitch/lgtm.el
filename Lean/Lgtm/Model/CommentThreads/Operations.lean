@@ -52,55 +52,67 @@ public import Lgtm.Model.Location.Operations
 
 The VERSION is included because the user can switch files; as there is
 only one global selection, if the user selects the next comment in a
-different file, the whole selection resets.
+different file, the whole selection resets.  With no SELECTION, or one in
+another version, the first thread is selected.
 
 The linear order is as established in the ordering defined by THREADS.
 The MANAGER is required to get information about comments. -/
-@[lgtm] def CommentThreads.nextThread (threads : struct CommentThreads) (manager : struct CommentManager) (version : inductive FileVersion) (selection : struct SelectedComment) : option (struct SelectedComment) :=
+@[lgtm] def CommentThreads.nextThread (threads : struct CommentThreads) (manager : struct CommentManager) (version : inductive FileVersion) (selection : option (struct SelectedComment)) : option (struct SelectedComment) :=
   let orderedThreads := CommentThreads.toThreadsOrdered(threads, manager);
   let expectThreadAt := fun (idx : int) => match orderedThreads[idx] with
     | none => (unreachable "Thread indexing is required to be total" : struct CommentThread)
     | some(thread) => thread;
-  if version == selection.version then (
-    match List.findIndex(orderedThreads, fun (thread : struct CommentThread) => thread.value == selection.thread.value) with
-      | none => (none : struct SelectedComment)
-      | some(currentIndex) =>
-        let nextIndex := Comparable.min(currentIndex + 1, List.length(orderedThreads) - 1);
-        let nextThread := expectThreadAt(nextIndex);
-        some (new SelectedComment { version = version, thread = nextThread, comment = nextThread.value })
-  ) else (
-    match orderedThreads with
-      | [] => (none : struct SelectedComment)
-      | firstThread :: _rest => some (new SelectedComment { version = version, thread = firstThread, comment = firstThread.value })
-  )
+  -- The selection to move on from: only one in this version counts
+  let current := match selection with
+    | none => (none : struct SelectedComment)
+    | some(s) => if version == s.version then ( some(s) ) else ( (none : struct SelectedComment) );
+  match current with
+    | none => (
+      match orderedThreads with
+        | [] => (none : struct SelectedComment)
+        | firstThread :: _rest => some (new SelectedComment { version = version, thread = firstThread, comment = firstThread.value })
+      )
+    | some(selection) =>
+      match List.findIndex(orderedThreads, fun (thread : struct CommentThread) => thread.value == selection.thread.value) with
+        | none => (none : struct SelectedComment)
+        | some(currentIndex) =>
+          let nextIndex := Comparable.min(currentIndex + 1, List.length(orderedThreads) - 1);
+          let nextThread := expectThreadAt(nextIndex);
+          some (new SelectedComment { version = version, thread = nextThread, comment = nextThread.value })
 
 /-- Given a current SELECTION, select the previous available thread (if any).
 
 The VERSION is included because the user can switch files; as there is
 only one global selection, if the user selects the next comment in a
-different file, the whole selection resets.
+different file, the whole selection resets.  With no SELECTION, or one in
+another version, the last thread is selected.
 
 The linear order is as established in the ordering defined by THREADS.
 The MANAGER is required to get information about comments. -/
-@[lgtm] def CommentThreads.previousThread (threads : struct CommentThreads) (manager : struct CommentManager) (version : inductive FileVersion) (selection : struct SelectedComment) : option (struct SelectedComment) :=
+@[lgtm] def CommentThreads.previousThread (threads : struct CommentThreads) (manager : struct CommentManager) (version : inductive FileVersion) (selection : option (struct SelectedComment)) : option (struct SelectedComment) :=
   let orderedThreads := CommentThreads.toThreadsOrdered(threads, manager);
   let expectThreadAt := fun (idx : int) => match orderedThreads[idx] with
     | none => (unreachable "Thread indexing is required to be total" : struct CommentThread)
     | some(thread) => thread;
-  if version == selection.version then (
-    match List.findIndex(orderedThreads, fun (thread : struct CommentThread) => thread.value == selection.thread.value) with
-      | none => (none : struct SelectedComment)
-      | some(currentIndex) =>
-        let previousIndex := if currentIndex == 0 then ( 0 ) else ( currentIndex - 1 );
-        let previousThread := expectThreadAt(previousIndex);
-        some (new SelectedComment { version = version, thread = previousThread, comment = previousThread.value })
-  ) else (
-    match orderedThreads with
-      | [] => (none : struct SelectedComment)
-      | firstThread :: rest => match List.reverse(firstThread :: rest) with
-        | [] => (unreachable "Already proved that the list is non-empty" : option (struct SelectedComment))
-        | last :: _rest => some(new SelectedComment { version = version, thread = last, comment = last.value })
-  )
+  -- The selection to move on from: only one in this version counts
+  let current := match selection with
+    | none => (none : struct SelectedComment)
+    | some(s) => if version == s.version then ( some(s) ) else ( (none : struct SelectedComment) );
+  match current with
+    | none => (
+      match orderedThreads with
+        | [] => (none : struct SelectedComment)
+        | firstThread :: rest => match List.reverse(firstThread :: rest) with
+          | [] => (unreachable "Already proved that the list is non-empty" : option (struct SelectedComment))
+          | last :: _rest => some(new SelectedComment { version = version, thread = last, comment = last.value })
+      )
+    | some(selection) =>
+      match List.findIndex(orderedThreads, fun (thread : struct CommentThread) => thread.value == selection.thread.value) with
+        | none => (none : struct SelectedComment)
+        | some(currentIndex) =>
+          let previousIndex := if currentIndex == 0 then ( 0 ) else ( currentIndex - 1 );
+          let previousThread := expectThreadAt(previousIndex);
+          some (new SelectedComment { version = version, thread = previousThread, comment = previousThread.value })
 
 @[lgtm, forward] def CommentThread.linearize (threads : struct CommentThreads) (manager : struct CommentManager) (thread : struct CommentThread) : list (struct Comment)
 
@@ -113,6 +125,21 @@ The MANAGER is required to get information about comments. -/
   expectComment(thread.value) :: List.flatMap(sortedChildren, fun (childRef : struct CommentRef) => match threads.commentTreeNodes[childRef] with
     | none => (unreachable "All comments must have an entry in commentTreeNodes" : list (struct Comment))
     | some(childThread) => CommentThread.linearize(threads, manager, childThread))
+
+@[lgtm, forward] def CommentThread.linearizeWithDepth (threads : struct CommentThreads) (manager : struct CommentManager) (depth : int) (thread : struct CommentThread) : list (tuple(int, struct Comment))
+
+/-- Linearize THREAD as `CommentThread.linearize` does, pairing each comment with its nesting
+    level in the reply tree, counting from DEPTH at the root.  The renderer indents comments by
+    this level. -/
+@[lgtm, public_api] def CommentThread.linearizeWithDepth (threads : struct CommentThreads) (manager : struct CommentManager) (depth : int) (thread : struct CommentThread) : list (tuple(int, struct Comment)) :=
+  let expectComment := fun (ref : struct CommentRef) => match CommentManager.get(manager, ref) with
+    | none => (unreachable "Comments are required to be present in the manager" : struct Comment)
+    | some(c) => c;
+  let comparisonFunction := fun (a : struct CommentRef) (b : struct CommentRef) => expectComment(a).createdTimestamp <= expectComment(b).createdTimestamp;
+  let sortedChildren := List.sortBy(thread.children, comparisonFunction);
+  tuple(depth, expectComment(thread.value)) :: List.flatMap(sortedChildren, fun (childRef : struct CommentRef) => match threads.commentTreeNodes[childRef] with
+    | none => (unreachable "All comments must have an entry in commentTreeNodes" : list (tuple(int, struct Comment)))
+    | some(childThread) => CommentThread.linearizeWithDepth(threads, manager, depth + 1, childThread))
 
 /-- Given a SELECTION, select the next comment in the linear order.
 
@@ -155,7 +182,7 @@ The MANAGER is required to get information about comments. -/
 @[lgtm] def CommentManager.topLevelUnpublishedComments (manager : struct CommentManager) : list (struct Comment) :=
   let threads := CommentThreads.toThreadsOrdered(manager.topLevelThreads, manager);
   let allComments := List.flatMap(threads, fun (thread : struct CommentThread) => CommentThread.linearize(manager.topLevelThreads, manager, thread));
-  List.filter(allComments, fun (c : struct Comment) => not Comment.isPersistedToServer(c))
+  List.filter(allComments, fun (c : struct Comment) => not c.isPublished)
 
 @[lgtm, forward] def registerServerCommentIds (comments : list (struct Comment)) (state0 : struct CommentThreads) : struct CommentThreads
 
@@ -263,6 +290,7 @@ def Model.CommentThreads.funcDecls : List FuncDecl :=
   , CommentThreads.previousCommentInThread
   , CommentThread.addChild
   , CommentThread.linearize
+  , CommentThread.linearizeWithDepth
   , CommentManager.topLevelUnpublishedComments
   , assembleCommentTrees
   , registerServerCommentIds

@@ -21,7 +21,7 @@ public import Lgtm.Model.Interface.Helpers
       if String.length(newContent) == 0 then (error("Comments cannot be empty") : tuple(struct State, struct Comment))
       else (
         let comment1 := { comment0 with content := newContent };
-        match state0.configuration.createReviewCommentFunction(comment1) with
+        match state0.configuration.createReviewCommentFunction(state0.fileManager, comment1) with
           | none => error("Failed to create the comment on the server") : tuple(struct State, struct Comment)
           | some(serverId) =>
             let comment2 := { comment1 with backendId := some(serverId) };
@@ -69,7 +69,8 @@ public import Lgtm.Model.Interface.Helpers
 
 /-- Select the next thread in VERSION of the active reviewed file.
 
-    A no-op if there is no active reviewed file or no selected comment. -/
+    A no-op if there is no active reviewed file.  With no selected comment,
+    selects the first thread. -/
 @[lgtm, public_api] def selectNextThread (state0 : struct State) (version : inductive FileVersion) : struct State :=
   match state0.activeReviewedFile with
     | none => state0
@@ -77,16 +78,14 @@ public import Lgtm.Model.Interface.Helpers
       match state0.fileManager.state[fileRef] with
         | none => (unreachable "The active reviewed file must be in the file manager" : struct State)
         | some(fileState0) =>
-          match fileState0.selectedComment with
-            | none => state0
-            | some(selection0) =>
-              let threads := ModifiedFileState.threadsFor(fileState0, version);
-              let selection1 := CommentThreads.nextThread(threads, state0.commentManager, version, selection0);
-              State.withFileSelection(state0, fileRef, fileState0, selection1)
+          let threads := ModifiedFileState.threadsFor(fileState0, version);
+          let selection1 := CommentThreads.nextThread(threads, state0.commentManager, version, fileState0.selectedComment);
+          State.withFileSelection(state0, fileRef, fileState0, selection1)
 
 /-- Select the previous thread in VERSION of the active reviewed file.
 
-    A no-op if there is no active reviewed file or no selected comment. -/
+    A no-op if there is no active reviewed file.  With no selected comment,
+    selects the last thread. -/
 @[lgtm, public_api] def selectPreviousThread (state0 : struct State) (version : inductive FileVersion) : struct State :=
   match state0.activeReviewedFile with
     | none => state0
@@ -94,12 +93,9 @@ public import Lgtm.Model.Interface.Helpers
       match state0.fileManager.state[fileRef] with
         | none => (unreachable "The active reviewed file must be in the file manager" : struct State)
         | some(fileState0) =>
-          match fileState0.selectedComment with
-            | none => state0
-            | some(selection0) =>
-              let threads := ModifiedFileState.threadsFor(fileState0, version);
-              let selection1 := CommentThreads.previousThread(threads, state0.commentManager, version, selection0);
-              State.withFileSelection(state0, fileRef, fileState0, selection1)
+          let threads := ModifiedFileState.threadsFor(fileState0, version);
+          let selection1 := CommentThreads.previousThread(threads, state0.commentManager, version, fileState0.selectedComment);
+          State.withFileSelection(state0, fileRef, fileState0, selection1)
 
 /-- Select the next comment in the selected thread of the active reviewed file.
 

@@ -240,7 +240,7 @@ CMPS holds the comparator for each position."
   "Extracted from the LGTM model structure `ServerId'."
   (id nil :read-only t))
 
-(cl-defstruct (lgtm-comment (:constructor lgtm-comment--create (ref backend-id location author created-timestamp updated-timestamp parent reply-to-id content)) (:constructor make-lgtm-comment) (:copier nil))
+(cl-defstruct (lgtm-comment (:constructor lgtm-comment--create (ref backend-id location author created-timestamp updated-timestamp parent reply-to-id content is-published)) (:constructor make-lgtm-comment) (:copier nil))
   "Extracted from the LGTM model structure `Comment'."
   (ref nil :read-only t)
   (backend-id nil :read-only t)
@@ -250,7 +250,8 @@ CMPS holds the comparator for each position."
   (updated-timestamp nil :read-only t)
   (parent nil :read-only t)
   (reply-to-id nil :read-only t)
-  (content nil :read-only t))
+  (content nil :read-only t)
+  (is-published nil :read-only t))
 
 (cl-defstruct (lgtm--comment-thread (:constructor lgtm--comment-thread--create (value children)) (:constructor make-lgtm--comment-thread) (:copier nil))
   "Extracted from the LGTM model structure `CommentThread'."
@@ -299,16 +300,25 @@ CMPS holds the comparator for each position."
   "Extracted from the LGTM model structure `ChangesetStatus'."
   (status nil :read-only t))
 
-(cl-defstruct (lgtm-configuration (:constructor lgtm-configuration--create (user changeset-id repositories author created-at status create-comment get-remote-conversations)) (:constructor make-lgtm-configuration) (:copier nil))
+(cl-defstruct (lgtm-configuration (:constructor lgtm-configuration--create (user changeset-id repositories author changeset-url created-at state changeset-title changeset-description review-state-backend create-review-comment-function get-remote-conversations-function update-review-comment-function delete-review-comment-function submit-review-function approve-review-function shutdown-hook)) (:constructor make-lgtm-configuration) (:copier nil))
   "Extracted from the LGTM model structure `Configuration'."
   (user nil :read-only t)
   (changeset-id nil :read-only t)
   (repositories nil :read-only t)
   (author nil :read-only t)
+  (changeset-url nil :read-only t)
   (created-at nil :read-only t)
-  (status nil :read-only t)
-  (create-comment nil :read-only t)
-  (get-remote-conversations nil :read-only t))
+  (state nil :read-only t)
+  (changeset-title nil :read-only t)
+  (changeset-description nil :read-only t)
+  (review-state-backend nil :read-only t)
+  (create-review-comment-function nil :read-only t)
+  (get-remote-conversations-function nil :read-only t)
+  (update-review-comment-function nil :read-only t)
+  (delete-review-comment-function nil :read-only t)
+  (submit-review-function nil :read-only t)
+  (approve-review-function nil :read-only t)
+  (shutdown-hook nil :read-only t))
 
 (cl-defstruct (lgtm--state (:constructor lgtm--state--create (configuration active-reviewed-file comment-being-edited comment-manager file-manager)) (:constructor make-lgtm--state) (:copier nil))
   "Extracted from the LGTM model structure `State'."
@@ -571,6 +581,35 @@ behaviour is unspecified: `unreachable' branches were dropped."
            r)))
     (lgtm--selected-comment--create (lgtm--selected-comment-version selection) (lgtm--selected-comment-thread selection) next-comment-ref)))
 
+(defun lgtm-comment-thread-linearize-with-depth (threads manager depth thread)
+  "Linearize THREAD as `lgtm--comment-thread-linearize' does, pairing each comment
+with its nesting level in the reply tree, counting from DEPTH at the root.
+The renderer indents comments by this level.
+
+Guarantee: the theorems `CommentThread.linearizeWithDepth.not_stuck_body',
+`CommentThread.linearizeWithDepth.apply_exists' prove that it does not get stuck
+and returns a value, assuming:
+
+- Model.Declares td gs
+- CommentThreads.WellFormed td THREADS
+- CommentManager.WellFormed td MANAGER
+- CommentThreads.NodesCovered MANAGER THREADS
+- Value.HasType td DEPTH Ty.int
+- CommentThreads.node? THREADS ref = some THREAD
+
+There, td and gs are the model's types and functions, and any other variable
+that is not a parameter stands for some value. Outside these preconditions the
+behaviour is unspecified: `unreachable' branches were dropped."
+  (let* ((expect-comment (lambda (ref)
+    (let* ((c (lgtm--comment-manager-get manager ref)))
+      c)))
+         (comparison-function (lambda (a b)
+           (<= (lgtm-comment-created-timestamp (funcall expect-comment a)) (lgtm-comment-created-timestamp (funcall expect-comment b)))))
+         (sorted-children (lgtm--sort-by (lgtm--comment-thread-children thread) comparison-function)))
+    (cons (vector depth (funcall expect-comment (lgtm--comment-thread-value thread))) (apply #'append (mapcar (lambda (child-ref)
+      (let* ((child-thread (lgtm--hash-map-get (lgtm--comment-threads-comment-tree-nodes threads) child-ref)))
+        (lgtm-comment-thread-linearize-with-depth threads manager (+ depth 1) child-thread))) sorted-children)))))
+
 (defun lgtm--comment-location-as-thread-location (loc)
   "Extracted from the LGTM model function `CommentLocation.asThreadLocation'."
   (pcase loc
@@ -698,23 +737,31 @@ behaviour is unspecified: `unreachable' branches were dropped."
 
 The VERSION is included because the user can switch files; as there is only one
 global SELECTION, if the user selects the next comment in a different file, the
-whole SELECTION resets.
+whole SELECTION resets. With no SELECTION, or one in another VERSION, the first
+thread is selected.
 
 The linear order is as established in the ordering defined by THREADS. The
 MANAGER is required to get information about comments."
   (let* ((ordered-threads (lgtm--comment-threads-to-threads-ordered threads manager))
          (expect-thread-at (lambda (idx)
            (let* ((thread (car (lgtm--list-index ordered-threads idx))))
-             thread))))
-    (if (equal version (lgtm--selected-comment-version selection))
-        (let ((lgtm--t0 (lgtm--list-find-idx ordered-threads (lambda (thread)
-          (equal (lgtm--comment-thread-value thread) (lgtm--comment-thread-value (lgtm--selected-comment-thread selection)))))))
-          (if lgtm--t0
-              (let ((current-index lgtm--t0))
-                (let* ((next-index (min (+ current-index 1) (- (length ordered-threads) 1)))
-                       (next-thread (funcall expect-thread-at next-index)))
-                  (lgtm--selected-comment--create version next-thread (lgtm--comment-thread-value next-thread))))
-              nil))
+             thread)))
+         (current (if selection
+             (let ((s selection))
+               (if (equal version (lgtm--selected-comment-version s))
+                   s
+                   nil))
+             nil)))
+    (if current
+        (let ((selection current))
+          (let ((lgtm--t0 (lgtm--list-find-idx ordered-threads (lambda (thread)
+            (equal (lgtm--comment-thread-value thread) (lgtm--comment-thread-value (lgtm--selected-comment-thread selection)))))))
+            (if lgtm--t0
+                (let ((current-index lgtm--t0))
+                  (let* ((next-index (min (+ current-index 1) (- (length ordered-threads) 1)))
+                         (next-thread (funcall expect-thread-at next-index)))
+                    (lgtm--selected-comment--create version next-thread (lgtm--comment-thread-value next-thread))))
+                nil)))
         (if ordered-threads
             (let ((first-thread (car ordered-threads)))
               (lgtm--selected-comment--create version first-thread (lgtm--comment-thread-value first-thread)))
@@ -725,30 +772,38 @@ MANAGER is required to get information about comments."
 
 The VERSION is included because the user can switch files; as there is only one
 global SELECTION, if the user selects the next comment in a different file, the
-whole SELECTION resets.
+whole SELECTION resets. With no SELECTION, or one in another VERSION, the last
+thread is selected.
 
 The linear order is as established in the ordering defined by THREADS. The
 MANAGER is required to get information about comments."
   (let* ((ordered-threads (lgtm--comment-threads-to-threads-ordered threads manager))
          (expect-thread-at (lambda (idx)
            (let* ((thread (car (lgtm--list-index ordered-threads idx))))
-             thread))))
-    (if (equal version (lgtm--selected-comment-version selection))
-        (let ((lgtm--t0 (lgtm--list-find-idx ordered-threads (lambda (thread)
-          (equal (lgtm--comment-thread-value thread) (lgtm--comment-thread-value (lgtm--selected-comment-thread selection)))))))
-          (if lgtm--t0
-              (let ((current-index lgtm--t0))
-                (let* ((previous-index (if (equal current-index 0)
-                    0
-                    (- current-index 1)))
-                       (previous-thread (funcall expect-thread-at previous-index)))
-                  (lgtm--selected-comment--create version previous-thread (lgtm--comment-thread-value previous-thread))))
-              nil))
+             thread)))
+         (current (if selection
+             (let ((s selection))
+               (if (equal version (lgtm--selected-comment-version s))
+                   s
+                   nil))
+             nil)))
+    (if current
+        (let ((selection current))
+          (let ((lgtm--t1 (lgtm--list-find-idx ordered-threads (lambda (thread)
+            (equal (lgtm--comment-thread-value thread) (lgtm--comment-thread-value (lgtm--selected-comment-thread selection)))))))
+            (if lgtm--t1
+                (let ((current-index lgtm--t1))
+                  (let* ((previous-index (if (equal current-index 0)
+                      0
+                      (- current-index 1)))
+                         (previous-thread (funcall expect-thread-at previous-index)))
+                    (lgtm--selected-comment--create version previous-thread (lgtm--comment-thread-value previous-thread))))
+                nil)))
         (if ordered-threads
             (let ((first-thread (car ordered-threads))
                   (rest (cdr ordered-threads)))
-              (let* ((lgtm--t1 (reverse (cons first-thread rest)))
-                     (last (car lgtm--t1)))
+              (let* ((lgtm--t0 (reverse (cons first-thread rest)))
+                     (last (car lgtm--t0)))
                 (lgtm--selected-comment--create version last (lgtm--comment-thread-value last))))
             nil))))
 
@@ -926,11 +981,11 @@ behaviour is unspecified: `unreachable' branches were dropped."
         (let ((comment0 lgtm--t0))
           (if (equal (length new-content) 0)
               (vector 'lgtm-except-error "Comments cannot be empty")
-              (let* ((comment1 (lgtm-comment--create (lgtm-comment-ref comment0) (lgtm-comment-backend-id comment0) (lgtm-comment-location comment0) (lgtm-comment-author comment0) (lgtm-comment-created-timestamp comment0) (lgtm-comment-updated-timestamp comment0) (lgtm-comment-parent comment0) (lgtm-comment-reply-to-id comment0) new-content)))
-                (let ((lgtm--t1 (funcall (lgtm-configuration-create-comment (lgtm--state-configuration state0)) comment1)))
+              (let* ((comment1 (lgtm-comment--create (lgtm-comment-ref comment0) (lgtm-comment-backend-id comment0) (lgtm-comment-location comment0) (lgtm-comment-author comment0) (lgtm-comment-created-timestamp comment0) (lgtm-comment-updated-timestamp comment0) (lgtm-comment-parent comment0) (lgtm-comment-reply-to-id comment0) new-content (lgtm-comment-is-published comment0))))
+                (let ((lgtm--t1 (funcall (lgtm-configuration-create-review-comment-function (lgtm--state-configuration state0)) (lgtm--state-file-manager state0) comment1)))
                   (if lgtm--t1
                       (let ((server-id lgtm--t1))
-                        (let* ((comment2 (lgtm-comment--create (lgtm-comment-ref comment1) server-id (lgtm-comment-location comment1) (lgtm-comment-author comment1) (lgtm-comment-created-timestamp comment1) (lgtm-comment-updated-timestamp comment1) (lgtm-comment-parent comment1) (lgtm-comment-reply-to-id comment1) (lgtm-comment-content comment1))))
+                        (let* ((comment2 (lgtm-comment--create (lgtm-comment-ref comment1) server-id (lgtm-comment-location comment1) (lgtm-comment-author comment1) (lgtm-comment-created-timestamp comment1) (lgtm-comment-updated-timestamp comment1) (lgtm-comment-parent comment1) (lgtm-comment-reply-to-id comment1) (lgtm-comment-content comment1) (lgtm-comment-is-published comment1))))
                           (pcase (lgtm-comment-location comment2)
                             ('lgtm-comment-location-top-level
                              (let* ((state1 (lgtm--complete-comment-with-content-finalize-top-level state0 comment2)))
@@ -1066,7 +1121,7 @@ stuck and returns a value, assuming:
 There, td and gs are the model's types and functions, and any other variable
 that is not a parameter stands for some value. Outside these preconditions the
 behaviour is unspecified: `unreachable' branches were dropped."
-  (let* ((maybe-conversations (funcall (lgtm-configuration-get-remote-conversations (lgtm--state-configuration state0)) (lgtm--state-file-manager state0))))
+  (let* ((maybe-conversations (funcall (lgtm-configuration-get-remote-conversations-function (lgtm--state-configuration state0)) (lgtm--state-file-manager state0))))
     (if maybe-conversations
         (let ((comments (car maybe-conversations)))
           (let* ((bootstrap-state0 (lgtm--comment-bootstrap-state--create nil (make-hash-table :test #'equal) (make-hash-table :test #'equal)))
@@ -1093,7 +1148,8 @@ SELECTION."
 (defun lgtm-select-next-thread (state0 version)
   "Select the next thread in VERSION of the active reviewed file.
 
-A no-op if there is no active reviewed file or no selected comment.
+A no-op if there is no active reviewed file. With no selected comment, selects
+the first thread.
 
 Guarantee: the theorem `selectNextThread.progress' proves that it does not get
 stuck and returns a value, assuming:
@@ -1109,20 +1165,17 @@ behaviour is unspecified: `unreachable' branches were dropped."
   (let ((lgtm--t0 (lgtm--state-active-reviewed-file state0)))
     (if lgtm--t0
         (let ((file-ref lgtm--t0))
-          (let* ((file-state0 (lgtm--hash-map-get (lgtm--modified-file-manager-state (lgtm--state-file-manager state0)) file-ref)))
-            (let ((lgtm--t1 (lgtm--modified-file-state-selected-comment file-state0)))
-              (if lgtm--t1
-                  (let ((selection0 lgtm--t1))
-                    (let* ((threads (lgtm--modified-file-state-threads-for file-state0 version))
-                           (selection1 (lgtm--comment-threads-next-thread threads (lgtm--state-comment-manager state0) version selection0)))
-                      (lgtm--state-with-file-selection state0 file-ref file-state0 selection1)))
-                  state0))))
+          (let* ((file-state0 (lgtm--hash-map-get (lgtm--modified-file-manager-state (lgtm--state-file-manager state0)) file-ref))
+                 (threads (lgtm--modified-file-state-threads-for file-state0 version))
+                 (selection1 (lgtm--comment-threads-next-thread threads (lgtm--state-comment-manager state0) version (lgtm--modified-file-state-selected-comment file-state0))))
+            (lgtm--state-with-file-selection state0 file-ref file-state0 selection1)))
         state0)))
 
 (defun lgtm-select-previous-thread (state0 version)
   "Select the previous thread in VERSION of the active reviewed file.
 
-A no-op if there is no active reviewed file or no selected comment.
+A no-op if there is no active reviewed file. With no selected comment, selects
+the last thread.
 
 Guarantee: the theorem `selectPreviousThread.progress' proves that it does not
 get stuck and returns a value, assuming:
@@ -1138,14 +1191,10 @@ behaviour is unspecified: `unreachable' branches were dropped."
   (let ((lgtm--t0 (lgtm--state-active-reviewed-file state0)))
     (if lgtm--t0
         (let ((file-ref lgtm--t0))
-          (let* ((file-state0 (lgtm--hash-map-get (lgtm--modified-file-manager-state (lgtm--state-file-manager state0)) file-ref)))
-            (let ((lgtm--t1 (lgtm--modified-file-state-selected-comment file-state0)))
-              (if lgtm--t1
-                  (let ((selection0 lgtm--t1))
-                    (let* ((threads (lgtm--modified-file-state-threads-for file-state0 version))
-                           (selection1 (lgtm--comment-threads-previous-thread threads (lgtm--state-comment-manager state0) version selection0)))
-                      (lgtm--state-with-file-selection state0 file-ref file-state0 selection1)))
-                  state0))))
+          (let* ((file-state0 (lgtm--hash-map-get (lgtm--modified-file-manager-state (lgtm--state-file-manager state0)) file-ref))
+                 (threads (lgtm--modified-file-state-threads-for file-state0 version))
+                 (selection1 (lgtm--comment-threads-previous-thread threads (lgtm--state-comment-manager state0) version (lgtm--modified-file-state-selected-comment file-state0))))
+            (lgtm--state-with-file-selection state0 file-ref file-state0 selection1)))
         state0)))
 
 (defun lgtm-select-next-comment (state0)

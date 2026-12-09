@@ -218,11 +218,11 @@ def comment (id content : String) : Value :=
     [("ref", commentRef id), ("backendId", .option none),
       ("location", .ind "CommentLocation" "TopLevel" []), ("author", str "me"),
       ("createdTimestamp", .int 1), ("updatedTimestamp", .int 1), ("parent", .option none),
-      ("replyToId", .option none), ("content", str content)]
+      ("replyToId", .option none), ("content", str content), ("isPublished", .bool false)]
 
 /-- A server that hands out the one id `srv-1`. -/
 def createComment : Value :=
-  .closure [] [] [("c", .struct "Comment")]
+  .closure [] [] [("m", .struct "ModifiedFileManager"), ("c", .struct "Comment")]
     (.optionSome (.structNew "ServerId" [("id", .stringLit "srv-1")]))
 
 def getRemoteConversations : Value :=
