@@ -6,7 +6,7 @@ public import Lgtm.Extract.Test.ValueToElisp
 
 `eqAt t` is an elisp comparator for values of type `t`.  It hands a description of `t` to the
 harness's `lgtm-test--eq`, which walks both values along it:
-- `equal` at `bool`, `int` and `string`;
+- `equal` at `bool`, `int`, `string` and `opaque`;
 - options by their boxing (`Ty.optionBoxed`), lists and tuples element-wise;
 - hash tables entry by entry, in iteration order;
 - records slot-wise, inductives and excepts by their tags and data;
@@ -24,6 +24,7 @@ partial def Ty.desc (td : TypeDecls) : Ty → Except String SExpr
   | .bool => .ok (.atom "bool")
   | .int => .ok (.atom "int")
   | .string => .ok (.atom "string")
+  | .opaque => .ok (.atom "opaque")
   | .option t => do
     return .list [.atom "option", .atom (if t.optionBoxed then "t" else "nil"), ← Ty.desc td t]
   | .list t => do return .list [.atom "list", ← Ty.desc td t]

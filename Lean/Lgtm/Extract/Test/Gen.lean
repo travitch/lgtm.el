@@ -100,6 +100,7 @@ partial def _root_.Value.show : Value → String
   | .struct n fvs => n ++ " {" ++ ", ".intercalate (fvs.map fun (f, v) => s!"{f} = {v.show}") ++ "}"
   | .ind _ c [] => c
   | .ind _ c vs => c ++ "(" ++ ", ".intercalate (vs.map Value.show) ++ ")"
+  | .opaque n => s!"<opaque {n}>"
 
 end
 
@@ -201,10 +202,10 @@ def dedupKeys (kvs : List (Value × Value)) : List (Value × Value) :=
   kvs.foldl (fun acc (k, v) =>
     if acc.any fun (k', _) => Value.beq? k' k == some true then acc else acc ++ [(k, v)]) []
 
-/-- Whether a function type occurs in `t` (a closure's result cannot be a literal then). -/
+/-- Whether a function or opaque type occurs in `t` (a closure's result cannot be a literal then). -/
 partial def Ty.hasFn (td : TypeDecls) (t : Ty) (seen : List String := []) : Bool :=
   match t with
-  | .fn .. => true
+  | .fn .. | .opaque => true
   | .bool | .int | .string => false
   | .option t | .list t | .array t => Ty.hasFn td t seen
   | .except a b | .hashmap a b => Ty.hasFn td a seen || Ty.hasFn td b seen
@@ -228,6 +229,7 @@ partial def genValue (td : TypeDecls) (cfg : ValCfg) (d : Nat) (t : Ty) : Gen Va
   | .bool => return .bool (← Gen.bool)
   | .int => return .int (← genInt cfg)
   | .string => return .string (← genString cfg)
+  | .opaque => return .opaque (← Gen.nat 0 3)
   | .option t =>
     if d == 0 || (← Gen.chance 1 3) then return .option none
     else return .option (some (← genValue td cfg (d - 1) t))

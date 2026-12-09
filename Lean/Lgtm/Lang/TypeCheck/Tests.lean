@@ -1570,6 +1570,17 @@ it: one type between the two operands, and a `bool` out of it whatever that type
 
 #guard !Ty.comparable types (.fn [] .int)
 
+-- An opaque value cannot be compared, nor can anything holding one.
+#guard !Ty.comparable types .opaque
+
+#guard !Ty.comparable types (.option .opaque)
+
+#guard (Expression.equals (.varRef "o") (.varRef "o")).infer types [("o", .opaque)] == none
+
+-- It can still be bound and passed along.
+#guard (Expression.app (.lam [("x", .opaque)] (.optionSome (.varRef "x"))) [.varRef "o"]).infer
+  types [("o", .opaque)] == some (.option .opaque)
+
 -- A list is comparable exactly when its elements are, however deeply nested.
 #guard Ty.comparable types (.list .int)
 

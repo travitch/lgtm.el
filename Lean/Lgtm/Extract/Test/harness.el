@@ -58,7 +58,7 @@
 (defun lgtm-test--eq (desc a b)
   "Whether A and B are the same value of the type DESC describes."
   (pcase desc
-    ((or 'bool 'int 'string) (equal a b))
+    ((or 'bool 'int 'string 'opaque) (equal a b))
     ('fn t)
     (`(option ,boxed ,d)
      (cond ((null a) (null b))

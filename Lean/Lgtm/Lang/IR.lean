@@ -37,6 +37,9 @@ of *one binding* of a hashmap: `tuple [kt, vt]` is what `Map.toList` produces a 
   | struct : String → Ty
   /-- A declared inductive type (matched nominally). -/
   | ind : String → Ty
+  /-- A value from elisp the core cannot inspect: it can only be stored and passed along, and not even
+compared for equality. -/
+  | opaque
   deriving Repr
 
 public abbrev FieldName :=
@@ -81,6 +84,7 @@ mutual
   | .fn as r, .fn bs r' => Ty.beqList as bs && Ty.beq r r'
   | .struct a, .struct b => a == b
   | .ind a, .ind b => a == b
+  | .opaque, .opaque => true
   | _, _ => false
 @[expose] public def Ty.beqList : List Ty → List Ty → Bool
   | [], [] => true
@@ -107,6 +111,7 @@ public theorem Ty.beq_iff_eq : ∀ (a b : Ty), Ty.beq a b = true ↔ a = b
   | .fn as r, b => by cases b <;> simp [Ty.beq, Ty.beqList_iff_eq as, Ty.beq_iff_eq r]
   | .struct s, b => by cases b <;> simp [Ty.beq]
   | .ind s, b => by cases b <;> simp [Ty.beq]
+  | .opaque, b => by cases b <;> simp [Ty.beq]
 public theorem Ty.beqList_iff_eq : ∀ (as bs : List Ty), Ty.beqList as bs = true ↔ as = bs
   | [], bs => by cases bs <;> simp [Ty.beqList]
   | a :: as, bs => by cases bs <;> simp [Ty.beqList, Ty.beq_iff_eq a, Ty.beqList_iff_eq as]
@@ -136,6 +141,7 @@ public def Ty.renderWith (parens : Bool) : Ty → String
     if parens then s!"({s})" else s
   | .struct name => s!"struct {name}"
   | .ind name => s!"inductive {name}"
+  | .opaque => "opaque"
 public def Ty.renderGroup : List Ty → String
   | [] => ""
   | [t] => Ty.renderWith false t

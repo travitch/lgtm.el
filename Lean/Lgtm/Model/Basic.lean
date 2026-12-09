@@ -139,10 +139,20 @@ and a type table built from them is read by `rfl`. -/
   changesetId : string
   repositories : list (struct Repository)
   author : string
+  changesetUrl : string
   createdAt : int
-  status : struct ChangesetStatus
-  createComment : (struct Comment) -> option (struct ServerId)
-  getRemoteConversations : (struct ModifiedFileManager) -> option (list (struct Comment))
+  state : struct ChangesetStatus
+  changesetTitle : string
+  changesetDescription : string
+  reviewStateBackend : opaque
+  createReviewCommentFunction : (struct Comment) -> option (struct ServerId)
+  getRemoteConversationsFunction : (struct ModifiedFileManager) -> option (list (struct Comment))
+  updateReviewCommentFunction : (struct Comment) -> option (struct ServerId)
+  deleteReviewCommentFunction : (struct Comment) -> string
+  submitReviewFunction : () -> string
+  approveReviewFunction : () -> string
+  shutdownHook : () -> string
+
 
 @[lgtm] structure State where
   configuration : struct Configuration

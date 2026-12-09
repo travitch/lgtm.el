@@ -109,6 +109,12 @@ public theorem Value.hasTypeB_sound {td : TypeDecls} :
   | .ind .., .except _ _, h | .ind .., .list _, h | .ind .., .hashmap _ _, h
   | .ind .., .tuple _, h | .ind .., .fn _ _, h | .ind .., .struct _, h | .ind .., .array _, h => by
     simp [Value.hasTypeB] at h
+  | .opaque n, t, h => by cases t <;> first | exact .opaque n | simp [Value.hasTypeB] at h
+  | v, .opaque, h => by
+    cases v <;> first
+      | exact .opaque _
+      | simp [Value.hasTypeB] at h
+      | (rename_i o; cases o <;> simp [Value.hasTypeB] at h)
 
 public theorem Value.hasTypeAllB_sound {td : TypeDecls} :
     ∀ (vs : List Value) (t : Ty), Value.hasTypeAllB td vs t = true → ∀ v ∈ vs, v.HasType td t
@@ -172,6 +178,8 @@ public theorem Value.typeOf?_sound {td : TypeDecls} :
   | .int _, t, h => by simp only [Value.typeOf?, Option.some.injEq] at h; subst h; exact .int _
   | .string _, t, h => by
     simp only [Value.typeOf?, Option.some.injEq] at h; subst h; exact .string _
+  | .opaque _, t, h => by
+    simp only [Value.typeOf?, Option.some.injEq] at h; subst h; exact .opaque _
   | .list [], t, h => by simp [Value.typeOf?] at h
   | .list (v :: vs), t, h => by
     simp only [Value.typeOf?] at h

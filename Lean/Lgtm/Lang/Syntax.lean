@@ -112,6 +112,9 @@ syntax :max &"int" : lgtmTy
 
 syntax :max &"string" : lgtmTy
 
+/-- An elisp object the core only stores and passes along; it cannot even be compared. -/
+syntax :max "opaque" : lgtmTy
+
 syntax :max &"list" lgtmTy:max : lgtmTy
 
 /-- `array int` is a sequence of `int`s indexed in constant time, extracted to an elisp vector.
@@ -382,6 +385,7 @@ meta partial def elabLgtmTy (stx : TSyntax `lgtmTy) : LgtmElabM Ty := do
   | `(lgtmTy| bool) => return .bool
   | `(lgtmTy| int) => return .int
   | `(lgtmTy| string) => return .string
+  | `(lgtmTy| opaque) => return .opaque
   | `(lgtmTy| list $t) => return .list (← elabLgtmTy t)
   | `(lgtmTy| array $t) => return .array (← elabLgtmTy t)
   | `(lgtmTy| option $t) => return .option (← elabLgtmTy t)

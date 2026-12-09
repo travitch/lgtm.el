@@ -71,6 +71,16 @@ def intsV (is : List Int) : Value := .list (is.map .int)
 #guard (run (.app (.lam [("f", .fn [.int] .int)] (.app (.varRef "f") [int 3]))
   [.lam [("n", .int)] (.boolLit true)])).isStuck
 
+/-! ## Opaque values -/
+
+-- An opaque value is passed through untouched, but cannot be compared, even with itself.
+def opaqueEnv : Env := ⟨[("o", .opaque 7)], []⟩
+
+#guard (run (.app (.lam [("x", .opaque)] (.tupleNew [.varRef "x", int 1])) [.varRef "o"])
+  opaqueEnv).value? matches some (.tuple [.opaque 7, .int 1])
+#guard (run (.app (.lam [("x", .int)] (.varRef "x")) [.varRef "o"]) opaqueEnv).isStuck
+#guard (run (.equals (.varRef "o") (.varRef "o")) opaqueEnv).isStuck
+
 /-! ## Options, excepts, tuples -/
 
 #guard (run (.optionMatch (.optionSome (int 3)) (int 0) "x" (.plus (.varRef "x") (int 1)))).is
@@ -218,6 +228,16 @@ def createComment : Value :=
 def getRemoteConversations : Value :=
   .closure [] [] [("m", .struct "ModifiedFileManager")] (.optionNone (.list (.struct "Comment")))
 
+def updateReviewComment : Value :=
+  .closure [] [] [("c", .struct "Comment")]
+    (.optionSome (.structNew "ServerId" [("id", .stringLit "srv-1")]))
+
+def deleteReviewComment : Value :=
+  .closure [] [] [("c", .struct "Comment")] (.stringLit "")
+
+/-- A nullary hook that answers the empty string. -/
+def nullaryHook : Value := .closure [] [] [] (.stringLit "")
+
 def manager (comments : List (Value × Value)) (threads : Value) : Value :=
   strct "CommentManager"
     [("comments", .hashmap comments), ("topLevelThreads", threads),
@@ -227,10 +247,17 @@ def state (editing : Option Value) : Value :=
   strct "State"
     [("configuration", strct "Configuration"
         [("user", str "me"), ("changesetId", str "cs"), ("repositories", .list []),
-          ("author", str "me"), ("createdAt", .int 0),
-          ("status", strct "ChangesetStatus" [("status", str "open")]),
-          ("createComment", createComment),
-          ("getRemoteConversations", getRemoteConversations)]),
+          ("author", str "me"), ("changesetUrl", str "url"), ("createdAt", .int 0),
+          ("state", strct "ChangesetStatus" [("status", str "open")]),
+          ("changesetTitle", str "title"), ("changesetDescription", str "desc"),
+          ("reviewStateBackend", .opaque 0),
+          ("createReviewCommentFunction", createComment),
+          ("getRemoteConversationsFunction", getRemoteConversations),
+          ("updateReviewCommentFunction", updateReviewComment),
+          ("deleteReviewCommentFunction", deleteReviewComment),
+          ("submitReviewFunction", nullaryHook),
+          ("approveReviewFunction", nullaryHook),
+          ("shutdownHook", nullaryHook)]),
       ("activeReviewedFile", .option none),
       ("commentBeingEdited", .option editing),
       ("commentManager", manager [] emptyThreads),

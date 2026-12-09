@@ -45,6 +45,7 @@ partial def _root_.Value.toElisp (td : TypeDecls) (strictFn : Bool) : Ty → Val
   | .bool, .bool b => .ok (.atom (if b then "t" else "nil"))
   | .int, .int n => .ok (.number n)
   | .string, .string s => .ok (.string s)
+  | .opaque, .opaque n => .ok (elCall "list" [elQuote "lgtm-test-opaque", .number n])
   | .option _, .option none => .ok (.atom "nil")
   | .option t, .option (some v) => do
     let e ← Value.toElisp td strictFn t v

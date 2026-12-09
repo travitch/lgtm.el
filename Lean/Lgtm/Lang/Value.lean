@@ -109,6 +109,10 @@ not say which declaration to look in, exactly as in `Expression.indNew`.  The va
 because a constructor's data is: the names belong to whichever `indMatch` alternative takes this
 apart. -/
 | ind : String → CtorName → List Value → Value
+/-- A value of opaque type: an elisp object the core only stores and passes along.  The number
+stands in for the object, so that two opaque values can be told apart; nothing in the language can
+read it, and `Value.beq?` has no answer for it. -/
+| opaque : Nat → Value
 
 /-- The values of the variables in scope, innermost binding first.
 
@@ -421,6 +425,7 @@ public theorem Value.Equiv.refl : ∀ (a : Value), Value.Equiv a a
   | .closure cb cg ps body => by simp [Value.Equiv]
   | .struct n fvs => by simpa [Value.Equiv] using Value.EquivFields.refl fvs
   | .ind n c vs => by simpa [Value.Equiv] using Value.EquivList.refl vs
+  | .opaque n => by simp [Value.Equiv]
 
 public theorem Value.EquivList.refl : ∀ (as : List Value), Value.EquivList as as
   | [] => by simp [Value.EquivList]
@@ -511,6 +516,7 @@ public theorem Value.beq?_eq_some_iff : ∀ (a b : Value) (r : Bool),
     | _ => simp [Value.beq?]
   | .hashmap kvs, b, r => by cases b <;> simp [Value.beq?]
   | .closure cb cg ps body, b, r => by cases b <;> simp [Value.beq?]
+  | .opaque n, b, r => by cases b <;> simp [Value.beq?]
   | .struct n fas, b, r => by
     cases b with
     | struct m fbs =>
@@ -759,6 +765,7 @@ public theorem Value.eq_of_cmp? : ∀ (a b : Value), Value.cmp? a b = some .eq �
   | .closure cb cg ps body, b => by cases b <;> simp [Value.cmp?]
   | .struct n fvs, b => by cases b <;> simp [Value.cmp?]
   | .ind n c vs, b => by cases b <;> simp [Value.cmp?]
+  | .opaque n, b => by cases b <;> simp [Value.cmp?]
 
 /-- The positional version of `Value.eq_of_cmp?`: two lists a lexicographic comparison called equal
 are the same list.
@@ -1239,6 +1246,7 @@ public inductive Value.HasType (td : TypeDecls) : Value → Ty → Prop where
 | bool (b : Bool) : HasType td (.bool b) .bool
 | int (i : Int) : HasType td (.int i) .int
 | string (s : String) : HasType td (.string s) .string
+| opaque (n : Nat) : HasType td (.opaque n) .opaque
 | list {vs : List Value} {t : Ty} :
     (∀ v ∈ vs, HasType td v t) → HasType td (.list vs) (.list t)
 /-- An array is homogeneous, as a list is: every element it holds is of the element type. -/
@@ -1954,6 +1962,7 @@ do not ask about them: `Stuck.structGetNotStruct` objects to a value that is not
 
 public inductive Value.Shape where
   | bool | int | string | option | except | list | array | hashmap | tuple | closure | struct | ind
+  | opaque
   deriving DecidableEq
 
 @[expose] public def Value.shape : Value → Value.Shape
@@ -1969,6 +1978,7 @@ public inductive Value.Shape where
   | .closure .. => .closure
   | .struct .. => .struct
   | .ind .. => .ind
+  | .opaque _ => .opaque
 
 /-! And back: a shape known by its equation read as the predicate a mismatch rule negates — what
 makes an `Eval.shape` fact spendable where a `Stuck.not_*` lemma wants an `IsBool`. -/
@@ -2227,7 +2237,7 @@ private theorem Value.beq?_isSome_of_comparableWith {td : TypeDecls}
     obtain ⟨ws⟩ := ws
     simpa [Value.beq?] using Value.beqList?_isSome fun p hp =>
       ih p.1 (List.of_mem_zip hp).1 hc p.2 (hall p.2 (List.of_mem_zip hp).2)
-  | hashmap | closure => intro hc; simp [Ty.comparableWith] at hc
+  | hashmap | closure | «opaque» => intro hc; simp [Ty.comparableWith] at hc
   | @tuple vs ts hlen _ ih =>
     intro hc w hw
     cases hw with
@@ -2334,7 +2344,7 @@ public theorem Value.cmp?_isSome_of_orderable {td : TypeDecls} {v w : Value} {t 
     (Value.cmp? v w).isSome := by
   induction hv generalizing w with
   | int | string => cases hw; simp [Value.cmp?]
-  | bool | array | hashmap | exceptOk | exceptError | closure | struct | ind => simp at ht
+  | bool | array | hashmap | exceptOk | exceptError | closure | struct | ind | «opaque» => simp at ht
   | list _ ih =>
     obtain ⟨ws, rfl, hall⟩ := Value.eq_list_of_hasType hw
     simpa [Value.cmp?] using Value.cmpList?_isSome fun p hp =>

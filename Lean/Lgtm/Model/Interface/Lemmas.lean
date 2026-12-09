@@ -682,7 +682,7 @@ theorem Value.EquivFields.cons_of_extract? :
 set_option hygiene false in
 /-- One case of `Value.Equiv.symm`: split the other side and close what is left. -/
 local macro "equiv_symm_step" : tactic => `(tactic|
-  (rcases b with y|y|y|(_|y)|(y|y)|y|⟨y⟩|y|y|y|⟨m, y⟩|⟨m, d, y⟩ <;>
+  (rcases b with y|y|y|(_|y)|(y|y)|y|⟨y⟩|y|y|y|⟨m, y⟩|⟨m, d, y⟩|y <;>
     simp [Value.Equiv] at h ⊢ <;>
     first
       | exact h.symm
@@ -695,9 +695,9 @@ local macro "equiv_symm_step" : tactic => `(tactic|
 set_option hygiene false in
 /-- One case of `Value.Equiv.trans`: split the other two sides and close what is left. -/
 local macro "equiv_trans_step" : tactic => `(tactic|
-  (rcases b with y|y|y|(_|y)|(y|y)|y|⟨y⟩|y|y|y|⟨m, y⟩|⟨m, d, y⟩ <;>
+  (rcases b with y|y|y|(_|y)|(y|y)|y|⟨y⟩|y|y|y|⟨m, y⟩|⟨m, d, y⟩|y <;>
     simp [Value.Equiv] at h1 ⊢ <;>
-    rcases c with z|z|z|(_|z)|(z|z)|z|⟨z⟩|z|z|z|⟨k, z⟩|⟨k, e, z⟩ <;>
+    rcases c with z|z|z|(_|z)|(z|z)|z|⟨z⟩|z|z|z|⟨k, z⟩|⟨k, e, z⟩|z <;>
     simp [Value.Equiv] at h2 ⊢ <;>
     first
       | exact h1.trans h2
@@ -725,6 +725,7 @@ theorem Value.Equiv.symm : ∀ (a b : Value), Value.Equiv a b → Value.Equiv b 
   | .closure x _ _ _, b, h => by equiv_symm_step
   | .struct n x, b, h => by equiv_symm_step
   | .ind n c x, b, h => by equiv_symm_step
+  | .opaque x, b, h => by equiv_symm_step
   termination_by a => sizeOf a
 
 theorem Value.EquivList.symm : ∀ (as bs : List Value), Value.EquivList as bs →
@@ -768,6 +769,7 @@ theorem Value.Equiv.trans : ∀ (a b c : Value), Value.Equiv a b → Value.Equiv
   | .closure x _ _ _, b, c, h1, h2 => by equiv_trans_step
   | .struct n x, b, c, h1, h2 => by equiv_trans_step
   | .ind n cn x, b, c, h1, h2 => by equiv_trans_step
+  | .opaque x, b, c, h1, h2 => by equiv_trans_step
   termination_by a => sizeOf a
 
 theorem Value.EquivList.trans : ∀ (as bs cs : List Value), Value.EquivList as bs →
@@ -2142,22 +2144,22 @@ theorem ModifiedFileState.Good.update {td : TypeDecls} {cm threads : Value} {mfv
       subst ht
       exact ⟨hWF, hcov, hroots⟩
 
-/-- The configuration's `getRemoteConversations` always answers on a `ModifiedFileManager`. -/
+/-- The configuration's `getRemoteConversationsFunction` always answers on a `ModifiedFileManager`. -/
 def State.GetRemoteConversationsReturns (td : TypeDecls) (state : Value) : Prop :=
-  ∀ cfg f, state.field? "configuration" = some cfg → cfg.field? "getRemoteConversations" = some f →
+  ∀ cfg f, state.field? "configuration" = some cfg → cfg.field? "getRemoteConversationsFunction" = some f →
     ∀ fm, fm.HasType td (.struct "ModifiedFileManager") → Value.CallYields td f [fm]
 
-/-- Whatever the call to `getRemoteConversations` answers is an optional list of comments. -/
+/-- Whatever the call to `getRemoteConversationsFunction` answers is an optional list of comments. -/
 theorem addRemoteComments.call_hasType {td : TypeDecls} {gs : Globals} {state o : Value}
     (hd : Model.DeclaresTypes td) (hstate : state.HasType td (.struct "State"))
     (h : Eval td (addRemoteComments.callEnv gs [state])
       ((((Expression.varRef "state0").structGet "configuration").structGet
-        "getRemoteConversations").app [(Expression.varRef "state0").structGet "fileManager"]) o) :
+        "getRemoteConversationsFunction").app [(Expression.varRef "state0").structGet "fileManager"]) o) :
     o.HasType td (.option (.list (.struct "Comment"))) := by
   obtain ⟨cfg, hcfgF, hcfgTy⟩ := Value.hasType_field hstate hd.state
     (f := "configuration") (t := .struct "Configuration") rfl
   obtain ⟨fv, hfF, hfTy⟩ := Value.hasType_field hcfgTy hd.configuration
-    (f := "getRemoteConversations")
+    (f := "getRemoteConversationsFunction")
     (t := .fn [.struct "ModifiedFileManager"] (.option (.list (.struct "Comment")))) rfl
   obtain ⟨cb, cg, ps, fbody, rfl⟩ : fv.IsClosure := by
     cases fv with
@@ -2329,14 +2331,14 @@ theorem addRemoteComments.result_wellFormed {td : TypeDecls} {sfvs ffvs : FieldV
     rw [(hS2P p hp).1] at hsel
     cases hsel
 
-/-- The rest of `addRemoteComments`'s body answers once the call to `getRemoteConversations` has, and
+/-- The rest of `addRemoteComments`'s body answers once the call to `getRemoteConversationsFunction` has, and
 a successful answer on a well-formed state is a well-formed state. -/
 theorem addRemoteComments.exists_of_call {td : TypeDecls} {gs : Globals} {state o : Value}
     (hDeclares : Model.Declares td gs) (hWellTyped : Globals.WellTyped td gs)
     (hstate : state.HasType td (.struct "State"))
     (hget : Eval.Yields td (addRemoteComments.callEnv gs [state])
       ((((Expression.varRef "state0").structGet "configuration").structGet
-        "getRemoteConversations").app [(Expression.varRef "state0").structGet "fileManager"]) o)
+        "getRemoteConversationsFunction").app [(Expression.varRef "state0").structGet "fileManager"]) o)
     (hoTy : o.HasType td (.option (.list (.struct "Comment")))) :
     ∃ v, Eval.Yields td (addRemoteComments.callEnv gs [state]) addRemoteComments.body v ∧
       (State.WellFormed td state → ∀ s, v = .except (.ok s) → State.WellFormed td s) := by
@@ -2491,7 +2493,7 @@ theorem addRemoteComments.exists_of_call {td : TypeDecls} {gs : Globals} {state 
   exact addRemoteComments.result_wellFormed hd hstate hWF hcmTy hM hasm hfm2Ty hfmF hkvsF hkeys
     hkeep1 hkeep2 hS2P
 
-/-- `addRemoteComments` answers on a `State`, given a `getRemoteConversations` that always
+/-- `addRemoteComments` answers on a `State`, given a `getRemoteConversationsFunction` that always
 answers. -/
 theorem addRemoteComments.apply_exists {td : TypeDecls} {gs : Globals} {state : Value}
     (hDeclares : Model.Declares td gs) (hWellTyped : Globals.WellTyped td gs)
@@ -2502,7 +2504,7 @@ theorem addRemoteComments.apply_exists {td : TypeDecls} {gs : Globals} {state : 
   obtain ⟨cfg, hcfgF, hcfgTy⟩ := Value.hasType_field hstate hd.state
     (f := "configuration") (t := .struct "Configuration") rfl
   obtain ⟨fv, hfF, hfTy⟩ := Value.hasType_field hcfgTy hd.configuration
-    (f := "getRemoteConversations")
+    (f := "getRemoteConversationsFunction")
     (t := .fn [.struct "ModifiedFileManager"] (.option (.list (.struct "Comment")))) rfl
   obtain ⟨cb, cg, ps, fbody, rfl⟩ : fv.IsClosure := by
     cases fv with
@@ -2519,7 +2521,7 @@ theorem addRemoteComments.apply_exists {td : TypeDecls} {gs : Globals} {state : 
     Eval.hasType hcall (Env.hasType_extend (.cons x hfmTy .nil) henv) (by simpa using hinfer)
   have hget : Eval.Yields td (addRemoteComments.callEnv gs [state])
       ((((Expression.varRef "state0").structGet "configuration").structGet
-        "getRemoteConversations").app [(Expression.varRef "state0").structGet "fileManager"]) o :=
+        "getRemoteConversationsFunction").app [(Expression.varRef "state0").structGet "fileManager"]) o :=
     .app (.structGet (.structGet (.varRef (by yields_lookup)) hcfgF) hfF)
       (.cons (.structGet (.varRef (by yields_lookup)) hfmF) .nil) (.cons x hfmTy .nil) hcall
   obtain ⟨v, hv, -⟩ := addRemoteComments.exists_of_call hDeclares hWellTyped hstate hget hoTy

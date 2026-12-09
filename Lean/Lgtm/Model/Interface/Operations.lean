@@ -21,7 +21,7 @@ public import Lgtm.Model.Interface.Helpers
       if String.length(newContent) == 0 then (error("Comments cannot be empty") : tuple(struct State, struct Comment))
       else (
         let comment1 := { comment0 with content := newContent };
-        match state0.configuration.createComment(comment1) with
+        match state0.configuration.createReviewCommentFunction(comment1) with
           | none => error("Failed to create the comment on the server") : tuple(struct State, struct Comment)
           | some(serverId) =>
             let comment2 := { comment1 with backendId := some(serverId) };
@@ -44,7 +44,7 @@ public import Lgtm.Model.Interface.Helpers
     if the server's batch doesn't satisfy the structural invariants that we
     expect (see `lgtm--assemble-comment-trees`). -/
 @[lgtm, public_api] def addRemoteComments (state0 : struct State) : except string (struct State) :=
-  let maybeConversations := state0.configuration.getRemoteConversations(state0.fileManager);
+  let maybeConversations := state0.configuration.getRemoteConversationsFunction(state0.fileManager);
   match maybeConversations with
     | none => error("Failed to fetch remote conversations") : struct State
     | some(comments) =>

@@ -222,7 +222,7 @@ partial def _root_.Ty.mentionsBoxedOption : Ty → Bool
   | _ => false
 
 def boxedOptionNote : String :=
-  "An option whose value could itself be nil (a bool, a list or an option) is boxed: \
+  "An option whose value could itself be nil (a bool, a list, an option or an opaque value) is boxed: \
   nil for none and (list V) for a value V.  Other options are nil or the value itself."
 
 /-- The guarantee paragraph of a function with progress theorems `progress` and

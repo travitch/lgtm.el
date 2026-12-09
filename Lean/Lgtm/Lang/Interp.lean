@@ -34,6 +34,7 @@ mutual
   | .bool _, .bool => true
   | .int _, .int => true
   | .string _, .string => true
+  | .opaque _, .opaque => true
   | .list vs, .list t => Value.hasTypeAllB td vs t
   | .array ⟨vs⟩, .array t => Value.hasTypeAllB td vs t
   | .hashmap kvs, .hashmap kt vt => Value.hasTypeKVB td kvs kt vt
@@ -94,6 +95,7 @@ mutual
   | .bool _ => some .bool
   | .int _ => some .int
   | .string _ => some .string
+  | .opaque _ => some .opaque
   | .list (v :: vs) =>
     match Value.typeOf? td v with
     | some t => if Value.hasTypeAllB td vs t then some (.list t) else none

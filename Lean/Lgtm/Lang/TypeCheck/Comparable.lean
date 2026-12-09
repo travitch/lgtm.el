@@ -54,6 +54,7 @@ canonical form for hashmap values would lift. -/
   | .bool | .int | .string => true
   | .fn _ _ => false
   | .hashmap _ _ => false
+  | .opaque => false
   | .option t => Ty.comparableWith sOk iOk t
   | .except e t => Ty.comparableWith sOk iOk e && Ty.comparableWith sOk iOk t
   | .list t => Ty.comparableWith sOk iOk t
@@ -139,6 +140,10 @@ the association list a hashmap value is that has no canonical form, not the type
 @[simp, grind =] public theorem Ty.comparable_hashmap {td : TypeDecls} {kt vt : Ty} :
     Ty.comparable td (.hashmap kt vt) = false := rfl
 
+/-- An opaque value cannot be compared: the core knows nothing about what it holds. -/
+@[simp, grind =] public theorem Ty.comparable_opaque {td : TypeDecls} :
+    Ty.comparable td .opaque = false := rfl
+
 /-- A list is comparable exactly when its elements are. -/
 @[simp, grind =] public theorem Ty.comparable_list {td : TypeDecls} {t : Ty} :
     Ty.comparable td (.list t) = Ty.comparable td t := rfl
@@ -203,7 +208,7 @@ turned down for a reason of its own: see `Ty.orderable_except`. -/
   | .option t => Ty.orderable t
   | .list t => Ty.orderable t
   | .tuple ts => Ty.orderableList ts
-  | .bool | .fn _ _ | .hashmap _ _ | .except _ _ | .array _ | .struct _ | .ind _ => false
+  | .bool | .fn _ _ | .hashmap _ _ | .except _ _ | .array _ | .struct _ | .ind _ | .opaque => false
 
 /-- The same question of every type in a list: the types a `tuple` holds, each of which a
 lexicographic comparison may have to reach before it has an answer.
@@ -239,6 +244,8 @@ through.  All but the tuple case are the definition's own equations; they are st
 
 @[simp, grind =] public theorem Ty.orderable_hashmap {kt vt : Ty} :
     Ty.orderable (.hashmap kt vt) = false := rfl
+
+@[simp, grind =] public theorem Ty.orderable_opaque : Ty.orderable .opaque = false := rfl
 
 /-- An except is ordered by nothing, whatever the two types it relates are, where an option of them
 would be: an empty option comes before one that holds a value because there is one thing an option
@@ -295,7 +302,7 @@ public theorem Ty.comparableWith_mono {s i s' i' : String → Bool}
     (hs : ∀ x, s x = true → s' x = true) (hi : ∀ x, i x = true → i' x = true) :
     ∀ t : Ty, Ty.comparableWith s i t = true → Ty.comparableWith s' i' t = true
   | .bool, _ | .int, _ | .string, _ => rfl
-  | .fn _ _, h | .hashmap _ _, h => by simp [Ty.comparableWith] at h
+  | .fn _ _, h | .hashmap _ _, h | .opaque, h => by simp [Ty.comparableWith] at h
   | .option t, h | .list t, h | .array t, h => Ty.comparableWith_mono hs hi t h
   | .except e t, h => by
     simp only [Ty.comparableWith, Bool.and_eq_true] at h ⊢

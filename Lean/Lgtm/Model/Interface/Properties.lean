@@ -104,14 +104,14 @@ The body calls the server through a closure the configuration carries, so progre
 that closure not going wrong (`Value.CallNotStuck`).  Otherwise it needs the thread pools a comment
 can be added to to be well formed: `CommentThreads.addComment` is what reads them. -/
 
-/-- The configuration's `createComment` never goes wrong on a `Comment`. -/
+/-- The configuration's `createReviewCommentFunction` never goes wrong on a `Comment`. -/
 def State.CreateCommentNotStuck (td : TypeDecls) (state : Value) : Prop :=
-  ∀ cfg f, state.field? "configuration" = some cfg → cfg.field? "createComment" = some f →
+  ∀ cfg f, state.field? "configuration" = some cfg → cfg.field? "createReviewCommentFunction" = some f →
     ∀ c, c.HasType td (.struct "Comment") → Value.CallNotStuck td f [c]
 
 /-- `completeCommentWithContent` never goes wrong on a `State` and a `string`, given that its thread
 pools are well formed and the server call does not go wrong.  It may still have no value, since
-`createComment` may diverge; `apply_exists` is where it is assumed not to. -/
+`createReviewCommentFunction` may diverge; `apply_exists` is where it is assumed not to. -/
 theorem completeCommentWithContent.not_stuck {td : TypeDecls} {gs : Globals}
     {state content : Value}
     (hDeclares : Model.Declares td gs)
@@ -159,7 +159,7 @@ theorem completeCommentWithContent.not_stuck {td : TypeDecls} {gs : Globals}
   obtain ⟨cfg, hcfgF, hcfgTy⟩ := Value.hasType_field hstate hd.state
     (f := "configuration") (t := .struct "Configuration") rfl
   obtain ⟨fv, hfF, hfTy⟩ := Value.hasType_field hcfgTy hd.configuration
-    (f := "createComment") (t := .fn [.struct "Comment"] (.option (.struct "ServerId"))) rfl
+    (f := "createReviewCommentFunction") (t := .fn [.struct "Comment"] (.option (.struct "ServerId"))) rfl
   obtain ⟨cb, cg, ps, fbody, rfl⟩ : fv.IsClosure := by
     cases fv with
     | closure => exact ⟨_, _, _, _, rfl⟩
@@ -172,9 +172,9 @@ theorem completeCommentWithContent.not_stuck {td : TypeDecls} {gs : Globals}
   have hres : ∀ env v, Eval td env (Expression.varRef "comment1")
         (.struct "Comment" (FieldValues.update cfvs0 [("content", .string s)])) →
       Eval td env ((((Expression.varRef "state0").structGet "configuration").structGet
-        "createComment").app [Expression.varRef "comment1"]) v →
+        "createReviewCommentFunction").app [Expression.varRef "comment1"]) v →
       Eval td env (((Expression.varRef "state0").structGet "configuration").structGet
-        "createComment") (.closure cb cg [(x, .struct "Comment")] fbody) →
+        "createReviewCommentFunction") (.closure cb cg [(x, .struct "Comment")] fbody) →
       v.HasType td (.option (.struct "ServerId")) := by
     intro env v hc1E hv hfE
     cases hv with
@@ -292,14 +292,14 @@ theorem completeCommentWithContent.not_stuck {td : TypeDecls} {gs : Globals}
         or_false]
       rintro p (rfl | rfl) <;> exact Eval.EVarRef _ (by yields_lookup)
 
-/-- The configuration's `createComment` always answers on a `Comment`. -/
+/-- The configuration's `createReviewCommentFunction` always answers on a `Comment`. -/
 def State.CreateCommentReturns (td : TypeDecls) (state : Value) : Prop :=
-  ∀ cfg f, state.field? "configuration" = some cfg → cfg.field? "createComment" = some f →
+  ∀ cfg f, state.field? "configuration" = some cfg → cfg.field? "createReviewCommentFunction" = some f →
     ∀ c, c.HasType td (.struct "Comment") → Value.CallYields td f [c]
 
 /-- `completeCommentWithContent` always answers on a `State` and a `string`, given well-formed thread
 pools (including the parent of the comment being edited being registered where it is added) and a
-`createComment` that always answers. -/
+`createReviewCommentFunction` that always answers. -/
 theorem completeCommentWithContent.apply_exists {td : TypeDecls} {gs : Globals}
     {state content : Value}
     (hDeclares : Model.Declares td gs)
@@ -353,7 +353,7 @@ theorem completeCommentWithContent.apply_exists {td : TypeDecls} {gs : Globals}
   obtain ⟨cfg, hcfgF, hcfgTy⟩ := Value.hasType_field hstate hd.state
     (f := "configuration") (t := .struct "Configuration") rfl
   obtain ⟨fv, hfF, hfTy⟩ := Value.hasType_field hcfgTy hd.configuration
-    (f := "createComment") (t := .fn [.struct "Comment"] (.option (.struct "ServerId"))) rfl
+    (f := "createReviewCommentFunction") (t := .fn [.struct "Comment"] (.option (.struct "ServerId"))) rfl
   obtain ⟨cb, cg, ps, fbody, rfl⟩ : fv.IsClosure := by
     cases fv with
     | closure => exact ⟨_, _, _, _, rfl⟩
@@ -469,7 +469,7 @@ theorem completeCommentWithContent.apply_hasType_modelProgram {args : List Value
   h.hasType modelProgram.wellTyped completeCommentWithContent.wellTyped
 
 /-- `completeCommentWithContent` never goes wrong and always answers, given a well-formed state and
-a `createComment` that always answers. -/
+a `createReviewCommentFunction` that always answers. -/
 @[lgtm_progress, lgtm_result]
 theorem completeCommentWithContent.progress {td : TypeDecls} {gs : Globals} {state content : Value}
     (hDeclares : Model.Declares td gs)
@@ -867,7 +867,7 @@ theorem addRemoteComments.apply_hasType_modelProgram {args : List Value} {v : Va
   h.hasType modelProgram.wellTyped addRemoteComments.wellTyped
 
 /-- `addRemoteComments` never goes wrong and always answers, given a `State` and a
-`getRemoteConversations` that always answers. -/
+`getRemoteConversationsFunction` that always answers. -/
 @[lgtm_progress, lgtm_result]
 theorem addRemoteComments.progress {td : TypeDecls} {gs : Globals} {state : Value}
     (hDeclares : Model.Declares td gs) (hWellTyped : Globals.WellTyped td gs)

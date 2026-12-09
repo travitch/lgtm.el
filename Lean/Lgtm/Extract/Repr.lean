@@ -6,10 +6,11 @@ public import Lgtm.Lang.IR
 
 @[expose] public section
 
-/-- Whether `nil` is a value of `t` in elisp: `bool` (false), `list` (empty) and `option` (none).
-A hashmap is a hash table and never `nil`; a nullary constructor is a tag symbol. -/
+/-- Whether `nil` is a value of `t` in elisp: `bool` (false), `list` (empty), `option` (none) and
+`opaque` (any elisp object).  A hashmap is a hash table and never `nil`; a nullary constructor is a
+tag symbol. -/
 def Ty.canBeNil : Ty → Bool
-  | .bool | .list _ | .option _ => true
+  | .bool | .list _ | .option _ | .opaque => true
   | _ => false
 
 /-- Whether `option t` is boxed (`nil` / `(list v)`) rather than unboxed (`nil` / `v`): exactly when

@@ -26,6 +26,12 @@ example : [lgtm_ty| (bool, int) -> bool] = Ty.fn [.bool, .int] .bool :=
 example : [lgtm_ty| list string] = Ty.list .string :=
   rfl
 
+example : [lgtm_ty| opaque] = Ty.opaque :=
+  rfl
+
+example : [lgtm_ty| option opaque] = Ty.option .opaque :=
+  rfl
+
 example : [lgtm_ty| list list int] = Ty.list (.list .int) :=
   rfl
 
