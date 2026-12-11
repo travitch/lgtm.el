@@ -39,13 +39,13 @@
   "Run the model's commit assignment on HISTORY-INDEX-ALIST and COMMITS."
   (lgtm--assign-commits-to-repository-histories (lgtm--repository-history-index history-index-alist) commits))
 
-(defun lgtm--test-repository (name path base-revision history)
-  "The repository NAME at PATH with BASE-REVISION and commit HISTORY.
-The model records the whole HISTORY it was given as the commits."
+(defun lgtm--test-repository (name path base-revision commits)
+  "The repository NAME at PATH with BASE-REVISION and changeset COMMITS.
+COMMITS are (hash . message) pairs in history order (newest first)."
   (make-lgtm-repository :name name
                         :path path
                         :base-revision (make-lgtm--git-revision :hash base-revision)
-                        :commits (seq-map (lambda (c) (vector (make-lgtm--git-revision :hash (car c)) (cdr c))) history)))
+                        :commits (seq-map (lambda (c) (vector (make-lgtm--git-revision :hash (car c)) (cdr c))) commits)))
 
 (ert-deftest test-parse-empty-repository-and-commit-list ()
   (let ((repositories (lgtm--except-value (lgtm--test-assign '() '()))))
@@ -72,7 +72,7 @@ The model records the whole HISTORY it was given as the commits."
                                                              '("d73b0a1aaee3da752f4ead53ab7512408ed2bbd5"))))
         (expected (lgtm--test-repository lgtm--test-repository1-name lgtm--test-repository1-path
                                          "875c2cb3de236703a6f15424d54ea9cfc11bc8e7"
-                                         lgtm--test-repository1-history)))
+                                         '(("d73b0a1aaee3da752f4ead53ab7512408ed2bbd5" . "Add more tests")))))
     (should (equal repositories (list expected)))))
 
 (ert-deftest test-two-commits-in-one-repository ()
@@ -80,15 +80,18 @@ The model records the whole HISTORY it was given as the commits."
                                                              '("d73b0a1aaee3da752f4ead53ab7512408ed2bbd5" "875c2cb3de236703a6f15424d54ea9cfc11bc8e7"))))
         (expected (lgtm--test-repository lgtm--test-repository1-name lgtm--test-repository1-path
                                          "fdd5f5937463b7f39aeae502248901ec034647d1"
-                                         lgtm--test-repository1-history)))
+                                         '(("d73b0a1aaee3da752f4ead53ab7512408ed2bbd5" . "Add more tests")
+                                           ("875c2cb3de236703a6f15424d54ea9cfc11bc8e7" . "Add a test harness")))))
     (should (equal repositories (list expected)))))
 
 (ert-deftest test-two-commits-in-one-repository-target-order-swapped ()
   (let ((repositories (lgtm--except-value (lgtm--test-assign `((,lgtm--test-repository1-path . ,lgtm--test-repository1-history))
                                                              '("875c2cb3de236703a6f15424d54ea9cfc11bc8e7" "d73b0a1aaee3da752f4ead53ab7512408ed2bbd5"))))
+        ;; History order, not the order given
         (expected (lgtm--test-repository lgtm--test-repository1-name lgtm--test-repository1-path
                                          "fdd5f5937463b7f39aeae502248901ec034647d1"
-                                         lgtm--test-repository1-history)))
+                                         '(("d73b0a1aaee3da752f4ead53ab7512408ed2bbd5" . "Add more tests")
+                                           ("875c2cb3de236703a6f15424d54ea9cfc11bc8e7" . "Add a test harness")))))
     (should (equal repositories (list expected)))))
 
 
@@ -98,10 +101,10 @@ The model records the whole HISTORY it was given as the commits."
                                                              '("d73b0a1aaee3da752f4ead53ab7512408ed2bbd5" "b23450a2084757c25a048df8f597f07b4a49eea6"))))
         (expected1 (lgtm--test-repository lgtm--test-repository1-name lgtm--test-repository1-path
                                           "875c2cb3de236703a6f15424d54ea9cfc11bc8e7"
-                                          lgtm--test-repository1-history))
+                                          '(("d73b0a1aaee3da752f4ead53ab7512408ed2bbd5" . "Add more tests"))))
         (expected2 (lgtm--test-repository lgtm--test-repository2-name lgtm--test-repository2-path
                                           "93e7d58699670874f2bd1f55142f7cb20f21af50"
-                                          lgtm--test-repository2-history)))
+                                          '(("b23450a2084757c25a048df8f597f07b4a49eea6" . "Add a slot to track the currently-selected conversation in each file")))))
     (should (equal repositories (list expected1 expected2)))))
 
 (ert-deftest test-two-commits-in-two-repositories-reverse-input ()
@@ -110,10 +113,10 @@ The model records the whole HISTORY it was given as the commits."
                                                              '("d73b0a1aaee3da752f4ead53ab7512408ed2bbd5" "b23450a2084757c25a048df8f597f07b4a49eea6"))))
         (expected1 (lgtm--test-repository lgtm--test-repository1-name lgtm--test-repository1-path
                                           "875c2cb3de236703a6f15424d54ea9cfc11bc8e7"
-                                          lgtm--test-repository1-history))
+                                          '(("d73b0a1aaee3da752f4ead53ab7512408ed2bbd5" . "Add more tests"))))
         (expected2 (lgtm--test-repository lgtm--test-repository2-name lgtm--test-repository2-path
                                           "93e7d58699670874f2bd1f55142f7cb20f21af50"
-                                          lgtm--test-repository2-history)))
+                                          '(("b23450a2084757c25a048df8f597f07b4a49eea6" . "Add a slot to track the currently-selected conversation in each file")))))
     (should (equal repositories (list expected1 expected2)))))
 
 

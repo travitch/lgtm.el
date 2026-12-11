@@ -54,8 +54,12 @@ interacting with git repositories.
               | none => (unreachable "every referenced commit has a base revision" : tuple(list (struct Repository), list string))
               | some(baseRevision) =>
                 let repoName := (match FilePath.fileName(repoPath) with | none => repoPath | some(n) => n);
-                let commits := List.map(Array.toList(info.repoCommits),
-                  fun (c : tuple(string, string)) => tuple(new GitRevision { hash = c.0 }, c.1));
+                -- Only the changeset's commits, in history order (newest first).
+                let commits := List.map(info.referencedCommits,
+                  fun (i : int) =>
+                    match info.repoCommits[i] with
+                      | none => (unreachable "every referenced commit is in the history" : tuple(struct GitRevision, string))
+                      | some(c) => tuple(new GitRevision { hash = c.0 }, c.1));
                 let r := new Repository { name = repoName,
                                           path = repoPath,
                                           baseRevision = new GitRevision { hash = baseRevision.0 },

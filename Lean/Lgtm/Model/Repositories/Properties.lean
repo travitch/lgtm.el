@@ -7,8 +7,9 @@ meta import Lgtm.Lang.Guarantee
 
 /-! # Progress and typing for `assignCommitsToRepositoryHistories`
 
-The body's `unreachable` is the read of a repository's base revision, one past the oldest
-commit of the changeset found in its history.  `BaseRevisionExists` is what rules it out — the
+The body's `unreachable`s are the read of a repository's base revision, one past the oldest
+commit of the changeset found in its history, and the reads of its referenced commits, which are
+before it.  `BaseRevisionExists` is what rules them out — the
 counterpart of the shallow model's precondition of the same name: every commit of the changeset a
 history contains is followed by an older one.  The rest of the hypotheses are the types of the
 arguments and the tables the body is run against. -/
@@ -29,7 +30,7 @@ declared type.
 
 `hDeclares` resolves the helpers the body calls and the structs it builds; `hHistory` and
 `hCommits` are the arguments' types.  `hBase` is the one invariant spent, on the body's
-`unreachable`: a referenced commit's base revision is the history entry after the oldest of them,
+`unreachable`s: a referenced commit is in its history, and a referenced commit's base revision is the history entry after the oldest of them,
 and it exists because every commit of the changeset a history holds has an older one after it. -/
 @[lgtm_progress, lgtm_result]
 theorem assignCommitsToRepositoryHistories.progress {td : TypeDecls} {gs : Globals}
@@ -65,7 +66,24 @@ theorem assignCommitsToRepositoryHistories.allCommitsInResult {td : TypeDecls} {
   cases h with
   | EApply _ _ hbody =>
   cases happly with
-  | EApply _ _ hbody' => exact hcov rs (Eval.unique hbody' hbody)
+  | EApply _ _ hbody' => exact (hcov rs (Eval.unique hbody' hbody)).1
+
+/-- On success, every commit a returned repository lists is a commit of the changeset. -/
+theorem assignCommitsToRepositoryHistories.resultCommitsInChange {td : TypeDecls} {gs : Globals}
+    {historyIndex : Value} {commits : List String} {rs : List Value}
+    (hDeclares : Model.Declares td gs)
+    (hHistory : historyIndex.HasType td
+      (.list (.tuple [.string, .array (.tuple [.string, .string])])))
+    (hBase : BaseRevisionExists historyIndex (.list (commits.map .string)))
+    (h : assignCommitsToRepositoryHistories.Apply td gs
+      [historyIndex, .list (commits.map .string)] (.except (.ok (.list rs)))) :
+    ∀ r ∈ rs, ∃ cs, r.field? "commits" = some (.list cs) ∧ ∀ x ∈ cs, ∃ hash ∈ commits,
+      ∃ msg : String, x = .tuple [.struct "GitRevision" [("hash", .string hash)], .string msg] := by
+  obtain ⟨v, happly, hcov⟩ := apply_exists_covers hDeclares hHistory hBase
+  cases h with
+  | EApply _ _ hbody =>
+  cases happly with
+  | EApply _ _ hbody' => exact (hcov rs (Eval.unique hbody' hbody)).2
 
 /-- `baseRevisionExists` answering `true` establishes `BaseRevisionExists`. -/
 theorem assignCommitsToRepositoryHistories.baseRevisionExists_sound {td : TypeDecls}
