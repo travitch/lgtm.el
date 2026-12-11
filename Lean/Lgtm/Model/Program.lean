@@ -148,6 +148,10 @@ structure Model.Declares (td : TypeDecls) (gs : Globals) : Prop extends Model.De
   previousCommentInThread : gs.lookup "CommentThreads.previousCommentInThread" =
     some CommentThreads.previousCommentInThread
   withFileSelection : gs.lookup "State.withFileSelection" = some State.withFileSelection
+  initial : gs.lookup "State.initial" = some State.initial
+  setActiveReviewedFile : gs.lookup "setActiveReviewedFile" = some setActiveReviewedFile
+  beginCommentCreation : gs.lookup "beginCommentCreation" = some beginCommentCreation
+  clearSelection : gs.lookup "clearSelection" = some clearSelection
   perRepositoryInfo : td.ss.lookup "PerRepositoryInfo" = some PerRepositoryInfo
   repository : td.ss.lookup "Repository" = some Repository
   repositoryErrors : td.ss.lookup "RepositoryErrors" = some RepositoryErrors
@@ -163,9 +167,10 @@ structure Model.Declares (td : TypeDecls) (gs : Globals) : Prop extends Model.De
 the names they are referenced by in the model. -/
 theorem Model.declares_modelProgram :
     Model.Declares modelProgram.typeDecls modelProgram.globals :=
-  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    rfl⟩,
     rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
     rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end

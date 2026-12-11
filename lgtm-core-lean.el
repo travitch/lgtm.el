@@ -839,6 +839,89 @@ behaviour is unspecified: `unreachable' branches were dropped."
   (let* ((state1 (lgtm--state--create (lgtm--state-configuration state0) (lgtm--state-active-reviewed-file state0) nil (lgtm--state-comment-manager state0) (lgtm--state-file-manager state0))))
     (vector 'lgtm-except-ok state1)))
 
+(defun lgtm--state-initial (configuration modified-files)
+  "The state a review of MODIFIEDFILES under CONFIGURATION starts in: every file
+tracked with no comments, and no selection, active file or comment being edited.
+
+Guarantee: the theorem `State.initial.progress' proves that it does not get
+stuck and returns a value, assuming:
+
+- Model.Declares td gs
+- Globals.WellTyped td gs
+- Value.HasType td CONFIGURATION (Ty.struct \"Configuration\")
+- Value.HasType td MODIFIED-FILES (Ty.struct \"ModifiedFileRef\").list
+
+There, td and gs are the model's types and functions, and any other variable
+that is not a parameter stands for some value. Outside these preconditions the
+behaviour is unspecified: `unreachable' branches were dropped."
+  (let* ((file-states (seq-reduce (lambda (acc f)
+    (lgtm--hash-map-insert acc f (lgtm--modified-file-state--create f (lgtm--file-ref--create (lgtm--modified-file-ref-current-file-name f)) nil (lgtm--comment-threads-empty) (lgtm--comment-threads-empty)))) modified-files (make-hash-table :test #'equal))))
+    (lgtm--state--create configuration nil nil (lgtm--comment-manager--create (make-hash-table :test #'equal) (lgtm--comment-threads-empty) nil) (lgtm--modified-file-manager--create file-states modified-files))))
+
+(defun lgtm--set-active-reviewed-file (state0 file-ref)
+  "Make FILEREF the active reviewed file, or clear it if FILEREF is none.
+
+Fails if FILEREF is not tracked by the file manager.
+
+Guarantee: the theorem `setActiveReviewedFile.progress' proves that it does not
+get stuck and returns a value, assuming:
+
+- Model.Declares td gs
+- State.WellFormed td STATE0
+- Value.HasType td FILE-REF (Ty.struct \"ModifiedFileRef\").option
+
+There, td and gs are the model's types and functions, and any other variable
+that is not a parameter stands for some value. Outside these preconditions the
+behaviour is unspecified: `unreachable' branches were dropped."
+  (if file-ref
+      (let ((ref file-ref))
+        (let ((lgtm--t0 (lgtm--hash-map-get (lgtm--modified-file-manager-state (lgtm--state-file-manager state0)) ref)))
+          (if lgtm--t0
+              (vector 'lgtm-except-ok (lgtm--state--create (lgtm--state-configuration state0) ref (lgtm--state-comment-being-edited state0) (lgtm--state-comment-manager state0) (lgtm--state-file-manager state0)))
+              (vector 'lgtm-except-error "The file is not part of the review"))))
+      (vector 'lgtm-except-ok (lgtm--state--create (lgtm--state-configuration state0) nil (lgtm--state-comment-being-edited state0) (lgtm--state-comment-manager state0) (lgtm--state-file-manager state0)))))
+
+(defun lgtm--begin-comment-creation (state0 comment)
+  "Start editing COMMENT, which is not yet on the server.
+
+Fails if COMMENT's file is not part of the review, if its ref is already in the
+threads it would be added to, or if it replies to something those threads do not
+hold.
+
+Guarantee: the theorem `beginCommentCreation.progress' proves that it does not
+get stuck and returns a value, assuming:
+
+- Model.Declares td gs
+- State.WellFormed td STATE0
+- Value.HasType td COMMENT (Ty.struct \"Comment\")
+
+There, td and gs are the model's types and functions, and any other variable
+that is not a parameter stands for some value. Outside these preconditions the
+behaviour is unspecified: `unreachable' branches were dropped."
+  (let* ((pool (pcase (lgtm-comment-location comment)
+    ('lgtm-comment-location-top-level
+     (lgtm--comment-manager-top-level-threads (lgtm--state-comment-manager state0)))
+    (`[lgtm-comment-location-file-location ,loc]
+     (let ((lgtm--t0 (lgtm--hash-map-get (lgtm--modified-file-manager-state (lgtm--state-file-manager state0)) (lgtm-comment-file-location-file-ref loc))))
+       (if lgtm--t0
+           (let ((file-state lgtm--t0))
+             (lgtm--modified-file-state-threads-for file-state (lgtm-comment-file-location-version loc)))
+           nil))))))
+    (if pool
+        (let ((threads pool))
+          (let ((lgtm--t1 (lgtm--hash-map-get (lgtm--comment-threads-comment-tree-nodes threads) (lgtm-comment-ref comment))))
+            (if lgtm--t1
+                (vector 'lgtm-except-error "The comment is already registered")
+                (let ((lgtm--t2 (lgtm-comment-parent comment)))
+                  (if lgtm--t2
+                      (let ((pid lgtm--t2))
+                        (let ((lgtm--t3 (lgtm--hash-map-get (lgtm--comment-threads-server-comment-ids threads) pid)))
+                          (if lgtm--t3
+                              (vector 'lgtm-except-ok (lgtm--state--create (lgtm--state-configuration state0) (lgtm--state-active-reviewed-file state0) comment (lgtm--state-comment-manager state0) (lgtm--state-file-manager state0)))
+                              (vector 'lgtm-except-error "The comment replies to an unknown comment"))))
+                      (vector 'lgtm-except-ok (lgtm--state--create (lgtm--state-configuration state0) (lgtm--state-active-reviewed-file state0) comment (lgtm--state-comment-manager state0) (lgtm--state-file-manager state0))))))))
+        (vector 'lgtm-except-error "The comment's file is not part of the review"))))
+
 (defun lgtm--add-commit-ref (idx info)
   "Extracted from the LGTM model function `addCommitRef'."
   (lgtm--per-repository-info--create (cons idx (lgtm--per-repository-info-referenced-commits info)) (lgtm--per-repository-info-repo-commits info)))
@@ -1251,6 +1334,28 @@ behaviour is unspecified: `unreachable' branches were dropped."
                            (selection1 (lgtm--comment-threads-previous-comment-in-thread threads (lgtm--state-comment-manager state0) selection0)))
                       (lgtm--state-with-file-selection state0 file-ref file-state0 selection1)))
                   state0))))
+        state0)))
+
+(defun lgtm--clear-selection (state0)
+  "Clear the selected comment of the active reviewed file.
+
+A no-op if there is no active reviewed file.
+
+Guarantee: the theorem `clearSelection.progress' proves that it does not get
+stuck and returns a value, assuming:
+
+- Model.Declares td gs
+- Globals.WellTyped td gs
+- State.WellFormed td STATE0
+
+There, td and gs are the model's types and functions, and any other variable
+that is not a parameter stands for some value. Outside these preconditions the
+behaviour is unspecified: `unreachable' branches were dropped."
+  (let ((lgtm--t0 (lgtm--state-active-reviewed-file state0)))
+    (if lgtm--t0
+        (let ((file-ref lgtm--t0))
+          (let* ((file-state0 (lgtm--hash-map-get (lgtm--modified-file-manager-state (lgtm--state-file-manager state0)) file-ref)))
+            (lgtm--state-with-file-selection state0 file-ref file-state0 nil)))
         state0)))
 
 (provide 'lgtm-core-lean)

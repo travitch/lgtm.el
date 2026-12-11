@@ -35,77 +35,85 @@
     ("5ecd923587ef01df106fc1e0c019f49d5b7f3820" . "Fix timestamp parsing")
     ("6183cbb6b0006e15d6f8bd557fbc6cefac825099" . "Fetch comments from github")))
 
+(defun lgtm--test-assign (history-index-alist commits)
+  "Run the model's commit assignment on HISTORY-INDEX-ALIST and COMMITS."
+  (lgtm--assign-commits-to-repository-histories (lgtm--repository-history-index history-index-alist) commits))
+
+(defun lgtm--test-repository (name path base-revision history)
+  "The repository NAME at PATH with BASE-REVISION and commit HISTORY.
+The model records the whole HISTORY it was given as the commits."
+  (make-lgtm-repository :name name
+                        :path path
+                        :base-revision (make-lgtm--git-revision :hash base-revision)
+                        :commits (seq-map (lambda (c) (vector (make-lgtm--git-revision :hash (car c)) (cdr c))) history)))
 
 (ert-deftest test-parse-empty-repository-and-commit-list ()
-  (let ((repositories (lgtm--assign-commits-to-repository-histories '() '())))
+  (let ((repositories (lgtm--except-value (lgtm--test-assign '() '()))))
     (should (equal repositories '()))))
 
-;; These do produce warnings, as desired
+;; These fail the whole call (the old code warned and dropped them)
 
 (ert-deftest test-parse-empty-repository-with-commit-list ()
-  (let ((repositories (lgtm--assign-commits-to-repository-histories '() '("6183cbb6b0006e15d6f8bd557fbc6cefac825099"))))
-    (should (equal repositories '()))))
+  (pcase (lgtm--test-assign '() '("6183cbb6b0006e15d6f8bd557fbc6cefac825099"))
+    (`[lgtm-except-error ,errors]
+     (should (equal (lgtm--repository-errors-commits-without-repository errors) '("6183cbb6b0006e15d6f8bd557fbc6cefac825099")))
+     (should (equal (lgtm--repository-errors-repositories-without-commits errors) '())))
+    (result (ert-fail (list "Expected an error" result)))))
 
 (ert-deftest test-parse-empty-commit-list-with-repository ()
-  (let ((repositories (lgtm--assign-commits-to-repository-histories `((,lgtm--test-repository1-path . ,lgtm--test-repository1-history)) '())))
-    (should (equal repositories '()))))
+  (pcase (lgtm--test-assign `((,lgtm--test-repository1-path . ,lgtm--test-repository1-history)) '())
+    (`[lgtm-except-error ,errors]
+     (should (equal (lgtm--repository-errors-commits-without-repository errors) '()))
+     (should (equal (lgtm--repository-errors-repositories-without-commits errors) (list lgtm--test-repository1-path))))
+    (result (ert-fail (list "Expected an error" result)))))
 
 (ert-deftest test-one-commit-in-one-repository ()
-  (let ((repositories (lgtm--assign-commits-to-repository-histories `((,lgtm--test-repository1-path . ,lgtm--test-repository1-history))
-                                                                    '("d73b0a1aaee3da752f4ead53ab7512408ed2bbd5")))
-        (expected (make-lgtm-repository :base-revision "875c2cb3de236703a6f15424d54ea9cfc11bc8e7"
-                                        :name lgtm--test-repository1-name
-                                        :commits '(("d73b0a1aaee3da752f4ead53ab7512408ed2bbd5" . "Add more tests"))
-                                        :path lgtm--test-repository1-path)))
+  (let ((repositories (lgtm--except-value (lgtm--test-assign `((,lgtm--test-repository1-path . ,lgtm--test-repository1-history))
+                                                             '("d73b0a1aaee3da752f4ead53ab7512408ed2bbd5"))))
+        (expected (lgtm--test-repository lgtm--test-repository1-name lgtm--test-repository1-path
+                                         "875c2cb3de236703a6f15424d54ea9cfc11bc8e7"
+                                         lgtm--test-repository1-history)))
     (should (equal repositories (list expected)))))
 
 (ert-deftest test-two-commits-in-one-repository ()
-  (let ((repositories (lgtm--assign-commits-to-repository-histories `((,lgtm--test-repository1-path . ,lgtm--test-repository1-history))
-                                                                    '("d73b0a1aaee3da752f4ead53ab7512408ed2bbd5" "875c2cb3de236703a6f15424d54ea9cfc11bc8e7")))
-        (expected (make-lgtm-repository :base-revision "fdd5f5937463b7f39aeae502248901ec034647d1"
-                                        :name lgtm--test-repository1-name
-                                        :commits '(("d73b0a1aaee3da752f4ead53ab7512408ed2bbd5" . "Add more tests")
-                                                   ("875c2cb3de236703a6f15424d54ea9cfc11bc8e7" . "Add a test harness"))
-                                        :path lgtm--test-repository1-path)))
+  (let ((repositories (lgtm--except-value (lgtm--test-assign `((,lgtm--test-repository1-path . ,lgtm--test-repository1-history))
+                                                             '("d73b0a1aaee3da752f4ead53ab7512408ed2bbd5" "875c2cb3de236703a6f15424d54ea9cfc11bc8e7"))))
+        (expected (lgtm--test-repository lgtm--test-repository1-name lgtm--test-repository1-path
+                                         "fdd5f5937463b7f39aeae502248901ec034647d1"
+                                         lgtm--test-repository1-history)))
     (should (equal repositories (list expected)))))
 
 (ert-deftest test-two-commits-in-one-repository-target-order-swapped ()
-  (let ((repositories (lgtm--assign-commits-to-repository-histories `((,lgtm--test-repository1-path . ,lgtm--test-repository1-history))
-                                                                    '("875c2cb3de236703a6f15424d54ea9cfc11bc8e7" "d73b0a1aaee3da752f4ead53ab7512408ed2bbd5")))
-        (expected (make-lgtm-repository :base-revision "fdd5f5937463b7f39aeae502248901ec034647d1"
-                                        :name lgtm--test-repository1-name
-                                        :commits '(("d73b0a1aaee3da752f4ead53ab7512408ed2bbd5" . "Add more tests")
-                                                   ("875c2cb3de236703a6f15424d54ea9cfc11bc8e7" . "Add a test harness"))
-                                        :path lgtm--test-repository1-path)))
+  (let ((repositories (lgtm--except-value (lgtm--test-assign `((,lgtm--test-repository1-path . ,lgtm--test-repository1-history))
+                                                             '("875c2cb3de236703a6f15424d54ea9cfc11bc8e7" "d73b0a1aaee3da752f4ead53ab7512408ed2bbd5"))))
+        (expected (lgtm--test-repository lgtm--test-repository1-name lgtm--test-repository1-path
+                                         "fdd5f5937463b7f39aeae502248901ec034647d1"
+                                         lgtm--test-repository1-history)))
     (should (equal repositories (list expected)))))
 
 
 (ert-deftest test-two-commits-in-two-repositories ()
-  (let ((repositories (lgtm--assign-commits-to-repository-histories `((,lgtm--test-repository1-path . ,lgtm--test-repository1-history)
-                                                                      (,lgtm--test-repository2-path . ,lgtm--test-repository2-history))
-                                                                    '("d73b0a1aaee3da752f4ead53ab7512408ed2bbd5" "b23450a2084757c25a048df8f597f07b4a49eea6")))
-        (expected1 (make-lgtm-repository :base-revision "875c2cb3de236703a6f15424d54ea9cfc11bc8e7"
-                                         :name lgtm--test-repository1-name
-                                         :commits '(("d73b0a1aaee3da752f4ead53ab7512408ed2bbd5" . "Add more tests"))
-                                         :path lgtm--test-repository1-path))
-        (expected2 (make-lgtm-repository :base-revision "93e7d58699670874f2bd1f55142f7cb20f21af50"
-                                         :name lgtm--test-repository2-name
-                                         :path lgtm--test-repository2-path
-                                         :commits '(("b23450a2084757c25a048df8f597f07b4a49eea6". "Add a slot to track the currently-selected conversation in each file")))))
+  (let ((repositories (lgtm--except-value (lgtm--test-assign `((,lgtm--test-repository1-path . ,lgtm--test-repository1-history)
+                                                               (,lgtm--test-repository2-path . ,lgtm--test-repository2-history))
+                                                             '("d73b0a1aaee3da752f4ead53ab7512408ed2bbd5" "b23450a2084757c25a048df8f597f07b4a49eea6"))))
+        (expected1 (lgtm--test-repository lgtm--test-repository1-name lgtm--test-repository1-path
+                                          "875c2cb3de236703a6f15424d54ea9cfc11bc8e7"
+                                          lgtm--test-repository1-history))
+        (expected2 (lgtm--test-repository lgtm--test-repository2-name lgtm--test-repository2-path
+                                          "93e7d58699670874f2bd1f55142f7cb20f21af50"
+                                          lgtm--test-repository2-history)))
     (should (equal repositories (list expected1 expected2)))))
 
 (ert-deftest test-two-commits-in-two-repositories-reverse-input ()
-  (let ((repositories (lgtm--assign-commits-to-repository-histories `((,lgtm--test-repository2-path . ,lgtm--test-repository2-history)
-                                                                      (,lgtm--test-repository1-path . ,lgtm--test-repository1-history))
-                                                                    '("d73b0a1aaee3da752f4ead53ab7512408ed2bbd5" "b23450a2084757c25a048df8f597f07b4a49eea6")))
-        (expected1 (make-lgtm-repository :base-revision "875c2cb3de236703a6f15424d54ea9cfc11bc8e7"
-                                         :name lgtm--test-repository1-name
-                                         :commits '(("d73b0a1aaee3da752f4ead53ab7512408ed2bbd5" . "Add more tests"))
-                                         :path lgtm--test-repository1-path))
-        (expected2 (make-lgtm-repository :base-revision "93e7d58699670874f2bd1f55142f7cb20f21af50"
-                                         :name lgtm--test-repository2-name
-                                         :path lgtm--test-repository2-path
-                                         :commits '(("b23450a2084757c25a048df8f597f07b4a49eea6" . "Add a slot to track the currently-selected conversation in each file")))))
+  (let ((repositories (lgtm--except-value (lgtm--test-assign `((,lgtm--test-repository2-path . ,lgtm--test-repository2-history)
+                                                               (,lgtm--test-repository1-path . ,lgtm--test-repository1-history))
+                                                             '("d73b0a1aaee3da752f4ead53ab7512408ed2bbd5" "b23450a2084757c25a048df8f597f07b4a49eea6"))))
+        (expected1 (lgtm--test-repository lgtm--test-repository1-name lgtm--test-repository1-path
+                                          "875c2cb3de236703a6f15424d54ea9cfc11bc8e7"
+                                          lgtm--test-repository1-history))
+        (expected2 (lgtm--test-repository lgtm--test-repository2-name lgtm--test-repository2-path
+                                          "93e7d58699670874f2bd1f55142f7cb20f21af50"
+                                          lgtm--test-repository2-history)))
     (should (equal repositories (list expected1 expected2)))))
 
 

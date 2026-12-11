@@ -7,6 +7,7 @@ import Lgtm.Model.CommentThreads.Properties.Assemble
 import Lgtm.Model.CommentThreads.Properties.Nodup
 import Lgtm.Model.CommentThreads.Properties.Sorted
 import Lgtm.Model.Interface.Properties
+import Lgtm.Model.Interface.Properties.StateOps
 import Lgtm.Model.Location.Properties
 import Lgtm.Model.Repositories.Properties
 

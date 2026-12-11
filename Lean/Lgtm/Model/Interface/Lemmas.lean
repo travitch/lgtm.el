@@ -2293,7 +2293,8 @@ theorem addRemoteComments.result_wellFormed {td : TypeDecls} {sfvs ffvs : FieldV
           simp [List.lookup, h1', h2', h3'] at hw
   refine ⟨hsTy, fun cm h => ?_, fun cm t h1 h2 => ?_, fun fm kvs2 h1 h2 p hp t ht => ?_,
     fun c t pid hc => ?_, fun c t ref hc => ?_, fun ar fm kvs2 ha h1 h2 => ?_,
-    fun cm fm kvs2 hcm h1 h2 p hp t ht => ?_, fun fm kvs2 h1 h2 p hp sel v t hsel _ _ => ?_⟩
+    fun cm fm kvs2 hcm h1 h2 p hp t ht => ?_, fun fm kvs2 h1 h2 p hp sel v t hsel _ _ => ?_,
+    fun cm t h1 h2 => ?_⟩
   · obtain rfl := hcmEq cm h
     refine ⟨hcmTy, fun ref c hget => ?_⟩
     have hl : KeyValues.lookup? M ref = some (some c) := by
@@ -2330,6 +2331,9 @@ theorem addRemoteComments.result_wellFormed {td : TypeDecls} {sfvs ffvs : FieldV
   · obtain rfl := hfmEq fm kvs2 h1 h2
     rw [(hS2P p hp).1] at hsel
     cases hsel
+  · obtain rfl := hcmEq cm h1
+    obtain rfl : t = tl := by simpa [Value.field?, List.lookup] using h2.symm
+    exact hasm.rootsRegistered
 
 /-- The rest of `addRemoteComments`'s body answers once the call to `getRemoteConversationsFunction` has, and
 a successful answer on a well-formed state is a well-formed state. -/
@@ -2831,7 +2835,8 @@ theorem State.withFileSelection.wellFormed {td : TypeDecls} {gs : Globals}
     fun cm t hcm ht => hWF.topLevel cm t (hother "commentManager" (by decide) ▸ hcm) ht,
     fun fm kvs h1 h2 p hp t ht => ?_, fun c t pid hc ht hp => ?_, fun c t ref hc ht hr => ?_,
     fun ar fm kvs ha h1 h2 => ?_, fun cm fm kvs hcm h1 h2 p hp t ht => ?_,
-    fun fm kvs h1 h2 p hp s v t hs hv hpl => ?_⟩
+    fun fm kvs h1 h2 p hp s v t hs hv hpl => ?_,
+    fun cm t hcm ht => hWF.topLevelRootsRegistered cm t (hother "commentManager" (by decide) ▸ hcm) ht⟩
   · obtain rfl := hfm fm kvs h1 h2
     obtain ⟨q, hq, hqt⟩ := hpoolNew p hp t ht
     exact hWF.files _ fkvs hfmF hfsF q hq t hqt

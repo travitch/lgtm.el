@@ -96,7 +96,8 @@ theorem cancelCommentCreation.preserves_wellFormed {td : TypeDecls} {gs : Global
     fun c t pid hc => (by rw [hcbe] at hc; cases hc), fun c t ref hc => (by rw [hcbe] at hc; cases hc),
     fun fr fm kvs h1 h2 => hWF.activeFileTracked fr fm kvs (har ▸ h1) (hfm ▸ h2),
     fun cm fm kvs h1 h2 => hWF.filePoolsCovered cm fm kvs (hcm ▸ h1) (hfm ▸ h2),
-    fun fm kvs h1 => hWF.selectionsValid fm kvs (hfm ▸ h1)⟩
+    fun fm kvs h1 => hWF.selectionsValid fm kvs (hfm ▸ h1),
+    fun cm t h => hWF.topLevelRootsRegistered cm t (hcm ▸ h)⟩
 
 /-! # Progress and typing for `completeCommentWithContent`
 
@@ -625,9 +626,12 @@ theorem completeCommentWithContent.preserves_wellFormed {td : TypeDecls} {gs : G
         s'.field? "fileManager" = some fm → fm.field? "state" = some (.hashmap kvs) →
         ∃ fs, KeyValues.lookup? kvs ar = some (some fs)) →
       State.FilePoolsCovered s' → State.SelectionsValid s' →
+      (∀ cm t, s'.field? "commentManager" = some cm →
+        cm.field? "topLevelThreads" = some t → CommentThreads.RootsRegistered t) →
       State.WellFormed td s' := by
-    intro s' hTy hcbe hcm htl hfiles hact hcov hsel
-    refine ⟨hTy, hcm, htl, hfiles, fun c t pid hc => ?_, fun c t ref hc => ?_, hact, hcov, hsel⟩ <;>
+    intro s' hTy hcbe hcm htl hfiles hact hcov hsel hroots
+    refine ⟨hTy, hcm, htl, hfiles, fun c t pid hc => ?_, fun c t ref hc => ?_, hact, hcov, hsel,
+      hroots⟩ <;>
       (rw [hcbe] at hc; cases hc)
   rcases hfin with ⟨hlocF, s', happ, hr⟩ |
     ⟨loc, fileRef, fm, kvs, fs, hlocF, hfrF, hfmF, hfsF, hlk, s', happ, hr⟩
@@ -654,7 +658,8 @@ theorem completeCommentWithContent.preserves_wellFormed {td : TypeDecls} {gs : G
       (fun cm t hcm ht => ?_) (fun fm kvs hfm => ?_) (fun ar fm kvs ha hfm => ?_)
       (fun cm fm kvs hcm hfm hkvs p hp t ht => ?_)
       (fun fm kvs hfm => hWF.selectionsValid fm kvs (by simpa [Value.field?, List.lookup] using hfm))
-    rotate_right
+      (fun cm t hcm ht => ?_)
+    rotate_right 2
     · -- the file pools are untouched, and the manager only grew
       simp only [Value.field?, FieldValues.lookup_update, hcmL, List.lookup] at hcm
       obtain rfl := Option.some.inj hcm.symm
@@ -662,6 +667,19 @@ theorem completeCommentWithContent.preserves_wellFormed {td : TypeDecls} {gs : G
         (by simpa [Value.field?, List.lookup] using hfm) hkvs p hp t ht
       exact ⟨CommentThreads.NodesCovered.put hd (hWF.commentManager _ hcmF) hcF hrefTy herase hcov,
         hroots⟩
+    · -- the new top-level roots are the comment's, which has a node, or old ones
+      simp only [Value.field?, FieldValues.lookup_update, hcmL, List.lookup] at hcm
+      obtain rfl := Option.some.inj hcm.symm
+      simp [Value.field?, List.lookup, htlF] at ht
+      subst ht
+      have hext := CommentThreads.addComment.extends hDeclares (hWF.topLevel _ tl hcmF htlF) hc2Ty
+        hb2 (hParentFor tl hthr) hrefF hadd
+      have hroots0 := hWF.topLevelRootsRegistered _ tl hcmF htlF
+      intro rkvs hk r hr
+      rcases hext.2.2.2 rkvs hk r hr with rfl | ⟨kvs0, hk0, hr0⟩
+      · exact hext.1
+      · obtain ⟨n0, hn0⟩ := hroots0 kvs0 hk0 r hr0
+        exact hext.2.1 r n0 hn0
     · simp only [Value.field?, FieldValues.lookup_update, hcmL, List.lookup] at hcm
       obtain rfl := Option.some.inj hcm.symm
       exact CommentManager.WellFormed.put hd (hWF.commentManager _ hcmF) hcF hrefTy hrefF herase hwTy
@@ -709,6 +727,7 @@ theorem completeCommentWithContent.preserves_wellFormed {td : TypeDecls} {gs : G
       (fun cm t hcm ht => ?_) (fun fm kvs hfm hkvs => ?_) (fun ar fm kvs ha hfm hkvs => ?_)
       (fun cm fm kvs hcm hfm hkvs p hp t ht => ?_)
       (fun fm kvs hfm hkvs p hp sel v t hselF hv hpl => ?_)
+      (fun cm t hcm ht => ?_)
     · simp only [Value.field?, FieldValues.lookup_update, hcmL, List.lookup] at hcm
       obtain rfl := Option.some.inj hcm.symm
       exact CommentManager.WellFormed.put hd (hWF.commentManager _ hcmF) hcF hrefTy hrefF herase hwTy
@@ -822,6 +841,9 @@ theorem completeCommentWithContent.preserves_wellFormed {td : TypeDecls} {gs : G
           simp [Value.field?, List.lookup] at hselF
       · exact hWF.selectionsValid _ fkvs hfmF hfsF p (KeyValues.mem_of_erase? hferase hp) sel v t
           hselF hv hpl
+    · simp only [Value.field?, FieldValues.lookup_update, hcmL, List.lookup] at hcm
+      obtain rfl := Option.some.inj hcm.symm
+      exact hWF.topLevelRootsRegistered _ t hcmF (by simpa [Value.field?, List.lookup] using ht)
 
 /-- If completeCommentWithContent returns `ok` (is successful), the comment manager in the new state
 contains the returned comment, and it carries the content that was given. -/

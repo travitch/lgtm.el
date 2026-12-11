@@ -250,16 +250,18 @@ to a `lgtm-modified-file'."
   (let-alist comment-item
     (let* ((version (lgtm-github--get-comment-revision .diffSide))
            (file (lgtm-github--get-file-of-change file-manager version .path))
-           (loc (make-lgtm-comment-location :version version :file file :start-line .startLine :end-line .line)))
+           (loc (vector 'lgtm-comment-location-file-location
+                        (make-lgtm-comment-file-location :version version :file-ref file
+                                                         :start-line (or .startLine .line) :end-line .line))))
       (make-lgtm-comment
        :ref (make-lgtm-comment-ref :id .id)
-       :backend-data .id
+       :backend-id (make-lgtm-server-id :id .id)
        :location loc
        :is-published (equal .state "SUBMITTED")
        :content .body
        :author .author.login
-       :parent .replyTo.id
-       :reply-to-id .id
+       :parent (when .replyTo.id (make-lgtm-server-id :id .replyTo.id))
+       :reply-to-id (make-lgtm-server-id :id .id)
        :created-timestamp (lgtm-github--parse-timestamp .createdAt)
        :updated-timestamp (lgtm-github--parse-timestamp .updatedAt)))))
 
@@ -271,16 +273,16 @@ identifier for the thread containing the comment.  This is important as
 replies to any comment in this thread should be attached to this thread
 id."
   (let-alist comment-item
-    (let ((ref (make-lgtm-comment-ref :id (string-to-number .fullDatabaseId))))
+    (let ((ref (make-lgtm-comment-ref :id .fullDatabaseId)))
       (make-lgtm-comment
        :ref ref
-       :backend-data (string-to-number .fullDatabaseId)
+       :backend-id (make-lgtm-server-id :id .fullDatabaseId)
        :is-published t
        :location loc
        :content .body
        :author .author.login
-       :parent (if .replyTo.fullDatabaseId (string-to-number .replyTo.fullDatabaseId) nil)
-       :reply-to-id (string-to-number .fullDatabaseId)
+       :parent (if .replyTo.fullDatabaseId (make-lgtm-server-id :id .replyTo.fullDatabaseId) nil)
+       :reply-to-id (make-lgtm-server-id :id .fullDatabaseId)
        :created-timestamp (lgtm-github--parse-timestamp .createdAt)
        :updated-timestamp (lgtm-github--parse-timestamp .updatedAt)))))
 
@@ -292,12 +294,16 @@ of source files."
   (let-alist thread-item
     (let* ((version (lgtm-github--get-comment-revision .diffSide))
            (file (lgtm-github--get-file-of-change file-manager version .path))
-           (loc (make-lgtm-comment-location :version version :file file :start-line .startLine :end-line .line))
+           ;; Single-line comments have no startLine; outdated ones have no line
+           (start-line (or .startLine .line))
            (flattened-comments-list .comments))
-      (if (and version file)
-          (seq-map (lambda (comment-item) (lgtm-github--parse-server-comment loc comment-item)) flattened-comments-list)
+      (if (and version file start-line)
+          (let ((loc (vector 'lgtm-comment-location-file-location
+                             (make-lgtm-comment-file-location :version version :file-ref file
+                                                              :start-line start-line :end-line (or .line start-line)))))
+            (seq-map (lambda (comment-item) (lgtm-github--parse-server-comment loc comment-item)) flattened-comments-list))
         (progn
-          (warn "Could not determine version or file for comment thread %s" thread-item)
+          (warn "Could not determine version, file or line for comment thread %s" thread-item)
           nil)))))
 
 (defun lgtm-github--parse-top-level-comment-thread (comment-item)
@@ -306,10 +312,13 @@ of source files."
     (let ((ref (make-lgtm-comment-ref :id .id)))
       (make-lgtm-comment
        :ref ref
-       :backend-data .id
+       :backend-id (make-lgtm-server-id :id .id)
+       :location 'lgtm-comment-location-top-level
        :is-published t
        :content .body
        :author .author.login
+       :parent nil
+       :reply-to-id nil
        :created-timestamp (lgtm-github--parse-timestamp .createdAt)
        :updated-timestamp (lgtm-github--parse-timestamp .updatedAt)))))
 
@@ -337,9 +346,9 @@ Note that some of the GraphQL APIs do not return the side.  When that is
 the case (side is nil), we assume it is the current revision.  See
 [ref:get-review-comments-query]."
   (pcase side
-    ("LEFT" 'base)
-    ("RIGHT" 'current)
-    ((pred null) 'current)
+    ("LEFT" 'lgtm-file-version-base)
+    ("RIGHT" 'lgtm-file-version-current)
+    ((pred null) 'lgtm-file-version-current)
     (_ (progn
          (warn "Unexpected comment side `%s'" side)
          nil))))
@@ -357,26 +366,23 @@ Because Github PRs are only against a single repository, this matching can
 ignore the repository entirely."
   (let ((modified-files (lgtm--modified-file-manager-modified-files file-manager)))
     (seq-find (lambda (modified-file)
-                (pcase version
-                  ('base (let ((base-filename (lgtm--modified-file-base-filename modified-file))
-                               (current-filename (lgtm--modified-file-current-filename modified-file)))
-                           (equal path (if base-filename base-filename current-filename))))
-                  ('current (equal path (lgtm--modified-file-current-filename modified-file)))
-                  (_ (error "Invalid version type `%s'" version))))
-                modified-files)))
+                (equal path (lgtm--path-of-file-at-version version modified-file)))
+              modified-files)))
 
 (defun lgtm-github--parse-timestamp (s)
-  "Parse a timestamp string S into a Lisp timestamp."
+  "Parse a timestamp string S into integer seconds since the epoch."
   (if s
-      (encode-time (parse-time-string s))
+      (time-convert (encode-time (parse-time-string s)) 'integer)
       nil))
 
 (defun lgtm-github--get-remote-conversations (file-manager repository pr-descriptor)
   "Fetch comments for the given PR-DESCRIPTOR from the REPOSITORY.
 
 The FILE-MANAGER enables this to map the file name reported by
-the server to the internal immutable changed file reference type."
-  (lgtm-github--get-pr-comments file-manager repository pr-descriptor))
+the server to the internal immutable changed file reference type.
+
+Returns the model's boxed option: a list holding the list of comments."
+  (list (lgtm-github--get-pr-comments file-manager repository pr-descriptor)))
 
 (defun lgtm-github--get-pending-review-comments (gh-username file-manager pr-info)
   "Get the comments attached to the pending review in PR-INFO.
@@ -427,9 +433,9 @@ is required because the COMMENT only contains a ref.
 
 The REVIEW-ID is the draft review to attach the comment to.
 
-Returns the id of the comment."
+Returns the `lgtm-server-id' of the comment, or nil on failure."
   (let* ((body (lgtm-comment-content comment))
-         (loc (lgtm-comment-location comment))
+         (loc (lgtm--comment-file-location comment))
          (reply-to-id (lgtm-comment-reply-to-id comment)))
     (cond
      ((not loc) (let* ((owner (lgtm-github--pr-info-owner pr-info))
@@ -438,14 +444,14 @@ Returns the id of the comment."
                        (resource (format "/repos/%s/%s/issues/%s/comments" owner repo-name pull-number))
                        (arguments `((body . ,body)))
                        (response (ghub-post resource arguments :auth 'lgtm)))
-                  (alist-get 'id response)))
-     (reply-to-id (let* ((arguments `((body . ,body) (in_reply_to . ,reply-to-id)))
+                  (make-lgtm-server-id :id (number-to-string (alist-get 'id response)))))
+     (reply-to-id (let* ((arguments `((body . ,body) (in_reply_to . ,(string-to-number (lgtm-server-id-id reply-to-id)))))
                          (owner (lgtm-github--pr-info-owner pr-info))
                          (repo-name (lgtm-github--pr-info-repository-name pr-info))
                          (pull-number (lgtm-github--pr-info-number pr-info))
                          (resource (format "/repos/%s/%s/pulls/%d/comments" owner repo-name pull-number)))
                     (let ((response (ghub-post resource arguments :auth 'lgtm)))
-                      (alist-get 'id response))))
+                      (make-lgtm-server-id :id (number-to-string (alist-get 'id response))))))
      (t (let* ((review-id (lgtm-github--get-or-create-draft-review gh-username pr-info))
                (current-pending-comments (lgtm-github--get-pending-review-comments gh-username file-manager pr-info)))
           (lgtm-github--delete-pending-review pr-info review-id)
@@ -457,7 +463,11 @@ Returns the id of the comment."
                 ;; (all of these are unpublished), the ids are not stable.  It should not matter
                 ;; very much since the user cannot publish a reply to any of these comments anyway,
                 ;; so it shouldn't matter much.
-                t)
+                ;;
+                ;; TODO: this used to return t, which is not a `lgtm-server-id'.  The model needs a
+                ;; server id, so a unique placeholder stands in until there is a policy for the ids
+                ;; of comments in a pending review.
+                (make-lgtm-server-id :id (symbol-name (gensym "LGTM-PENDING-REVIEW-COMMENT-"))))
 
             ;; If comment creation fails, try to recreate the review in a reasonable form without
             ;; the offending comment.  We can't tell if the operation will fail or not without
@@ -493,7 +503,7 @@ Returns nil if there is no pending PR."
 (defun lgtm-github--comment-to-github-rest (comment)
   "Convert an internal COMMENT into the form required by the Github REST API."
   (let* ((body (lgtm-comment-content comment))
-         (loc (lgtm-comment-location comment))
+         (loc (lgtm--comment-file-location comment))
          (loc-vars (lgtm-github--get-comment-file loc)))
     (cons `(body . ,body) loc-vars)))
 
@@ -576,14 +586,15 @@ The PR-INFO encodes the details that uniquely identify the PR."
 (defun lgtm-github--get-comment-file (loc)
   "Get the position and file path of the a comment given the comment LOC.
 
-Returns a alist that matches the query constructors."
-  (let* ((modified-file (lgtm-comment-location-file loc))
-         (start-line (lgtm-comment-location-start-line loc))
-         (line (lgtm-comment-location-end-line loc))
-         (path (lgtm--path-of-file-at-version (lgtm-comment-location-version loc) modified-file)))
-    (pcase (lgtm-comment-location-version loc)
-      ('base `((path . ,path) (start_line . ,start-line) (line . ,line) (side . "LEFT") (start_side . "LEFT")))
-      ('current `((path . ,path) (start_line . ,start-line) (line . ,line) (side . "RIGHT") (start_side . "RIGHT")))
+LOC is a `lgtm-comment-file-location'.  Returns a alist that matches the
+query constructors."
+  (let* ((modified-file (lgtm-comment-file-location-file-ref loc))
+         (start-line (lgtm-comment-file-location-start-line loc))
+         (line (lgtm-comment-file-location-end-line loc))
+         (path (lgtm--path-of-file-at-version (lgtm-comment-file-location-version loc) modified-file)))
+    (pcase (lgtm-comment-file-location-version loc)
+      ('lgtm-file-version-base `((path . ,path) (start_line . ,start-line) (line . ,line) (side . "LEFT") (start_side . "LEFT")))
+      ('lgtm-file-version-current `((path . ,path) (start_line . ,start-line) (line . ,line) (side . "RIGHT") (start_side . "RIGHT")))
       (_ (error "Invalid version for file location %s" loc)))))
 
 (defun lgtm-github--make-config (shutdown-hook)
@@ -610,7 +621,7 @@ LGTM exits."
                (git-repo (make-lgtm-repository :path default-directory
                                                :name (format "%s/%s" (lgtm-github--repository-owner repository) (lgtm-github--repository-repo repository))
                                                :commits commits
-                                               :base-revision base-revision)))
+                                               :base-revision (make-lgtm--git-revision :hash base-revision))))
           (make-lgtm-configuration
            :user username
            :changeset-id (lgtm-github--pr-info-id pr-info)
@@ -620,7 +631,7 @@ LGTM exits."
            :changeset-url (lgtm-github--pr-info-url pr-info)
            :changeset-title (lgtm-github--pr-info-title pr-info)
            :changeset-description (lgtm-github--pr-info-body pr-info)
-           :state (lgtm-github--pr-info-state pr-info)
+           :state (make-lgtm-changeset-status :status (lgtm-github--pr-info-state pr-info))
            :review-state-backend review-state-backend
            :get-remote-conversations-function (lambda (file-manager) (lgtm-github--get-remote-conversations file-manager repository this-pr-id))
            :create-review-comment-function (lambda (file-manager comment) (lgtm-github--create-review-comment username file-manager pr-info comment))

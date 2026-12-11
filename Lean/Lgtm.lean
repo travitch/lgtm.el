@@ -48,6 +48,7 @@ public import Lgtm.Model.Interface.Helpers
 public import Lgtm.Model.Interface.Lemmas
 public import Lgtm.Model.Interface.Operations
 public import Lgtm.Model.Interface.Properties
+public import Lgtm.Model.Interface.Properties.StateOps
 public import Lgtm.Model.Location.Operations
 public import Lgtm.Model.Location.Properties
 public import Lgtm.Model.Program

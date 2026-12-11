@@ -58,6 +58,7 @@ structure Model.DeclaresTypes (td : TypeDecls) : Prop where
   repositoryRef : td.ss.lookup "RepositoryRef" = some RepositoryRef
   gitRevision : td.ss.lookup "GitRevision" = some GitRevision
   modificationType : td.is.lookup "ModificationType" = some ModificationType
+  fileRef : td.ss.lookup "FileRef" = some FileRef
 
 /-- The comment `manager` binds `ref` to: what a call to `CommentManager.get` answers with, read off
 the value. -/
@@ -169,6 +170,11 @@ structure CommentThreads.WellFormed (td : TypeDecls) (threads : Value) : Prop wh
   serverIdsRegistered : ∀ sid ref, CommentThreads.serverRef? threads sid = some ref →
     ∃ node, CommentThreads.node? threads ref = some node
 
+/-- Every root a pool records has a node in it. -/
+def CommentThreads.RootsRegistered (threads : Value) : Prop :=
+  ∀ kvs, threads.field? "locationRoots" = some (.hashmap kvs) →
+    ∀ r ∈ KeyValues.listItems kvs, ∃ node, CommentThreads.node? threads r = some node
+
 /-- The thread pool of `state` that the comment `c` is added to: the top-level pool for a `TopLevel`
 comment, and otherwise the pool for its version in the state of its file.  `none` for a file the
 manager does not track. -/
@@ -198,11 +204,6 @@ inductive CommentThread.HasRef (threads : Value) : Value → Value → Prop wher
     CommentThreads.node? threads childRef = some childNode →
     CommentThread.HasRef threads childNode ref →
     CommentThread.HasRef threads thread ref
-
-/-- Every root a pool records has a node in it. -/
-def CommentThreads.RootsRegistered (threads : Value) : Prop :=
-  ∀ kvs, threads.field? "locationRoots" = some (.hashmap kvs) →
-    ∀ r ∈ KeyValues.listItems kvs, ∃ node, CommentThreads.node? threads r = some node
 
 /-- Both pools of every tracked file name only comments the manager holds, and every root they record
 has a node. -/
@@ -254,6 +255,9 @@ structure State.WellFormed (td : TypeDecls) (state : Value) : Prop where
   filePoolsCovered : State.FilePoolsCovered state
   /-- Every file's selection is in the pool for its version. -/
   selectionsValid : State.SelectionsValid state
+  /-- Every root the top-level pool records has a node. -/
+  topLevelRootsRegistered : ∀ cm t, state.field? "commentManager" = some cm →
+    cm.field? "topLevelThreads" = some t → CommentThreads.RootsRegistered t
 
 /-- A rank function decreasing across every descent is enough to witness `childEdgeWf`: a construction
 proof has a rank in hand rather than a `WellFounded` already assembled. -/
