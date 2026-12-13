@@ -755,7 +755,7 @@ theorem CommentThread.linearize.apply_exists {td : TypeDecls} {gs : Globals}
       hDeclares.get hManagerWF.hasType (hchildTy a ha) (hchildTy b hb) hcaGet hcbGet hcai hcbj
       (by yields_lookup)
   -- The thread's own comment, and then one run per child.
-  refine .lcons
+  refine .listCons
     (CommentThread.linearize.apply_expectComment
       (threads := .struct "CommentThreads" thfvs) (thread := .struct "CommentThread" tfvs)
       hDeclares.get hManagerWF.hasType hrootTy hrootGet (by yields_lookup)
@@ -998,7 +998,7 @@ theorem CommentThread.linearizeWithDepth.apply_exists {td : TypeDecls} {gs : Glo
       (thread := .struct "CommentThread" tfvs)
       hDeclares.get hManagerWF.hasType (hchildTy a ha) (hchildTy b hb) hcaGet hcbGet hcai hcbj
       (by yields_lookup)
-  refine .lcons (.tupleNew (.cons (.varRef (by yields_lookup))
+  refine .listCons (.tupleNew (.cons (.varRef (by yields_lookup))
     (.cons (CommentThread.linearizeWithDepth.apply_expectComment
       (threads := .struct "CommentThreads" thfvs) (depth := .int d)
       (thread := .struct "CommentThread" tfvs)

@@ -565,7 +565,7 @@ theorem CommentThreads.addComment.not_stuck {td : TypeDecls} {gs : Globals}
   -- the `let`s before the match on `parent` all have values
   refine Stuck.not_let_of_yields
     (.structNew (.cons "value" (.structGet (.varRef (by yields_lookup)) hrefF)
-      (.cons "children" .lnil .nil))) ?_
+      (.cons "children" .listNil .nil))) ?_
   refine Stuck.not_let_of_yields
     (.hashmapPut (.structGet (.varRef (by yields_lookup)) hnF)
       (.structGet (.varRef (by yields_lookup)) hrefF) (.varRef (by yields_lookup)) herase1) ?_
@@ -586,7 +586,7 @@ theorem CommentThreads.addComment.not_stuck {td : TypeDecls} {gs : Globals}
             (.hashmapGet (.structGet (.varRef (by yields_lookup)) hrF) (.varRef (by yields_lookup))
               (by rw [hroots.lookup loc hlocTy, hfr]))
             (.hashmapPut (.structGet (.varRef (by yields_lookup)) hrF) (.varRef (by yields_lookup))
-              (.lcons (.structGet (.varRef (by yields_lookup)) hrefF) .lnil) hrerase))
+              (.listCons (.structGet (.varRef (by yields_lookup)) hrefF) .listNil) hrerase))
           (.structUpdate (.varRef (by yields_lookup))
             (.cons "commentTreeNodes" (.varRef (by yields_lookup))
               (.cons "serverCommentIds"
@@ -602,7 +602,7 @@ theorem CommentThreads.addComment.not_stuck {td : TypeDecls} {gs : Globals}
             (.hashmapGet (.structGet (.varRef (by yields_lookup)) hrF) (.varRef (by yields_lookup))
               (by rw [hroots.lookup loc hlocTy, hfr]))
             (.hashmapPut (.structGet (.varRef (by yields_lookup)) hrF) (.varRef (by yields_lookup))
-              (.lcons (.structGet (.varRef (by yields_lookup)) hrefF) (.varRef (by yields_lookup)))
+              (.listCons (.structGet (.varRef (by yields_lookup)) hrefF) (.varRef (by yields_lookup)))
               hrerase))
           (.structUpdate (.varRef (by yields_lookup))
             (.cons "commentTreeNodes" (.varRef (by yields_lookup))
@@ -635,7 +635,7 @@ theorem CommentThreads.addComment.not_stuck {td : TypeDecls} {gs : Globals}
     obtain ⟨nodes2, herase2, -⟩ := KeyValues.erase?_of_keyTy hd.keyTyCommentRef hnodes1.keys hprefTy
     exact Eval.not_stuck (Eval.Yields.let_
       (.structNew (.cons "value" (.structGet (.varRef (by yields_lookup)) hpv)
-        (.cons "children" (.lcons (.structGet (.varRef (by yields_lookup)) hrefF)
+        (.cons "children" (.listCons (.structGet (.varRef (by yields_lookup)) hrefF)
           (.structGet (.varRef (by yields_lookup)) hch)) .nil)))
       (.structUpdate (.varRef (by yields_lookup))
         (.cons "commentTreeNodes"
@@ -987,7 +987,7 @@ theorem CommentThreads.addComment.apply_wellFormed {td : TypeDecls} {gs : Global
       .EApply _ hargs ?_, fun ref' hr' => ?_, fun hFresh => ?_⟩
     show Eval.Yields td _ (.let_ _ _ _) _
     refine .let_ (.structNew (.cons "value" (.structGet (.varRef (by yields_lookup)) hrefF)
-      (.cons "children" .lnil .nil))) ?_
+      (.cons "children" .listNil .nil))) ?_
     refine .let_ (.hashmapPut (.structGet (.varRef (by yields_lookup)) hnF)
       (.structGet (.varRef (by yields_lookup)) hrefF) (.varRef (by yields_lookup)) herase1) ?_
     refine .let_ (.app_global (by yields_lookup using hDeclares.asThreadLocation) (by yields_lookup)
@@ -1001,12 +1001,12 @@ theorem CommentThreads.addComment.apply_wellFormed {td : TypeDecls} {gs : Global
           (.hashmapGet (.structGet (.varRef (by yields_lookup)) hrF) (.varRef (by yields_lookup))
             (by rw [hroots.lookup loc hlocTy, hfr]))
           (.hashmapPut (.structGet (.varRef (by yields_lookup)) hrF) (.varRef (by yields_lookup))
-            (.lcons (.structGet (.varRef (by yields_lookup)) hrefF) .lnil) hrerase)
+            (.listCons (.structGet (.varRef (by yields_lookup)) hrefF) .listNil) hrerase)
       · exact .optionMatch_some
           (.hashmapGet (.structGet (.varRef (by yields_lookup)) hrF) (.varRef (by yields_lookup))
             (by rw [hroots.lookup loc hlocTy, hfr]))
           (.hashmapPut (.structGet (.varRef (by yields_lookup)) hrF) (.varRef (by yields_lookup))
-            (.lcons (.structGet (.varRef (by yields_lookup)) hrefF) (.varRef (by yields_lookup)))
+            (.listCons (.structGet (.varRef (by yields_lookup)) hrefF) (.varRef (by yields_lookup)))
             hrerase)
     · exact .structUpdate (.varRef (by yields_lookup))
         (.cons "commentTreeNodes" (.varRef (by yields_lookup))
@@ -1192,7 +1192,7 @@ theorem CommentThreads.addComment.apply_wellFormed {td : TypeDecls} {gs : Global
         exact hThreadsWF.rootsNodup roots hrF
     show Eval.Yields td _ (.let_ _ _ _) _
     refine .let_ (.structNew (.cons "value" (.structGet (.varRef (by yields_lookup)) hrefF)
-      (.cons "children" .lnil .nil))) ?_
+      (.cons "children" .listNil .nil))) ?_
     refine .let_ (.hashmapPut (.structGet (.varRef (by yields_lookup)) hnF)
       (.structGet (.varRef (by yields_lookup)) hrefF) (.varRef (by yields_lookup)) herase1) ?_
     refine .let_ (.app_global (by yields_lookup using hDeclares.asThreadLocation) (by yields_lookup)
@@ -1210,7 +1210,7 @@ theorem CommentThreads.addComment.apply_wellFormed {td : TypeDecls} {gs : Global
         (.varRef (by yields_lookup))) ?_
     refine .let_
       (.structNew (.cons "value" (.structGet (.varRef (by yields_lookup)) hpv)
-        (.cons "children" (.lcons (.structGet (.varRef (by yields_lookup)) hrefF)
+        (.cons "children" (.listCons (.structGet (.varRef (by yields_lookup)) hrefF)
           (.structGet (.varRef (by yields_lookup)) hch)) .nil))) ?_
     exact .structUpdate (.varRef (by yields_lookup))
       (.cons "commentTreeNodes"

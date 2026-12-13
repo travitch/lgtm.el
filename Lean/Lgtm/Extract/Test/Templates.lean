@@ -149,10 +149,10 @@ def polymorphic (i : Nat) : TB Unit := do
     (.exceptMatch (v "r") "x" (.tupleNew [.optionSome (v "x"), .optionNone T])
       "y" (.tupleNew [.optionNone E, .optionSome (v "y")]))
   -- Lists
-  add f "lnil" i [] (.lnil T)
-  add f "lcons" i [("a", T), ("l", .list T)] (.lcons (v "a") (v "l"))
+  add f "listNil" i [] (.listNil T)
+  add f "listCons" i [("a", T), ("l", .list T)] (.listCons (v "a") (v "l"))
   add f "listMatch" i [("l", .list T), ("d", T)]
-    (.listMatch (v "l") (.tupleNew [v "d", .lnil T]) "h" "t" (.tupleNew [v "h", v "t"]))
+    (.listMatch (v "l") (.tupleNew [v "d", .listNil T]) "h" "t" (.tupleNew [v "h", v "t"]))
   add f "listMatchShadow" i [("l", .list T), ("d", T)] (.listMatch (v "l") (v "d") "h" "h" (v "h"))
   add f "listIndex" i [("l", .list T), ("i", .int)] (.prim (.builtin .listIndex) []
       [v "l", v "i"]) (some do
@@ -173,7 +173,7 @@ def polymorphic (i : Nat) : TB Unit := do
       [v "l", v "f"])
     (some (listAndFn LC 1 U))
   add f "listMapExpr" i [("a", LC), ("l", .list LC), ("f", .fn [LC] U)]
-    (.prim (.builtin .listMap) [] [.lcons (v "a") (v "l"), .app (.lam [] (v "f")) []]) (some do
+    (.prim (.builtin .listMap) [] [.listCons (v "a") (v "l"), .app (.lam [] (v "f")) []]) (some do
       return (← gv LC) :: (← listAndFn LC 1 U))
   add f "listFlatMap" i [("l", .list LC), ("f", .fn [LC] (.list U))] (.prim (.builtin .listFlatMap) [] [v "l", v "f"])
     (some (listAndFn LC 1 (.list U)))

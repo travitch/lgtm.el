@@ -182,12 +182,12 @@ public theorem le {td : TypeDecls} {env : Env} {l r : Expression} {v₁ v₂ : V
     (hl : Yields td env l v₁) (hr : Yields td env r v₂) (hb : Value.le? v₁ v₂ = some b) :
     Yields td env (.le l r) (.bool b) := Eval.ELe _ _ hl hr hb
 
-public theorem lcons {td : TypeDecls} {env : Env} {e₁ e₂ : Expression} {v : Value}
+public theorem listCons {td : TypeDecls} {env : Env} {e₁ e₂ : Expression} {v : Value}
     {vs : List Value} (h₁ : Yields td env e₁ v) (h₂ : Yields td env e₂ (.list vs)) :
-    Yields td env (.lcons e₁ e₂) (.list (v :: vs)) := Eval.ECons _ _ h₁ h₂
+    Yields td env (.listCons e₁ e₂) (.list (v :: vs)) := Eval.ECons _ _ h₁ h₂
 
-public theorem lnil {td : TypeDecls} {env : Env} {ty : Ty} :
-    Yields td env (.lnil ty) (.list []) := Eval.ENil _
+public theorem listNil {td : TypeDecls} {env : Env} {ty : Ty} :
+    Yields td env (.listNil ty) (.list []) := Eval.ENil _
 
 /-! Neither `listMatch` lemma is a `yields_step` default: the scrutinee's value decides which
 applies. -/
@@ -518,11 +518,11 @@ macro_rules
       | exact Eval.Yields.lam
       | exact Eval.Yields.intLit
       | exact Eval.Yields.stringLit
-      | exact Eval.Yields.lnil
+      | exact Eval.Yields.listNil
       | apply Eval.Yields.let_
       | apply Eval.Yields.structGet
       | apply Eval.Yields.structNew
-      | apply Eval.Yields.lcons
+      | apply Eval.Yields.listCons
       | apply Eval.Yields.equals
       | apply Eval.Yields.le
       | apply Eval.Yields.plus

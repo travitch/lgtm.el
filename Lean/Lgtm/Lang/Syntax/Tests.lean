@@ -62,7 +62,7 @@ example : (true : Bool) = Bool.true :=
 -- `bool` literals as operands.
 example :
     [lgtm| [true, false : bool]] =
-      Expression.lcons (.boolLit true) (.lcons (.boolLit false) (.lnil .bool)) :=
+      Expression.listCons (.boolLit true) (.listCons (.boolLit false) (.listNil .bool)) :=
   rfl
 
 -- Arithmetic is left-associative.
@@ -108,7 +108,7 @@ example : [lgtm| var"Comparable.min"(a, b)] =
 #guard !(({ clampTo with resultType := [lgtm_ty| string] } : FuncDecl).check {} []).isOk
 
 -- `::` binds looser than `+`.
-example : [lgtm| x + 1 :: xs] = Expression.lcons (.plus (.varRef "x") (.intLit 1)) (.varRef "xs") :=
+example : [lgtm| x + 1 :: xs] = Expression.listCons (.plus (.varRef "x") (.intLit 1)) (.varRef "xs") :=
   rfl
 
 -- `==` binds looser than both.
@@ -117,7 +117,7 @@ example : [lgtm| x + 1 == y] = Expression.equals (.plus (.varRef "x") (.intLit 1
 
 example :
     [lgtm| x :: xs == ys] =
-      Expression.equals (.lcons (.varRef "x") (.varRef "xs")) (.varRef "ys") :=
+      Expression.equals (.listCons (.varRef "x") (.varRef "xs")) (.varRef "ys") :=
   rfl
 
 -- `==` is non-associative; comparisons are `bool` operands.
@@ -192,12 +192,12 @@ example : [lgtm| var "not"] = Expression.varRef "not" :=
   rfl
 
 -- List literals.
-example : [lgtm| [ : int]] = Expression.lnil .int :=
+example : [lgtm| [ : int]] = Expression.listNil .int :=
   rfl
 
 example :
     [lgtm| ["!", s : string]] =
-      Expression.lcons (.stringLit "!") (.lcons (.varRef "s") (.lnil .string)) :=
+      Expression.listCons (.stringLit "!") (.listCons (.varRef "s") (.listNil .string)) :=
   rfl
 
 -- `[]`/`::` alternatives make a `listMatch`.
@@ -768,7 +768,7 @@ example :
 -- Inside a list literal, parenthesize to disambiguate the `:`.
 example :
     [lgtm| [(none : int) : option int]] =
-      Expression.lcons (.optionNone .int) (.lnil (.option .int)) :=
+      Expression.listCons (.optionNone .int) (.listNil (.option .int)) :=
   rfl
 
 -- `none`/`some` alternatives make an `optionMatch`.
@@ -890,7 +890,7 @@ example :
 -- Inside a list literal, parenthesize to disambiguate the `:`.
 example :
     [lgtm| [(ok(1) : string) : except string int]] =
-      Expression.lcons (.exceptOk .string (.intLit 1)) (.lnil (.except .string .int)) :=
+      Expression.listCons (.exceptOk .string (.intLit 1)) (.listNil (.except .string .int)) :=
   rfl
 
 -- `error`/`ok` alternatives make an `exceptMatch`.
@@ -1036,7 +1036,7 @@ example :
 example :
     [lgtm| [1, 2 : int][0]] =
       Expression.prim (.builtin .listIndex) []
-          [.lcons (.intLit 1) (.lcons (.intLit 2) (.lnil .int)), .intLit 0] :=
+          [.listCons (.intLit 1) (.listCons (.intLit 2) (.listNil .int)), .intLit 0] :=
   rfl
 
 example :
@@ -1072,7 +1072,7 @@ example :
     [lgtm| Array.fromList([1, 2 : int])[0]] =
       Expression.prim (.builtin .arrayIndex) []
           [.prim (.builtin .arrayFromList) []
-              [(.lcons (.intLit 1) (.lcons (.intLit 2) (.lnil .int)))],
+              [(.listCons (.intLit 1) (.listCons (.intLit 2) (.listNil .int)))],
            .intLit 0] :=
   rfl
 
@@ -1090,7 +1090,7 @@ example :
     [lgtm| [[1 : int] : list int][0][0]] =
       Expression.prim (.builtin .hashmapGet) []
           [.prim (.builtin .listIndex) []
-              [(.lcons (.lcons (.intLit 1) (.lnil .int)) (.lnil (.list .int))), (.intLit 0)],
+              [(.listCons (.listCons (.intLit 1) (.listNil .int)) (.listNil (.list .int))), (.intLit 0)],
            .intLit 0] :=
   rfl
 
@@ -1126,7 +1126,7 @@ example :
 example :
     firstOrZero.body =
       Expression.let_ "ys"
-        (.lcons (.structGet (.varRef "p") "x") (.lcons (.structGet (.varRef "p") "y") (.lnil .int)))
+        (.listCons (.structGet (.varRef "p") "x") (.listCons (.structGet (.varRef "p") "y") (.listNil .int)))
         (.optionMatch (.prim (.builtin .listIndex) []
             [.varRef "ys", .intLit 0]) (.intLit 0) "x" (.varRef "x")) :=
   rfl
@@ -1219,7 +1219,7 @@ example :
     [lgtm| List.flatMap(xs, fun (x : int) => [x, x : int])] =
       Expression.prim (.builtin .listFlatMap) []
           [.varRef "xs",
-           .lam [("x", .int)] (.lcons (.varRef "x") (.lcons (.varRef "x") (.lnil .int)))] :=
+           .lam [("x", .int)] (.listCons (.varRef "x") (.listCons (.varRef "x") (.listNil .int)))] :=
   rfl
 
 -- `List.filter`.

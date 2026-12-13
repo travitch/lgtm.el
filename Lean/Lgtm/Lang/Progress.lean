@@ -19,7 +19,7 @@ Each `Eval` rule's premises, read left to right, give `Stuck` rules:
   (`iteNotBool`, via `Value.IsBool` and friends).
 
 Forms that only build a value (`structNew`, `indNew`, `tupleNew`) have propagation rules only;
-`lam`, literals, `lnil` and `optionNone` have none.
+`lam`, literals, `listNil` and `optionNone` have none.
 
 Deliberate omissions: `unreachable` (reaching it is ruled out by proof, not by typing), and a
 `structUpdate` naming a missing field (`FieldValues.update` drops it, giving a wrong answer, not
@@ -169,9 +169,9 @@ list matches. -/
       Stuck td ⟨(y, w) :: env.bindings, env.globals⟩ obody →
       Stuck td env (.exceptMatch scrut x ebody y obody)
   /-- Nothing is required of the head's value. -/
-  | lconsHead : Stuck td env e₁ → Stuck td env (.lcons e₁ e₂)
-  | lconsTail : Stuck td env e₂ → Stuck td env (.lcons e₁ e₂)
-  | lconsTailNotList : Eval td env e₂ v → ¬v.IsList → Stuck td env (.lcons e₁ e₂)
+  | listConsHead : Stuck td env e₁ → Stuck td env (.listCons e₁ e₂)
+  | listConsTail : Stuck td env e₂ → Stuck td env (.listCons e₁ e₂)
+  | listConsTailNotList : Eval td env e₂ v → ¬v.IsList → Stuck td env (.listCons e₁ e₂)
   | listMatchScrut : Stuck td env scrut → Stuck td env (.listMatch scrut nbody hd tl cbody)
   |
   listMatchNotList :
@@ -472,9 +472,9 @@ public theorem Eval.not_stuck {td : TypeDecls} {env : Env} {e : Expression} {v :
   | ECons e₁ e₂ h₁ h₂ ih₁ ih₂ =>
     rintro hs
     cases hs with
-    | lconsHead h => exact ih₁ h
-    | lconsTail h => exact ih₂ h
-    | lconsTailNotList hev hn => obtain rfl := Eval.unique h₂ hev; exact hn ⟨_, rfl⟩
+    | listConsHead h => exact ih₁ h
+    | listConsTail h => exact ih₂ h
+    | listConsTailNotList hev hn => obtain rfl := Eval.unique h₂ hev; exact hn ⟨_, rfl⟩
   | EListMatchNil scrut nbody hd tl cbody hscrut hnbody ihscrut ihnbody =>
     rintro hs
     cases hs with
@@ -742,14 +742,14 @@ public theorem Stuck.not_exceptMatch {td : TypeDecls} {env : Env} {scrut : Expre
   | exceptMatchError hev h => exact herr _ hev h
   | exceptMatchOk hev h => exact hok _ hev h
 
-public theorem Stuck.not_lcons {td : TypeDecls} {env : Env} {e₁ e₂ : Expression}
+public theorem Stuck.not_listCons {td : TypeDecls} {env : Env} {e₁ e₂ : Expression}
     (h₁ : ¬Stuck td env e₁) (h₂ : ¬Stuck td env e₂)
-    (hl : ∀ v, Eval td env e₂ v → v.IsList) : ¬Stuck td env (.lcons e₁ e₂) := by
+    (hl : ∀ v, Eval td env e₂ v → v.IsList) : ¬Stuck td env (.listCons e₁ e₂) := by
   rintro hs
   cases hs with
-  | lconsHead h => exact h₁ h
-  | lconsTail h => exact h₂ h
-  | lconsTailNotList hev hn => exact hn (hl _ hev)
+  | listConsHead h => exact h₁ h
+  | listConsTail h => exact h₂ h
+  | listConsTailNotList hev hn => exact hn (hl _ hev)
 
 /-- Generic refutation for primitives: every reachable point of the implementation is a `ret` or a
 fitting call of a closure whose body is not stuck. -/

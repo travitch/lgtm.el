@@ -90,7 +90,7 @@ private def exErr (ctx : Context) (e : Expression) : String :=
 #guard ex [] (.optionSome (.boolLit true)) == "(list t)"
 #guard ex [("o", .option .int)] (.optionMatch (.varRef "o") (.intLit 0) "v" (.varRef "v")) ==
   "(if o\n    (let ((v o))\n      v)\n    0)"
-#guard ex [("o", .option (.list .int))] (.optionMatch (.varRef "o") (.lnil .int) "v" (.varRef "v")) ==
+#guard ex [("o", .option (.list .int))] (.optionMatch (.varRef "o") (.listNil .int) "v" (.varRef "v")) ==
   "(if o\n    (let ((v (car o)))\n      v)\n    nil)"
 #guard ex [("l", .list (.list .int))] (.prim (.builtin .listIndex) [] [.varRef "l", .intLit 0]) ==
   "(lgtm--list-index l 0)"
@@ -107,7 +107,7 @@ private def exErr (ctx : Context) (e : Expression) : String :=
 
 -- `Eval` evaluates the list before the function; `mapcar` the other way round.
 #guard ex [("mk", .fn [] (.fn [.int] .int))]
-    (.prim (.builtin .listMap) [] [.lcons (.intLit 1) (.lnil .int), .app (.varRef "mk") []]) ==
+    (.prim (.builtin .listMap) [] [.listCons (.intLit 1) (.listNil .int), .app (.varRef "mk") []]) ==
   "(let* ((lgtm--t0 (cons 1 nil))\n       (lgtm--t1 (funcall mk)))\n  (mapcar lgtm--t1 lgtm--t0))"
 -- With an atomic operand there is nothing to reorder.
 #guard ex [("l", .list .int), ("mk", .fn [] (.fn [.int] .int))]

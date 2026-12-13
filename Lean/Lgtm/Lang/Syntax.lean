@@ -312,7 +312,7 @@ Precedence, loosest first: `||`, `&&`, comparisons (`==`, `<`, `<=`), `::`, `+`/
 So `1 + 2 :: xs` is `(1 + 2) :: xs` and `x :: xs == ys` compares lists.  Comparisons are
 non-associative: `a == b == c` is a parse error.
 
-A list literal carries its element type, as `lnil` does: `[1, 2 : int]`, and `[: int]` for empty.
+A list literal carries its element type, as `listNil` does: `[1, 2 : int]`, and `[: int]` for empty.
 
 [tag:lgtm_type_annotations] Forms annotate exactly the types their contents cannot determine:
 `none : int`, `[: int]`, `hashmap(string, int)`, `unreachable "why" : int`, and for `ok(1) : string`
@@ -681,7 +681,7 @@ meta partial def elabLgtmExprCore (ctx : Context) (stx : TSyntax `lgtmExpr) :
   | `(lgtmExpr| ~($e)) => return .varRef (← elabSplice e ``Expression)
   | `(lgtmExpr| $a + $b) => return .plus (← elabLgtmExpr ctx a) (← elabLgtmExpr ctx b)
   | `(lgtmExpr| $a - $b) => return .minus (← elabLgtmExpr ctx a) (← elabLgtmExpr ctx b)
-  | `(lgtmExpr| $a :: $b) => return .lcons (← elabLgtmExpr ctx a) (← elabLgtmExpr ctx b)
+  | `(lgtmExpr| $a :: $b) => return .listCons (← elabLgtmExpr ctx a) (← elabLgtmExpr ctx b)
   | `(lgtmExpr| $a == $b) => return .equals (← elabLgtmExpr ctx a) (← elabLgtmExpr ctx b)
   | `(lgtmExpr| $a < $b) => return .lt (← elabLgtmExpr ctx a) (← elabLgtmExpr ctx b)
   | `(lgtmExpr| $a <= $b) => return .le (← elabLgtmExpr ctx a) (← elabLgtmExpr ctx b)
@@ -691,7 +691,7 @@ meta partial def elabLgtmExprCore (ctx : Context) (stx : TSyntax `lgtmExpr) :
   | `(lgtmExpr| [$es,* : $t]) => do
       let t ← elabLgtmTy t
       let es ← elabList es.getElems
-      return es.foldr (init := .lnil t) .lcons
+      return es.foldr (init := .listNil t) .listCons
   | `(lgtmExpr| $f($args,*)) => do
       -- Builtins are recognised by name here [ref:lgtm_builtin_call_names].
       if let `(lgtmExpr| $n:ident) := f then

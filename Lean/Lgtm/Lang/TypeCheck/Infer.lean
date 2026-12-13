@@ -457,8 +457,8 @@ mutual
       .ok r
     | .ok t => .error s!"an except match needs an except, but its scrutinee has type {t}"
     | .error m => .error m
-  | .lnil t => .ok (.list t)
-  | .lcons hd tl => do
+  | .listNil t => .ok (.list t)
+  | .listCons hd tl => do
     let t ← hd.inferE td ctx
     (tl.inferE td ctx).expect (.list t) "the tail of a `::`"
     .ok (.list t)
@@ -569,8 +569,8 @@ public theorem Expression.infer_stringLit {td : TypeDecls} {ctx : Context} {s : 
 checked against `td`: an undeclared name is accepted.  Only forms that build a declared type's value
 consult the table. -/
 @[simp, grind =]
-public theorem Expression.infer_lnil {td : TypeDecls} {ctx : Context} {t : Ty} :
-    (Expression.lnil t).infer td ctx = some (.list t) := by
+public theorem Expression.infer_listNil {td : TypeDecls} {ctx : Context} {t : Ty} :
+    (Expression.listNil t).infer td ctx = some (.list t) := by
   simp [Expression.infer, Expression.inferE]
 
 @[simp, grind =]
@@ -595,9 +595,9 @@ public theorem Expression.infer_minus_eq_some {td : TypeDecls} {ctx : Context} {
   grind
 
 @[simp, grind =]
-public theorem Expression.infer_lcons_eq_some {td : TypeDecls} {ctx : Context} {hd tl : Expression}
+public theorem Expression.infer_listCons_eq_some {td : TypeDecls} {ctx : Context} {hd tl : Expression}
     {t : Ty} :
-    (Expression.lcons hd tl).infer td ctx = some t ↔
+    (Expression.listCons hd tl).infer td ctx = some t ↔
       ∃ t', hd.infer td ctx = some t' ∧ tl.infer td ctx = some (.list t') ∧ t = .list t' := by
   simp [Expression.infer, Expression.inferE]
   grind

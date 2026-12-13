@@ -475,7 +475,7 @@ theorem addCommitRef.apply_good {td : TypeDecls} {gs : Globals} {commits : List 
       simp [FieldValues.update, List.lookup]
     rw [← hupd]
     exact Eval.Yields.structUpdate (.varRef (by yields_lookup))
-      (.cons "referencedCommits" (.lcons (.varRef (by yields_lookup))
+      (.cons "referencedCommits" (.listCons (.varRef (by yields_lookup))
         (.structGet (.varRef (by yields_lookup)) rfl)) .nil)
   · intro r hr
     rcases List.mem_cons.mp hr with rfl | hr
@@ -888,7 +888,7 @@ theorem assignCommitsToRepositoryHistories.apply_exists_covers {td : TypeDecls} 
     refine ⟨.cons "acc" (hmap.hasType hsd) (.cons "entry" huTy .nil), ?_⟩
     obtain ⟨kvs', herase⟩ := erase?_string (fun q hq => (hmap q hq).1) p
     exact ⟨_, .hashmapPut (.varRef (by yields_lookup)) (.tupleGet (.varRef (by yields_lookup)) rfl)
-      (.structNew (.cons "referencedCommits" .lnil
+      (.structNew (.cons "referencedCommits" .listNil
         (.cons "repoCommits" (.tupleGet (.varRef (by yields_lookup)) rfl) .nil))) herase,
       _, rfl, hmap.insert ⟨[], arr, rfl, harr, hBase entries commits rfl rfl _ arr hu, by simp⟩
         herase⟩
@@ -902,7 +902,7 @@ theorem assignCommitsToRepositoryHistories.apply_exists_covers {td : TypeDecls} 
     MapGood commits kvs ∧ ∀ x ∈ ws, ∃ s : String, x = .string s) ∧
     ∀ u ∈ commits.map Value.string, G2 u w) _ ?_ ?_
   · refine Eval.Yields.exists_listFoldl_accum _ G2 (.varRef (by yields_lookup))
-      (.tupleNew (.cons (.varRef (by yields_lookup)) (.cons .lnil .nil))) .lam
+      (.tupleNew (.cons (.varRef (by yields_lookup)) (.cons .listNil .nil))) .lam
       ⟨kvs0, [], rfl, hmap0, by simp⟩ ?_
     intro acc u hu ⟨kvs, ws, hacc, hmap, hws⟩
     subst hacc
@@ -924,7 +924,7 @@ theorem assignCommitsToRepositoryHistories.apply_exists_covers {td : TypeDecls} 
           (.cons (.varRef (by yields_lookup)) (.cons (.tupleGet (.varRef (by yields_lookup)) rfl)
             .nil)) (by yields_lookup using happ))
         (.tupleNew (.cons (.tupleGet (.varRef (by yields_lookup)) rfl)
-          (.cons (.lcons (.varRef (by yields_lookup)) (.tupleGet (.varRef (by yields_lookup)) rfl))
+          (.cons (.listCons (.varRef (by yields_lookup)) (.tupleGet (.varRef (by yields_lookup)) rfl))
             .nil))), ⟨kvs, _, rfl, hmap, ?_⟩, ?_, ?_⟩
       · intro x hx
         rcases List.mem_cons.mp hx with rfl | hx
@@ -1025,7 +1025,7 @@ theorem assignCommitsToRepositoryHistories.apply_exists_covers {td : TypeDecls} 
     ∀ u ∈ kvs2.map (fun p => Value.tuple [p.1, p.2]), G4 u w)
     _ ?_ ?_
   · refine Eval.Yields.exists_listFoldl_accum _ G4 (.hashmapToList (.varRef (by yields_lookup)))
-      (.tupleNew (.cons .lnil (.cons .lnil .nil))) .lam ⟨[], [], rfl, by simp, by simp⟩ ?_
+      (.tupleNew (.cons .listNil (.cons .listNil .nil))) .lam ⟨[], [], rfl, by simp, by simp⟩ ?_
     intro acc u hu ⟨rs, ws, hacc, hrs, hws⟩
     subst hacc
     obtain ⟨⟨k, info⟩, hp, rfl⟩ := List.mem_map.mp hu
@@ -1056,7 +1056,7 @@ theorem assignCommitsToRepositoryHistories.apply_exists_covers {td : TypeDecls} 
     rcases refs with _ | ⟨rc, rcs⟩
     · refine ⟨_, .listMatch_nil (.structGet (.varRef (by yields_lookup)) rfl)
         (.tupleNew (.cons (.tupleGet (.varRef (by yields_lookup)) rfl)
-          (.cons (.lcons (.varRef (by yields_lookup)) (.tupleGet (.varRef (by yields_lookup)) rfl))
+          (.cons (.listCons (.varRef (by yields_lookup)) (.tupleGet (.varRef (by yields_lookup)) rfl))
             .nil))), ⟨rs, _, rfl, hrs, ?_⟩, ?_, ?_⟩
       · intro x hx
         rcases List.mem_cons.mp hx with rfl | hx
@@ -1163,7 +1163,7 @@ theorem assignCommitsToRepositoryHistories.apply_exists_covers {td : TypeDecls} 
         (.cons "path" (.varRef (by yields_lookup))
           (.cons "baseRevision" (.structNew (.cons "hash" (.tupleGet (.varRef (by yields_lookup)) rfl)
             .nil)) (.cons "commits" (.varRef (by yields_lookup)) .nil)))))
-      (.tupleNew (.cons (.lcons (.varRef (by yields_lookup)) (.tupleGet (.varRef (by yields_lookup)) rfl))
+      (.tupleNew (.cons (.listCons (.varRef (by yields_lookup)) (.tupleGet (.varRef (by yields_lookup)) rfl))
         (.cons (.tupleGet (.varRef (by yields_lookup)) rfl) .nil))), ⟨_, ws, rfl, ?_, hws⟩, ?_, ?_⟩
     · intro r hr
       rcases List.mem_cons.mp hr with rfl | hr
@@ -1195,15 +1195,15 @@ theorem assignCommitsToRepositoryHistories.apply_exists_covers {td : TypeDecls} 
   cases hb : (ws1.isEmpty && ws2.isEmpty)
   · refine Eval.Yields.exists_ite_false_P (by
       rw [← hb]
-      exact .boolAnd (.equals (.varRef (by yields_lookup)) .lnil (beq?_nil _)) fun _ =>
-        (.equals (.varRef (by yields_lookup)) .lnil (beq?_nil _))) ?_
+      exact .boolAnd (.equals (.varRef (by yields_lookup)) .listNil (beq?_nil _)) fun _ =>
+        (.equals (.varRef (by yields_lookup)) .listNil (beq?_nil _))) ?_
     exact ⟨_, .exceptError (.structNew (.cons "commitsWithoutRepository" (.varRef (by yields_lookup))
       (.cons "repositoriesWithoutCommits" (.varRef (by yields_lookup)) .nil))),
       fun _ h => by simp at h⟩
   · refine Eval.Yields.exists_ite_true_P (by
       rw [← hb]
-      exact .boolAnd (.equals (.varRef (by yields_lookup)) .lnil (beq?_nil _)) fun _ =>
-        (.equals (.varRef (by yields_lookup)) .lnil (beq?_nil _))) ?_
+      exact .boolAnd (.equals (.varRef (by yields_lookup)) .listNil (beq?_nil _)) fun _ =>
+        (.equals (.varRef (by yields_lookup)) .listNil (beq?_nil _))) ?_
     refine Eval.Yields.exists_exceptOk_P (Eval.Yields.exists_listSortOn_R
       (fun k => ∃ s : String, k = .string s) (.varRef (by yields_lookup)) .lam ?_
       (fun k k' ⟨a, ha⟩ ⟨b, hb⟩ => by subst ha hb; simp [Value.cmp?]) ?_)

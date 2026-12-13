@@ -67,11 +67,11 @@ partial def sites (td : TypeDecls) (ctx : Context) (locals : List String) (under
   let rest ← match e with
     | .lam ps b => sites td (ps ++ ctx) (ps.map (·.1) ++ locals) true false b
     | .app f as => all (f :: as)
-    | .boolLit _ | .intLit _ | .stringLit _ | .optionNone _ | .lnil _ | .unreachable .. |
+    | .boolLit _ | .intLit _ | .stringLit _ | .optionNone _ | .listNil _ | .unreachable .. |
       .varRef _ => pure []
     | .ite c a b => do return (← sub c) ++ (← branch ctx [] a) ++ (← branch ctx [] b)
     | .boolAnd a b | .boolOr a b | .equals a b | .lt a b | .le a b | .plus a b | .minus a b |
-      .lcons a b => all [a, b]
+      .listCons a b => all [a, b]
     | .boolNot a | .optionSome a | .exceptOk _ a | .exceptError _ a | .structGet a _ |
       .tupleGet a _ => sub a
     | .let_ x v b => do

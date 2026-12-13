@@ -34,7 +34,7 @@ namespace Interp.Tests
 def run (e : Expression) (env : Env := ∅) : Outcome := e.interp 1000 {} env
 
 def int (i : Int) : Expression := .intLit i
-def ints (is : List Int) : Expression := is.foldr (fun i l => .lcons (int i) l) (.lnil .int)
+def ints (is : List Int) : Expression := is.foldr (fun i l => .listCons (int i) l) (.listNil .int)
 def intsV (is : List Int) : Value := .list (is.map .int)
 
 /-! ## Literals, arithmetic, booleans -/
@@ -115,14 +115,14 @@ def opaqueEnv : Env := ⟨[("o", .opaque 7)], []⟩
     [ints [1, 2, 3, 4], .lam [("n", .int)] (.lt (int 2) (.varRef "n"))])).is
   (intsV [3, 4])
 #guard (run (.prim (.builtin .listFlatMap) []
-    [ints [1, 2], .lam [("n", .int)] (.lcons (.varRef "n") (.lcons (.varRef "n") (.lnil .int)))])).is
+    [ints [1, 2], .lam [("n", .int)] (.listCons (.varRef "n") (.listCons (.varRef "n") (.listNil .int)))])).is
   (intsV [1, 1, 2, 2])
 #guard (run (.prim (.builtin .listFindIndex) []
     [ints [5, 6, 7], .lam [("n", .int)] (.equals (.varRef "n") (int 6))])).is
   (.option (some (.int 1)))
 -- Short circuit: the stuck call on `"x"` is never made.
 #guard (run (.prim (.builtin .listFindIndex) []
-    [.lcons (int 6) (.lcons (.stringLit "x") (.lnil .int)),
+    [.listCons (int 6) (.listCons (.stringLit "x") (.listNil .int)),
      .lam [("n", .int)] (.equals (.varRef "n") (int 6))])).is (.option (some (.int 0)))
 #guard (run (.prim (.builtin .listSortOn) []
     [ints [3, 1, 2], .lam [("n", .int)] (.minus (int 0) (.varRef "n"))])).is

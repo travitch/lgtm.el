@@ -181,7 +181,7 @@ byte-compiler warns about an unused variable (found by §7.4).
 | `indMatch` | `pcase` with `'TAG` / `` `[TAG ,a ,b] `` patterns |
 | `optionNone` / `optionSome` / `optionMatch` | `nil`; `v` or `(list v)`; `(let ((s e)) (if s (let ((x s-or-(car s))) ...) none-branch))` |
 | `exceptOk` / `exceptError` / `exceptMatch` | tagged vectors; `pcase` |
-| `lnil` / `lcons` / `listMatch` | `nil` / `cons` / `(let ((s e)) (if s (let ((h (car s)) (tl (cdr s))) ...) nil-branch))` |
+| `listNil` / `listCons` / `listMatch` | `nil` / `cons` / `(let ((s e)) (if s (let ((h (car s)) (tl (cdr s))) ...) nil-branch))` |
 | `listIndex` | `lgtm--list-index` (out of range or negative → none), boxed by element type |
 | `listFilter`, `listMap` | `seq-filter`, `mapcar` |
 | `listFlatMap` | `(apply #'append (mapcar ...))`, never `mapcan` (it is destructive) |

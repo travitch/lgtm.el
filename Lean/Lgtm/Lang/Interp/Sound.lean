@@ -589,8 +589,8 @@ public theorem Expression.run_sound :
       · exact .EExceptMatchError scrut x ebody y obody (ih hs) (ih h)
       · exact .EExceptMatchOk scrut x ebody y obody (ih hs) (ih h)
     · simp at h
-  | lnil ty => simp only [Expression.run, pure_eq_ok] at h; subst h; exact .ENil ty
-  | lcons e₁ e₂ =>
+  | listNil ty => simp only [Expression.run, pure_eq_ok] at h; subst h; exact .ENil ty
+  | listCons e₁ e₂ =>
     simp only [Expression.run, bind_eq_ok] at h
     obtain ⟨w₁, h₁, w₂, h₂, h⟩ := h
     split at h

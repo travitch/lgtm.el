@@ -476,7 +476,7 @@ private theorem registerServerCommentIds.apply_exists {td : TypeDecls} {gs : Glo
           hsids.hashmapHasType hrootsTy) .nil)) ?_
       refine Eval.Yields.listMatch_cons (.varRef (by yields_lookup)) ?_
       refine .let_ (.structNew (.cons "value"
-        (.structGet (.varRef (by yields_lookup)) hrefField) (.cons "children" .lnil .nil))) ?_
+        (.structGet (.varRef (by yields_lookup)) hrefField) (.cons "children" .listNil .nil))) ?_
       refine .let_ (.optionMatch_some
         (.structGet (.varRef (by yields_lookup)) hsidField) (.varRef (by yields_lookup))) ?_
       refine .let_ (.structUpdate (.varRef (by yields_lookup))
@@ -627,7 +627,7 @@ theorem CommentThread.addChild.apply_of_node {td : TypeDecls} {gs : Globals}
   .EApply _ (.cons "tree" hnode (.cons "child" hchild .nil))
     (Eval.Yields.structNew (.cons "value" (.structGet (.varRef (by yields_lookup)) rfl)
       (.cons "children"
-        (.lcons (.varRef (by yields_lookup)) (.structGet (.varRef (by yields_lookup)) rfl))
+        (.listCons (.varRef (by yields_lookup)) (.structGet (.varRef (by yields_lookup)) rfl))
         .nil)))
 
 theorem nodeValue_children_inj {ref : Value} {ch ch' : List Value}
@@ -668,11 +668,11 @@ private theorem linkReplies.eval_newRoots {td : TypeDecls} {gs : Globals}
                 [.structGet (.varRef "state0") "locationRoots", .varRef "threadLoc"])
             (.prim (.builtin .hashmapPut) []
                 [.structGet (.varRef "state0") "locationRoots", .varRef "threadLoc",
-                 .lcons (.structGet (.varRef "comment") "ref") (.lnil (.struct "CommentRef"))])
+                 .listCons (.structGet (.varRef "comment") "ref") (.listNil (.struct "CommentRef"))])
             "refs"
             (.prim (.builtin .hashmapPut) []
                 [.structGet (.varRef "state0") "locationRoots", .varRef "threadLoc",
-                 .lcons (.structGet (.varRef "comment") "ref") (.varRef "refs")]))
+                 .listCons (.structGet (.varRef "comment") "ref") (.varRef "refs")]))
           (.hashmap roots1)) ∧
       fr1 loc = some (.list (ref :: existing)) ∧
       (∀ w, fr loc = some w → w = .list existing) ∧
@@ -697,7 +697,7 @@ private theorem linkReplies.eval_newRoots {td : TypeDecls} {gs : Globals}
       (.hashmapGet (.structGet (.varRef hstate) rfl) (.varRef hlocLookup)
         (by rw [hroots.lookup loc hlocTy, hfr]))
       (.hashmapPut (.structGet (.varRef hstate) rfl) (.varRef hlocLookup)
-        (.lcons (.structGet (.varRef hcomment) hrefField) .lnil) herase)
+        (.listCons (.structGet (.varRef hcomment) hrefField) .listNil) herase)
   | some w =>
     obtain ⟨refs, rfl, hrefsTy⟩ := Value.eq_list_of_hasType (hroots.valueHasType hlocTy hfr)
     have hvalTy : (Value.list (ref :: refs)).HasType td (.list (.struct "CommentRef")) := by
@@ -717,7 +717,7 @@ private theorem linkReplies.eval_newRoots {td : TypeDecls} {gs : Globals}
         (by rw [hroots.lookup loc hlocTy, hfr]))
       (.hashmapPut (.structGet (.varRef (by yields_lookup [hstate])) rfl)
         (.varRef (by yields_lookup [hlocLookup]))
-        (.lcons (.structGet (.varRef (by yields_lookup [hcomment])) hrefField) (.varRef rfl))
+        (.listCons (.structGet (.varRef (by yields_lookup [hcomment])) hrefField) (.varRef rfl))
         herase)
 
 /-- What `linkReplies` over `rest` leaves of the pool.  `childKeep` and `rootKeep` show additions

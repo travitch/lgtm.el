@@ -117,7 +117,7 @@ partial def _root_.Value.toLit (td : TypeDecls) : Ty → Value → Except String
   | .option t, .option (some v) => do return .optionSome (← Value.toLit td t v)
   | .except e a, .except (.ok v) => do return .exceptOk e (← Value.toLit td a v)
   | .except e a, .except (.error v) => do return .exceptError a (← Value.toLit td e v)
-  | .list t, .list vs => vs.foldrM (fun v acc => do return .lcons (← Value.toLit td t v) acc) (.lnil t)
+  | .list t, .list vs => vs.foldrM (fun v acc => do return .listCons (← Value.toLit td t v) acc) (.listNil t)
   | .array t, .array vs => do
     return .prim (.builtin .arrayFromList) [] [← Value.toLit td (.list t) (.list vs.toList)]
   | .hashmap kt vt, .hashmap kvs =>

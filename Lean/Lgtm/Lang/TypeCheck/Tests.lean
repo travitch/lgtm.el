@@ -87,13 +87,13 @@ private def ctx : Context :=
 #guard (Expression.prim (.builtin .intMin) [] [.varRef "s", .varRef "s"]).infer types ctx == none
 
 -- Lists.
-#guard (Expression.lnil .int).infer types ctx == some (.list .int)
+#guard (Expression.listNil .int).infer types ctx == some (.list .int)
 
-#guard (Expression.lcons (.intLit 1) (.lnil .int)).infer types ctx == some (.list .int)
+#guard (Expression.listCons (.intLit 1) (.listNil .int)).infer types ctx == some (.list .int)
 
-#guard (Expression.lcons (.intLit 1) (.intLit 2)).infer types ctx == none
+#guard (Expression.listCons (.intLit 1) (.intLit 2)).infer types ctx == none
 
-#guard (Expression.lcons (.stringLit "a") (.lnil .int)).infer types ctx == none
+#guard (Expression.listCons (.stringLit "a") (.listNil .int)).infer types ctx == none
 
 -- List match.
 #guard
@@ -157,13 +157,13 @@ private def ctx : Context :=
 -- Arrays are comparable when their elements are, and never ordered.
 #guard
   (Expression.equals (.prim (.builtin .arrayFromList) []
-      [.varRef "xs"]) (.prim (.builtin .arrayFromList) [] [.lnil .int])).infer types
+      [.varRef "xs"]) (.prim (.builtin .arrayFromList) [] [.listNil .int])).infer types
       ctx ==
     some .bool
 
 #guard
   (Expression.lt (.prim (.builtin .arrayFromList) []
-      [.varRef "xs"]) (.prim (.builtin .arrayFromList) [] [.lnil .int])).infer types ctx ==
+      [.varRef "xs"]) (.prim (.builtin .arrayFromList) [] [.listNil .int])).infer types ctx ==
     none
 
 -- Indexing does not nest directly: the result is an option, not a list.
@@ -209,20 +209,20 @@ private def ctx : Context :=
 -- Non-comparable element types are fine: mapping compares nothing.
 #guard
   (Expression.prim (.builtin .listMap) []
-      [.lnil (.fn [.int] .int), .lam [("g", .fn [.int] .int)] (.intLit 1)]).infer
+      [.listNil (.fn [.int] .int), .lam [("g", .fn [.int] .int)] (.intLit 1)]).infer
       types ctx ==
     some (.list .int)
 
 -- flatMap: the function returns a list, whose element type is the result's.
 #guard
   (Expression.prim (.builtin .listFlatMap) []
-      [.varRef "xs", .lam [("x", .int)] (.lnil .string)]).infer types ctx ==
+      [.varRef "xs", .lam [("x", .int)] (.listNil .string)]).infer types ctx ==
     some (.list .string)
 
 -- Flattens exactly one layer.
 #guard
   (Expression.prim (.builtin .listFlatMap) []
-      [.varRef "xs", .lam [("x", .int)] (.lnil (.list .string))]).infer types
+      [.varRef "xs", .lam [("x", .int)] (.listNil (.list .string))]).infer types
       ctx ==
     some (.list (.list .string))
 
@@ -257,14 +257,14 @@ private def ctx : Context :=
 
 #guard
   (Expression.prim (.builtin .listSortOn) []
-      [.lnil (.struct "Point"), .lam [("p", .struct "Point")] (.varRef "p")]).infer
+      [.listNil (.struct "Point"), .lam [("p", .struct "Point")] (.varRef "p")]).infer
       types ctx ==
     none
 
 -- The element type need not be orderable.
 #guard
   (Expression.prim (.builtin .listSortOn) []
-      [.lnil (.fn [.int] .int), .lam [("g", .fn [.int] .int)] (.intLit 0)]).infer
+      [.listNil (.fn [.int] .int), .lam [("g", .fn [.int] .int)] (.intLit 0)]).infer
       types ctx ==
     some (.list (.fn [.int] .int))
 
@@ -295,7 +295,7 @@ private def ctx : Context :=
 -- The element type need not be orderable.
 #guard
   (Expression.prim (.builtin .listSortBy) []
-      [.lnil (.fn [.int] .int),
+      [.listNil (.fn [.int] .int),
        .lam [("g", .fn [.int] .int), ("h", .fn [.int] .int)] (.boolLit true)]).infer
       types ctx ==
     some (.list (.fn [.int] .int))
@@ -314,7 +314,7 @@ private def ctx : Context :=
 -- The element type need not be orderable.
 #guard
   (Expression.prim (.builtin .listFilter) []
-      [.lnil (.fn [.int] .int), .lam [("g", .fn [.int] .int)] (.boolLit true)]).infer
+      [.listNil (.fn [.int] .int), .lam [("g", .fn [.int] .int)] (.boolLit true)]).infer
       types ctx ==
     some (.list (.fn [.int] .int))
 
@@ -523,9 +523,9 @@ private def cycles : TypeDecls :=
 #guard (Expression.le (.varRef "p") (.varRef "p")).infer types ctx == none
 
 -- Checking agrees with inference.
-#guard ((Expression.lnil .int).check types ctx (.list .int)).isOk
+#guard ((Expression.listNil .int).check types ctx (.list .int)).isOk
 
-#guard !((Expression.lnil .int).check types ctx .int).isOk
+#guard !((Expression.listNil .int).check types ctx .int).isOk
 
 /-- `fun (x : int) (y : int) => x + (y - 1)` -/
 private def addPred : FuncDecl where
@@ -547,7 +547,7 @@ private def bang : FuncDecl where
   docstring := "Put `s` after an exclamation mark."
   name := "bang"
   parameters := [("s", .string)]
-  body := .lcons (.stringLit "!") (.lcons (.varRef "s") (.lnil .string))
+  body := .listCons (.stringLit "!") (.listCons (.varRef "s") (.listNil .string))
   resultType := .list .string
 
 #guard (bang.check {} []).isOk
@@ -570,7 +570,7 @@ private def pair : StructDecl where
   fields := [("x", .int), ("y", .int)]
 
 -- Struct types are nominal.
-#guard (Expression.lcons (.varRef "p") (.lnil (.struct "Pair"))).infer types ctx == none
+#guard (Expression.listCons (.varRef "p") (.listNil (.struct "Pair"))).infer types ctx == none
 
 #guard
   (Expression.structNew "Point" [("x", .intLit 1), ("y", .intLit 2)]).infer types ctx ==
@@ -693,7 +693,7 @@ private def hue : InductiveDecl where
   name := "Hue"
   constructors := [("Red", []), ("Green", []), ("Blue", [])]
 
-#guard (Expression.lcons (.varRef "c") (.lnil (.ind "Hue"))).infer types ctx == none
+#guard (Expression.listCons (.varRef "c") (.listNil (.ind "Hue"))).infer types ctx == none
 
 #guard (Expression.indNew "Color" "Red" []).infer types ctx == some (.ind "Color")
 
@@ -1065,13 +1065,13 @@ unconstrained.  `mbad` in `ctx` has a function-typed key. -/
 -- The resulting list is comparable when the key and value types are.
 #guard
   (Expression.equals (.prim (.builtin .hashmapToList) []
-      [.varRef "m"]) (.lnil (.tuple [.string, .int]))).infer types
+      [.varRef "m"]) (.listNil (.tuple [.string, .int]))).infer types
       ctx ==
     some .bool
 
 #guard
   (Expression.equals (.prim (.builtin .hashmapToList) [] [.varRef "mfn"])
-          (.lnil (.tuple [.string, .fn [.int] .int]))).infer
+          (.listNil (.tuple [.string, .fn [.int] .int]))).infer
       types ctx ==
     none
 
@@ -1081,7 +1081,7 @@ private def isEmpty : FuncDecl where
   name := "is-empty"
   parameters := [("m", .hashmap .string .int)]
   body := .equals (.prim (.builtin .hashmapToList) []
-      [.varRef "m"]) (.lnil (.tuple [.string, .int]))
+      [.varRef "m"]) (.listNil (.tuple [.string, .int]))
   resultType := .bool
 
 -- Comparing maps requires converting to lists first.
@@ -1121,7 +1121,7 @@ private def isEmpty : FuncDecl where
 
 #guard
   (Expression.equals (.prim (.builtin .hashmapToList) [] [.varRef "m"])
-          (.lcons (.tupleNew [.varRef "s", .varRef "n"]) (.lnil (.tuple [.string, .int])))).infer
+          (.listCons (.tupleNew [.varRef "s", .varRef "n"]) (.listNil (.tuple [.string, .int])))).infer
       types ctx ==
     some .bool
 

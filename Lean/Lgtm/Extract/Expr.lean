@@ -71,10 +71,10 @@ def unusedName (x : String) : String :=
 partial def _root_.Expression.mentions (x : String) : Expression → Bool
   | .lam ps b => !(ps.any (·.1 == x)) && b.mentions x
   | .app f as => f.mentions x || as.any (·.mentions x)
-  | .boolLit _ | .intLit _ | .stringLit _ | .optionNone _ | .lnil _ | .unreachable .. => false
+  | .boolLit _ | .intLit _ | .stringLit _ | .optionNone _ | .listNil _ | .unreachable .. => false
   | .ite c a b => c.mentions x || a.mentions x || b.mentions x
   | .boolAnd a b | .boolOr a b | .equals a b | .lt a b | .le a b | .plus a b | .minus a b |
-    .lcons a b => a.mentions x || b.mentions x
+    .listCons a b => a.mentions x || b.mentions x
   | .boolNot a | .optionSome a | .exceptOk _ a | .exceptError _ a | .structGet a _ | .tupleGet a _ =>
     a.mentions x
   | .let_ y e b => e.mentions x || (y != x && b.mentions x)
@@ -94,11 +94,11 @@ partial def _root_.Expression.mentions (x : String) : Expression → Bool
 partial def _root_.Expression.binders : Expression → List String
   | .lam ps b => ps.map (·.1) ++ b.binders
   | .app f as => f.binders ++ as.flatMap (·.binders)
-  | .boolLit _ | .intLit _ | .stringLit _ | .optionNone _ | .lnil _ | .unreachable .. |
+  | .boolLit _ | .intLit _ | .stringLit _ | .optionNone _ | .listNil _ | .unreachable .. |
     .varRef _ => []
   | .ite c a b => c.binders ++ a.binders ++ b.binders
   | .boolAnd a b | .boolOr a b | .equals a b | .lt a b | .le a b | .plus a b | .minus a b |
-    .lcons a b => a.binders ++ b.binders
+    .listCons a b => a.binders ++ b.binders
   | .boolNot a | .optionSome a | .exceptOk _ a | .exceptError _ a | .structGet a _ | .tupleGet a _ =>
     a.binders
   | .let_ y e b => y :: e.binders ++ b.binders
@@ -119,7 +119,7 @@ def _root_.Expression.isUnreachable : Expression → Bool
 /-- A variable, literal or `lam`: evaluating it has no effect and cannot fail, so it may be
 reordered. -/
 def _root_.Expression.isAtomic : Expression → Bool
-  | .varRef _ | .boolLit _ | .intLit _ | .stringLit _ | .optionNone _ | .lnil _ | .lam .. => true
+  | .varRef _ | .boolLit _ | .intLit _ | .stringLit _ | .optionNone _ | .listNil _ | .lam .. => true
   | _ => false
 
 /-- The elisp names for binders `xs` scoping over `body`.  A repeated name is shadowed by its first
@@ -413,8 +413,8 @@ partial def extractExpr (opts : ExtractOptions) (td : TypeDecls) (ctx : Context)
         .block [.atom ("`[lgtm-except-error ," ++ xn.head! ++ "]")] 1 [eb],
         .block [.atom ("`[lgtm-except-ok ," ++ yn.head! ++ "]")] 1 [ob]]
     | t => throw s!"an except match needs an except, but its scrutinee has type {t}"
-  | .lnil _ => return .atom "nil"
-  | .lcons h t => call "cons" [h, t]
+  | .listNil _ => return .atom "nil"
+  | .listCons h t => call "cons" [h, t]
   | .listMatch s nbody hd tl cbody => do
     match ← infer s with
     | .list t =>

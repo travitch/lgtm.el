@@ -1475,7 +1475,7 @@ theorem addRemoteComments.groupComments.apply_exists {td : TypeDecls} {gs : Glob
       exact ⟨T', B', C', .EApply _ hargs (Eval.Yields.listMatch_cons (.varRef (by yields_lookup))
         (.indMatch (.structGet (.varRef (by yields_lookup)) hlocF) rfl
           (.let_ (.structUpdate (.varRef (by yields_lookup))
-              (.cons "topLevelComments" (.lcons (.varRef (by yields_lookup))
+              (.cons "topLevelComments" (.listCons (.varRef (by yields_lookup))
                 (.structGet (.varRef (by yields_lookup)) rfl)) .nil))
             (.app_global (by yields_lookup using hDeclares.groupComments) (by yields_lookup)
               (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup)) .nil))
@@ -1496,7 +1496,7 @@ theorem addRemoteComments.groupComments.apply_exists {td : TypeDecls} {gs : Glob
               (.indMatch (.structGet (.varRef (by yields_lookup)) hverF) rfl
                 (.let_ (.optionMatch_none (.hashmapGet (.structGet (.varRef (by yields_lookup)) rfl)
                     (.structGet (.varRef (by yields_lookup)) hfrF) hn)
-                    (.lcons (.varRef (by yields_lookup)) .lnil))
+                    (.listCons (.varRef (by yields_lookup)) .listNil))
                   (.let_ (.structUpdate (.varRef (by yields_lookup))
                       (.cons "baseComments" (.hashmapPut (.structGet (.varRef (by yields_lookup)) rfl)
                         (.structGet (.varRef (by yields_lookup)) hfrF) (.varRef (by yields_lookup))
@@ -1512,7 +1512,7 @@ theorem addRemoteComments.groupComments.apply_exists {td : TypeDecls} {gs : Glob
               (.indMatch (.structGet (.varRef (by yields_lookup)) hverF) rfl
                 (.let_ (.optionMatch_some (.hashmapGet (.structGet (.varRef (by yields_lookup)) rfl)
                     (.structGet (.varRef (by yields_lookup)) hfrF) hs)
-                    (.lcons (.varRef (by yields_lookup)) (.varRef (by yields_lookup))))
+                    (.listCons (.varRef (by yields_lookup)) (.varRef (by yields_lookup))))
                   (.let_ (.structUpdate (.varRef (by yields_lookup))
                       (.cons "baseComments" (.hashmapPut (.structGet (.varRef (by yields_lookup)) rfl)
                         (.structGet (.varRef (by yields_lookup)) hfrF) (.varRef (by yields_lookup))
@@ -1531,7 +1531,7 @@ theorem addRemoteComments.groupComments.apply_exists {td : TypeDecls} {gs : Glob
               (.indMatch (.structGet (.varRef (by yields_lookup)) hverF) rfl
                 (.let_ (.optionMatch_none (.hashmapGet (.structGet (.varRef (by yields_lookup)) rfl)
                     (.structGet (.varRef (by yields_lookup)) hfrF) hn)
-                    (.lcons (.varRef (by yields_lookup)) .lnil))
+                    (.listCons (.varRef (by yields_lookup)) .listNil))
                   (.let_ (.structUpdate (.varRef (by yields_lookup))
                       (.cons "currentComments" (.hashmapPut (.structGet (.varRef (by yields_lookup)) rfl)
                         (.structGet (.varRef (by yields_lookup)) hfrF) (.varRef (by yields_lookup))
@@ -1547,7 +1547,7 @@ theorem addRemoteComments.groupComments.apply_exists {td : TypeDecls} {gs : Glob
               (.indMatch (.structGet (.varRef (by yields_lookup)) hverF) rfl
                 (.let_ (.optionMatch_some (.hashmapGet (.structGet (.varRef (by yields_lookup)) rfl)
                     (.structGet (.varRef (by yields_lookup)) hfrF) hs)
-                    (.lcons (.varRef (by yields_lookup)) (.varRef (by yields_lookup))))
+                    (.listCons (.varRef (by yields_lookup)) (.varRef (by yields_lookup))))
                   (.let_ (.structUpdate (.varRef (by yields_lookup))
                       (.cons "currentComments" (.hashmapPut (.structGet (.varRef (by yields_lookup)) rfl)
                         (.structGet (.varRef (by yields_lookup)) hfrF) (.varRef (by yields_lookup))
@@ -2053,11 +2053,11 @@ theorem CommentBootstrapState.allComments.apply_exists {td : TypeDecls} {gs : Gl
     (Q := fun c => c.HasType td (.struct "Comment"))
     (env := ⟨("currentComments", .list cs) :: ("baseComments", .list bs) ::
       (CommentBootstrapState.allComments.callEnv gs [CommentBootstrapState.value T B C]).bindings, gs⟩)
-    (e := .lcons (.structGet (.varRef "bootstrapState") "topLevelComments")
-      (.lcons (.varRef "baseComments") (.lcons (.varRef "currentComments") (.lnil (.list (.struct "Comment"))))))
+    (e := .listCons (.structGet (.varRef "bootstrapState") "topLevelComments")
+      (.listCons (.varRef "baseComments") (.listCons (.varRef "currentComments") (.listNil (.list (.struct "Comment"))))))
     (f := .lam [("l", .list (.struct "Comment"))] (.varRef "l"))
-    (.lcons (.structGet (.varRef (by yields_lookup)) rfl) (.lcons (.varRef (by yields_lookup))
-      (.lcons (.varRef (by yields_lookup)) .lnil))) .lam (by
+    (.listCons (.structGet (.varRef (by yields_lookup)) rfl) (.listCons (.varRef (by yields_lookup))
+      (.listCons (.varRef (by yields_lookup)) .listNil))) .lam (by
       intro u hu
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hu
       rcases hu with rfl | rfl | rfl
@@ -2356,7 +2356,7 @@ theorem addRemoteComments.exists_of_call {td : TypeDecls} {gs : Globals} {state 
   obtain ⟨T, B, C, hgroup, hT, hB, hC⟩ :=
     addRemoteComments.groupComments.apply_exists hDeclares comments [] [] [] (by simp) hnil hnil hcs
   refine Eval.Yields.existsQ_let_ (w := CommentBootstrapState.value [] [] [])
-    (.structNew (.cons "topLevelComments" .lnil (.cons "baseComments" .hashmapEmpty
+    (.structNew (.cons "topLevelComments" .listNil (.cons "baseComments" .hashmapEmpty
       (.cons "currentComments" .hashmapEmpty .nil)))) ?_
   refine Eval.Yields.existsQ_let_ (.app_global (by yields_lookup using hDeclares.groupComments)
     (by yields_lookup) (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup)) .nil))
@@ -3631,7 +3631,7 @@ theorem CommentThreads.previousThread.apply_exists {td : TypeDecls} {gs : Global
       obtain ⟨x, hx, -⟩ := htVal last hlast
       obtain ⟨r, hr⟩ := hts last hlast
       exact ⟨_, .listMatch_cons (.varRef (by yields_lookup))
-        (.listMatch_cons (hrev ▸ Eval.listReverse_intro (Eval.Yields.lcons (.varRef (by yields_lookup))
+        (.listMatch_cons (hrev ▸ Eval.listReverse_intro (Eval.Yields.listCons (.varRef (by yields_lookup))
             (.varRef (by yields_lookup))))
           (.optionSome (.structNew (.cons "version" (.varRef (by yields_lookup))
             (.cons "thread" (.varRef (by yields_lookup))

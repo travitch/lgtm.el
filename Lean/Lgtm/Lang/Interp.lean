@@ -282,8 +282,8 @@ open Interp in
       match r with
       | .error w => ev ⟨(x, w) :: env.bindings, env.globals⟩ ebody
       | .ok w => ev ⟨(y, w) :: env.bindings, env.globals⟩ obody
-    | .lnil _ => pure (.list [])
-    | .lcons e₁ e₂ => do
+    | .listNil _ => pure (.list [])
+    | .listCons e₁ e₂ => do
       let v ← ev env e₁
       let .list vs ← ev env e₂ | throw .stuck
       pure (.list (v :: vs))

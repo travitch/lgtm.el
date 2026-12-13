@@ -212,8 +212,8 @@ lists and tuples are lexicographic. -/
 `optionMatch`, since `except` names no declaration to match against. -/
   | exceptMatch : Expression → String → Expression → String → Expression → Expression
   /-- Annotated with the element type [ref:values_carry_no_types]. -/
-  | lnil : Ty → Expression
-  | lcons : Expression → Expression → Expression
+  | listNil : Ty → Expression
+  | listCons : Expression → Expression → Expression
   /-- Scrutinee, nil case, head name, tail name, cons case. -/
   | listMatch : Expression → Expression → String → String → Expression → Expression
   /-- `tuple(e1, e2, ...)`.  The type is whatever the elements have; `tupleNew []` is the value of

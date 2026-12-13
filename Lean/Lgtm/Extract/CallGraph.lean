@@ -20,10 +20,10 @@ where
   | .varRef x => if !locals.contains x && globals.contains x then [x] else []
   | .lam ps b => go (ps.map (·.1) ++ locals) b
   | .app f as => go locals f ++ as.flatMap (go locals)
-  | .boolLit _ | .intLit _ | .stringLit _ | .optionNone _ | .lnil _ | .unreachable .. => []
+  | .boolLit _ | .intLit _ | .stringLit _ | .optionNone _ | .listNil _ | .unreachable .. => []
   | .ite c a b => go locals c ++ go locals a ++ go locals b
   | .boolAnd a b | .boolOr a b | .equals a b | .lt a b | .le a b | .plus a b | .minus a b |
-    .lcons a b => go locals a ++ go locals b
+    .listCons a b => go locals a ++ go locals b
   | .boolNot a | .optionSome a | .exceptOk _ a | .exceptError _ a | .structGet a _ | .tupleGet a _ =>
     go locals a
   | .let_ y v b => go locals v ++ go (y :: locals) b

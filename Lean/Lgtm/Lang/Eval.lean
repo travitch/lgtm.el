@@ -121,7 +121,7 @@ alternative order are irrelevant.  The bound names' types come from the declarat
     Eval td env e₁ (.int n₁) →
       Eval td env e₂ (.int n₂) → Eval td env (.minus e₁ e₂) (.int (n₁ - n₂))
   | EStringLit (s : String) : Eval td env (.stringLit s) (.string s)
-  /-- [tag:eval_drops_annotations] Type annotations (here, and on `lnil`, `exceptOk`, `exceptError`)
+  /-- [tag:eval_drops_annotations] Type annotations (here, and on `listNil`, `exceptOk`, `exceptError`)
 are only for `Expression.infer`; values carry no type [ref:values_carry_no_types]. -/
   | ENone (ty : Ty) : Eval td env (.optionNone ty) (.option none)
   | ESome (e : Expression) : Eval td env e v → Eval td env (.optionSome e) (.option (some v))
@@ -153,10 +153,10 @@ are only for `Expression.infer`; values carry no type [ref:values_carry_no_types
     Eval td env scrut (.except (.ok w)) →
       Eval td ⟨(y, w) :: env.bindings, env.globals⟩ obody v →
       Eval td env (.exceptMatch scrut x ebody y obody) v
-  | ENil (ty : Ty) : Eval td env (.lnil ty) (.list [])
+  | ENil (ty : Ty) : Eval td env (.listNil ty) (.list [])
   |
   ECons (e₁ : Expression) (e₂ : Expression) :
-    Eval td env e₁ v → Eval td env e₂ (.list vs) → Eval td env (.lcons e₁ e₂) (.list (v :: vs))
+    Eval td env e₁ v → Eval td env e₂ (.list vs) → Eval td env (.listCons e₁ e₂) (.list (v :: vs))
   /-- The head is bound in front of the tail, so `hd = tl` reads as the head
 [ref:eval_binders_shadow]. -/
   |
@@ -332,7 +332,7 @@ subexpression's or the environment's value through.  A primitive's shape is its 
   | .stringLit _ => some .string
   | .optionNone _ | .optionSome _ => some .option
   | .exceptOk .. | .exceptError .. => some .except
-  | .lnil _ | .lcons .. => some .list
+  | .listNil _ | .listCons .. => some .list
   | .tupleNew _ => some .tuple
   | .structNew .. | .structUpdate .. => some .struct
   | .indNew .. => some .ind
@@ -394,7 +394,7 @@ public theorem Eval.hasType {td : TypeDecls} {env : Env} {ctx : Context} {e : Ex
       · simp [FuncDecl.ty]
   | ECons e₁ e₂ h₁ h₂ ih₁
     ih₂ =>
-    obtain ⟨t', ht₁, ht₂, rfl⟩ := Expression.infer_lcons_eq_some.mp ht
+    obtain ⟨t', ht₁, ht₂, rfl⟩ := Expression.infer_listCons_eq_some.mp ht
     have hv := ih₁ henv ht₁
     cases ih₂ henv ht₂ with
     | list hall => exact .list (by grind)
