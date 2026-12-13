@@ -5,12 +5,10 @@ meta import Lgtm.Lang.Syntax
 
 /-! # Tests for the surface syntax
 
-What `[lgtm_ty| ...]`, `[lgtm| ...]`, `@[lgtm] def`, `@[lgtm] structure`, and `@[lgtm] inductive`
-elaborate to: each form against the constructors it describes, the precedences that decide how a
-term without parentheses is read, and the declarations the commands build — checked, where it is the
-point, with `FuncDecl.check`. -/
+Each form against the `Ty`/`Expression` it elaborates to, precedence, the declarations the commands
+build, and the errors they report. -/
 
--- Types elaborate to the constructors they describe, `fn` taking all its parameters at once.
+-- Types.
 example : [lgtm_ty| int] = Ty.int :=
   rfl
 
@@ -66,15 +64,14 @@ example : [lgtm| true] = Expression.boolLit true :=
 example : [lgtm| false] = Expression.boolLit false :=
   rfl
 
--- `true` and `false` are keywords, so neither is a variable name inside a DSL term.  Outside one
--- they are Lean's own `true` and `false`, which declaring them with `&` is what preserves.
+-- Keywords inside the DSL, ordinary identifiers outside [ref:lgtm_dsl_keywords].
 example : [lgtm| var"true"] = Expression.varRef "true" :=
   rfl
 
 example : (true : Bool) = Bool.true :=
   rfl
 
--- A `bool` literal is an ordinary operand: it goes in a list, in a call, and in a conditional.
+-- `bool` literals as operands.
 example :
     [lgtm| [true, false : bool]] =
       Expression.lcons (.boolLit true) (.lcons (.boolLit false) (.lnil .bool)) :=
@@ -92,7 +89,7 @@ example : [lgtm| let b := true; b] = Expression.let_ "b" (.boolLit true) (.varRe
 example : [lgtm| fun(b : bool) => true] = Expression.lam [("b", .bool)] (.boolLit true) :=
   rfl
 
--- Arithmetic is left-associative, and parentheses group as written.
+-- Arithmetic is left-associative.
 example : [lgtm| x + 1] = Expression.plus (.varRef "x") (.intLit 1) :=
   rfl
 
@@ -102,8 +99,7 @@ example : [lgtm| x + y - 1] = Expression.minus (.plus (.varRef "x") (.varRef "y"
 example : [lgtm| x + (y - 1)] = Expression.plus (.varRef "x") (.minus (.varRef "y") (.intLit 1)) :=
   rfl
 
--- The `int` operations are calls of names of their own, `Comparable.min(a, b)` and
--- `Comparable.max(a, b)`, so a comma is what ends an operand and either nests without parentheses.
+-- `Comparable.min`/`max` are builtin calls [ref:lgtm_builtin_call_names].
 example : [lgtm| Comparable.min(x, y)] = Expression.prim (.builtin .intMin) []
     [.varRef "x", .varRef "y"] :=
   rfl
@@ -129,8 +125,7 @@ example :
           [.varRef "x", .prim (.builtin .intMax) [] [(.varRef "y"), (.varRef "z")]] :=
   rfl
 
--- Binding as tightly as a call is what puts the arithmetic outside rather than in an operand, and
--- an operand reaching past a `+` needs no parentheses of its own.
+-- They bind like a call.
 example :
     [lgtm| Comparable.min(x, y) + 1] =
       Expression.plus (.prim (.builtin .intMin) [] [.varRef "x", .varRef "y"]) (.intLit 1) :=
@@ -147,7 +142,7 @@ example :
           [.varRef "x", .varRef "y"]) (.prim (.builtin .intMax) [] [.varRef "x", .varRef "y"]) :=
   rfl
 
--- Neither name is a keyword, so `var` reaches a variable of either and is not needed to.
+-- `min` and `max` are ordinary variable names.
 example : [lgtm| var"min"] = Expression.varRef "min" :=
   rfl
 
@@ -160,9 +155,7 @@ example : [lgtm| min] = Expression.varRef "min" :=
 example : [lgtm| max + 1] = Expression.plus (.varRef "max") (.intLit 1) :=
   rfl
 
--- What they cost is a call of a name of their own.  The name on its own is a dotted
--- identifier like any other — a field read, since nothing declares `Comparable.min` — and `var` is
--- what reaches a declaration that has taken the name.
+-- Uncalled, the name is a field read; `var` calls a declaration of that name.
 example : [lgtm| Comparable.min] = Expression.structGet (.varRef "Comparable") "min" :=
   rfl
 
@@ -170,8 +163,7 @@ example : [lgtm| var"Comparable.min"(a, b)] =
     Expression.app (.varRef "Comparable.min") [.varRef "a", .varRef "b"] :=
   rfl
 
--- How many operands each takes is the elaborator's business rather than the parser's, as it is for
--- the list's and the hashmap's operations.
+-- Builtin arity is checked by the elaborator.
 /-- error: 'Comparable.min' takes 2 argument(s), but 1 are given here -/
 #guard_msgs (error) in
 @[lgtm] def chkMinArity(x : int) : int :=
@@ -190,14 +182,14 @@ example : [lgtm| var"Comparable.min"(a, b)] =
 
 #guard !(({ clampTo with resultType := [lgtm_ty| string] } : FuncDecl).check {} []).isOk
 
--- `::` binds looser than `+`, so the arithmetic happens to the element rather than the list.
+-- `::` binds looser than `+`.
 example : [lgtm| x :: xs] = Expression.lcons (.varRef "x") (.varRef "xs") :=
   rfl
 
 example : [lgtm| x + 1 :: xs] = Expression.lcons (.plus (.varRef "x") (.intLit 1)) (.varRef "xs") :=
   rfl
 
--- `==` is looser than both, so each of its operands is as much as can be read before it.
+-- `==` binds looser than both.
 example : [lgtm| x == y] = Expression.equals (.varRef "x") (.varRef "y") :=
   rfl
 
@@ -224,8 +216,7 @@ example :
       Expression.equals (.structGet (.varRef "p") "x") (.structGet (.varRef "q") "x") :=
   rfl
 
--- Parentheses are what chain comparisons, since `==` is non-associative; and a comparison is an
--- operand anywhere a `bool` is one.
+-- `==` is non-associative; comparisons are `bool` operands.
 example :
     [lgtm| (x == y) == b] = Expression.equals (.equals (.varRef "x") (.varRef "y")) (.varRef "b") :=
   rfl
@@ -254,7 +245,7 @@ example :
         (.lcons (.boolLit true) (.lnil .bool)) :=
   rfl
 
--- `<` and `<=` sit at `==`'s level, so each reads as much on either side as a `==` would.
+-- `<` and `<=` are at `==`'s level.
 example : [lgtm| x < y] = Expression.lt (.varRef "x") (.varRef "y") :=
   rfl
 
@@ -285,12 +276,10 @@ example :
     [lgtm| x :: xs <= ys] = Expression.le (.lcons (.varRef "x") (.varRef "xs")) (.varRef "ys") :=
   rfl
 
--- `<=` is one token: the two characters are read together, so this is an ordering and not a
--- comparison against something starting with `=`.
+-- `<=` is one token.
 example : [lgtm| x <= y] ≠ Expression.lt (.varRef "x") (.varRef "y") := by simp
 
--- None of the comparisons associates, so parentheses are what nests one in another — and a
--- comparison is an operand anywhere a `bool` is one.
+-- Comparisons are non-associative; nesting needs parentheses.
 example :
     [lgtm| (x < y) == b] = Expression.equals (.lt (.varRef "x") (.varRef "y")) (.varRef "b") :=
   rfl
@@ -318,8 +307,7 @@ example :
 example : [lgtm| f(x < y)] = Expression.app (.varRef "f") [.lt (.varRef "x") (.varRef "y")] :=
   rfl
 
--- `&&` and `||` are looser than `==`, which is what lets a comparison be an operand of either
--- without parentheses, and `||` is the looser of the two.
+-- `&&` and `||` bind looser than `==`, and `||` looser than `&&`.
 example : [lgtm| b && c] = Expression.boolAnd (.varRef "b") (.varRef "c") :=
   rfl
 
@@ -363,7 +351,7 @@ example :
       Expression.boolAnd (.boolOr (.varRef "a") (.varRef "b")) (.varRef "c") :=
   rfl
 
--- Both are left-associative, unlike `==`, which takes parentheses to chain at all.
+-- Both are left-associative.
 example :
     [lgtm| a && b && c] = Expression.boolAnd (.boolAnd (.varRef "a") (.varRef "b")) (.varRef "c") :=
   rfl
@@ -377,8 +365,7 @@ example :
       Expression.boolAnd (.varRef "a") (.boolAnd (.varRef "b") (.varRef "c")) :=
   rfl
 
--- What they produce is a `bool` like any other, so every form that reads one reads these: a
--- condition, an operand of another one, a call's argument, a list of them.
+-- As operands.
 example :
     [lgtm| if b && c then (1) else (2)] =
       Expression.ite (.boolAnd (.varRef "b") (.varRef "c")) (.intLit 1) (.intLit 2) :=
@@ -403,8 +390,7 @@ example :
         (.lcons (.boolLit true) (.lnil .bool)) :=
   rfl
 
--- `not` is a prefix keyword at `max` rather than an operator, so it reads one operand and no more:
--- it binds tighter than every form that could be its operand without parentheses.
+-- `not` binds like application.
 example : [lgtm| not b] = Expression.boolNot (.varRef "b") :=
   rfl
 
@@ -419,7 +405,7 @@ example :
 example : [lgtm| not x == y] = Expression.equals (.boolNot (.varRef "x")) (.varRef "y") :=
   rfl
 
--- Its operand is at `max` too, so a call, a field read or another `not` needs no parentheses.
+-- Its operand is at `max`.
 example : [lgtm| not f(x)] = Expression.boolNot (.app (.varRef "f") [.varRef "x"]) :=
   rfl
 
@@ -429,7 +415,7 @@ example : [lgtm| not p.flag] = Expression.boolNot (.structGet (.varRef "p") "fla
 example : [lgtm| not not b] = Expression.boolNot (.boolNot (.varRef "b")) :=
   rfl
 
--- And what it produces is a `bool` like any other, so every form that reads one reads it.
+-- As an operand.
 example :
     [lgtm| if not b then (1) else (2)] =
       Expression.ite (.boolNot (.varRef "b")) (.intLit 1) (.intLit 2) :=
@@ -441,11 +427,11 @@ example :
           [.varRef "bs", .lam [("b", .bool)] (.boolNot (.varRef "b"))] :=
   rfl
 
--- `not` is a keyword, so `var` is what reaches a variable of that name.
+-- `var` escapes the keyword.
 example : [lgtm| var "not"] = Expression.varRef "not" :=
   rfl
 
--- A list literal is right-nested `lcons` onto the `lnil` its annotation gives.
+-- List literals.
 example : [lgtm| [ : int]] = Expression.lnil .int :=
   rfl
 
@@ -457,10 +443,7 @@ example :
       Expression.lcons (.stringLit "!") (.lcons (.varRef "s") (.lnil .string)) :=
   rfl
 
--- A `match` on a list is the two cases it has, which is a `listMatch` rather than an `indMatch`: the
--- empty case computes with nothing and the other binds the head and the tail the list was built
--- from.  The alternatives are written with the tokens a list is written with, which is what tells
--- this reading of a `match` from the others.
+-- `[]`/`::` alternatives make a `listMatch`.
 example :
     [lgtm| match xs with | [] => 0 | hd :: tl => hd] =
       Expression.listMatch (.varRef "xs") (.intLit 0) "hd" "tl" (.varRef "hd") :=
@@ -484,8 +467,7 @@ example :
         (.varRef "hd") :=
   rfl
 
--- An alternative's expression extends as far right as it can here too, so a match nested in one
--- needs no parentheses and one used as an operand does.
+-- Alternatives extend as far right as possible.
 example :
     [lgtm| match xs with | [] => 0 | hd :: tl => match tl with | [] => 1 | a :: b => a] =
       Expression.listMatch (.varRef "xs") (.intLit 0) "hd" "tl"
@@ -498,15 +480,13 @@ example :
         (.intLit 1) :=
   rfl
 
--- A match on what a list form produced is a match like any other, since those produce lists.
 example :
     [lgtm| match List.reverse(xs) with | [] => 0 | hd :: tl => hd] =
       Expression.listMatch (.prim (.builtin .listReverse) []
           [.varRef "xs"]) (.intLit 0) "hd" "tl" (.varRef "hd") :=
   rfl
 
--- The alternatives of the other readings mention neither `[]` nor `::`, so a `match` on an
--- inductive type or on an option is not a `listMatch`.
+-- Other alternatives are not a `listMatch`.
 example :
     [lgtm| match c with | Red => 0 | Rgb(r, g, b) => r] =
       Expression.indMatch (.varRef "c")
@@ -518,16 +498,13 @@ example :
       Expression.optionMatch (.varRef "o") (.intLit 0) "x" (.varRef "x") :=
   rfl
 
-/-- The head of `xs`, and `d` when it has none: the two cases a list has and the match between them,
-which is what a declaration reading one element off a list looks like. -/
+/-- The head of `xs`, or `d` if empty. -/
 @[lgtm] def headOr as"head-or"(xs : list int)(d : int) : int :=
   match xs with | [] => d | hd :: tl => hd
 
--- A list needs no declaration to be well formed, so this checks against no `TypeDecls` at all.
 #guard (headOr.check {} []).isOk
 
--- The two cases have to share a type, and the names bound stand at the element type and at the
--- list's own — so `hd` is an `int` and `tl` a `list int` because the parameter is a `list int`.
+-- Branches share a type; `hd : int`, `tl : list int`.
 #guard
   !(({ headOr with body := [lgtm| match xs with | [] => d | hd :: tl => "a"] } : FuncDecl).check {}
         []).isOk
@@ -543,14 +520,12 @@ which is what a declaration reading one element off a list looks like. -/
           FuncDecl).check
       {} []).isOk
 
--- And the scrutinee has to be a list: an option is not one, however much the match looks like it
--- could take one apart.
+-- The scrutinee must be a list.
 #guard
   !(({ headOr with parameters := [("xs", [lgtm_ty| option int]), ("d", .int)] } : FuncDecl).check {}
         []).isOk
 
--- Both alternatives are required and in the order `listMatch` holds them, since there is nothing
--- else a `match` written with these alternatives could have meant.
+-- [ref:lgtm_two_case_match]
 /-- error: a match on a list takes `[]` first and `::` second -/
 #guard_msgs (error) in
 #check [lgtm| match xs with | hd :: tl => hd | [] => 0]
@@ -567,14 +542,13 @@ which is what a declaration reading one element off a list looks like. -/
 #guard_msgs (error) in
 #check [lgtm| match xs with | [] => 0 | [] => 1]
 
--- The names are in scope in the case that binds them and nowhere else, the way `some(x)`'s is.
+-- Bound names are scoped to their alternative.
 /-- error: no variable named 'hd' is in scope -/
 #guard_msgs (error) in
 @[lgtm] def headOfEmpty as"head-of-empty"(xs : list int) : int :=
   match xs with | [] => hd | hd :: tl => hd
 
--- `List.reverse` is written as a call and is a primitive rather than a call of anything: nothing
--- binds the name, and what it builds is a `prim` of the builtin of that name.
+-- Builtin calls elaborate to `prim` [ref:lgtm_builtin_call_names].
 example : [lgtm| List.reverse(xs)] = Expression.prim (.builtin .listReverse) [] [.varRef "xs"] :=
   rfl
 
@@ -586,7 +560,6 @@ example : [lgtm| List.reverse(List.reverse(xs))] = Expression.prim (.builtin .li
     [.prim (.builtin .listReverse) [] [.varRef "xs"]] :=
   rfl
 
--- `List.length` is written the way `List.reverse` is, over the one operand it takes.
 example : [lgtm| List.length(xs)] = Expression.prim (.builtin .listLength) [] [.varRef "xs"] :=
   rfl
 
@@ -604,7 +577,6 @@ example : [lgtm| List.length(List.reverse(xs))] = Expression.prim (.builtin .lis
     [.prim (.builtin .listReverse) [] [.varRef "xs"]] :=
   rfl
 
--- Binding tighter than `+` and `==` is what makes an `int` out of a length usable in place.
 example : [lgtm| List.length(xs) + 1] = Expression.plus (.prim (.builtin .listLength) []
     [.varRef "xs"]) (.intLit 1) :=
   rfl
@@ -615,7 +587,6 @@ example :
           [.varRef "xs"]) (.prim (.builtin .listLength) [] [.varRef "ys"]) :=
   rfl
 
--- `String.length` is written the way `List.length` is.
 example : [lgtm| String.length(s)] = Expression.prim (.builtin .stringLength) [] [.varRef "s"] :=
   rfl
 
@@ -627,7 +598,6 @@ example : [lgtm| String.length(s) + 1] = Expression.plus (.prim (.builtin .strin
     [.varRef "s"]) (.intLit 1) :=
   rfl
 
--- `FilePath.fileName` likewise.
 example : [lgtm| FilePath.fileName(s)] = Expression.prim (.builtin .filePathFileName) []
     [.varRef "s"] :=
   rfl
@@ -637,12 +607,11 @@ example :
         [.stringLit "a/b"] :=
   rfl
 
--- `length` is no keyword, so the name is an ordinary variable, which `var` reaches as it reaches
--- any other.
+-- `length` is an ordinary name.
 example : [lgtm| var"length"] = Expression.varRef "length" :=
   rfl
 
--- Application takes all its arguments at once, and nests to the left.
+-- Application is uncurried.
 example : [lgtm| f(x)] = Expression.app (.varRef "f") [.varRef "x"] :=
   rfl
 
@@ -655,7 +624,6 @@ example : [lgtm| f()] = Expression.app (.varRef "f") [] :=
 example : [lgtm| f(1)(2)] = Expression.app (.app (.varRef "f") [.intLit 1]) [.intLit 2] :=
   rfl
 
--- A `lam`'s parameters are IR names paired with their annotations.
 example : [lgtm| fun(x : int) => x] = Expression.lam [("x", .int)] (.varRef "x") :=
   rfl
 
@@ -667,13 +635,12 @@ example :
 example : [lgtm| fun => 1] = Expression.lam [] (.intLit 1) :=
   rfl
 
--- A lambda's body extends as far right as it can, so the `+` is inside it.
+-- Lambda bodies extend as far right as possible.
 example :
     [lgtm| fun(x : int) => x + 1] =
       Expression.lam [("x", .int)] (.plus (.varRef "x") (.intLit 1)) :=
   rfl
 
--- A `let` names the expression it binds, which carries no annotation.
 example : [lgtm| let x := 1; x] = Expression.let_ "x" (.intLit 1) (.varRef "x") :=
   rfl
 
@@ -682,8 +649,7 @@ example :
       Expression.let_ "x" (.plus (.varRef "y") (.intLit 1)) (.plus (.varRef "x") (.varRef "x")) :=
   rfl
 
--- The body extends as far right as it can, so `let`s chain without parentheses and a `let` inside a
--- lambda swallows the rest of the body.
+-- `let` bodies extend as far right as possible.
 example :
     [lgtm| let x := 1; let y := 2; x + y] =
       Expression.let_ "x" (.intLit 1) (.let_ "y" (.intLit 2) (.plus (.varRef "x") (.varRef "y"))) :=
@@ -695,8 +661,7 @@ example :
         (.let_ "m" (.plus (.varRef "n") (.intLit 1)) (.plus (.varRef "m") (.varRef "m"))) :=
   rfl
 
--- The bound expression stops at `;`, so a `fun` or a call on the right of the `:=` needs no
--- parentheses either.
+-- The bound expression ends at `;`.
 example :
     [lgtm| let f := fun(x : int) => x; f(1)] =
       Expression.let_ "f" (.lam [("x", .int)] (.varRef "x")) (.app (.varRef "f") [.intLit 1]) :=
@@ -708,13 +673,11 @@ example :
           [.varRef "ys"]) (.lcons (.varRef "x") (.varRef "xs")) :=
   rfl
 
--- Parenthesizing the body is what puts something after the `let` rather than inside it.
 example :
     [lgtm| (let x := 1; x) + 2] =
       Expression.plus (.let_ "x" (.intLit 1) (.varRef "x")) (.intLit 2) :=
   rfl
 
--- A conditional is its condition and its two braced branches.
 example : [lgtm| if b then (1) else (2)] = Expression.ite (.varRef "b") (.intLit 1) (.intLit 2) :=
   rfl
 
@@ -733,8 +696,7 @@ example :
         (.minus (.varRef "x") (.intLit 1)) :=
   rfl
 
--- The braces end the branches, so a conditional is an ordinary operand: the `+ 1` below applies to
--- the whole of it rather than to its second branch, and neither branch needs parentheses.
+-- The mandatory branch parentheses make `if` an atom.
 example :
     [lgtm| if b then (1) else (2) + 1] =
       Expression.plus (.ite (.varRef "b") (.intLit 1) (.intLit 2)) (.intLit 1) :=
@@ -751,7 +713,6 @@ example :
       Expression.app (.varRef "f") [.ite (.varRef "b") (.intLit 1) (.intLit 2)] :=
   rfl
 
--- And conditionals nest, in the branches and in the condition alike.
 example :
     [lgtm| if b then (if c then (1) else (2)) else (3)] =
       Expression.ite (.varRef "b") (.ite (.varRef "c") (.intLit 1) (.intLit 2)) (.intLit 3) :=
@@ -762,14 +723,13 @@ example :
       Expression.ite (.ite (.varRef "b") (.varRef "c") (.varRef "d")) (.intLit 1) (.intLit 2) :=
   rfl
 
--- Identifiers are IR names, never Lean ones: `n` below is a `varRef`, not this Lean `n`.
+-- Identifiers are IR names, never Lean ones.
 private def n : Expression :=
   .intLit 99
 
 example : [lgtm| n] = Expression.varRef "n" :=
   rfl
 
--- Splicing is how a Lean term gets in.
 example : [lgtm| ~(n) + 1] = Expression.plus (.intLit 99) (.intLit 1) :=
   rfl
 
@@ -779,8 +739,6 @@ example : [lgtm_ty| list~(Ty.int)] = Ty.list .int :=
 /-- Add `x` to one less than `y`. -/
 @[lgtm] def addPred as"add-pred"(x : int)(y : int) : int := x + (y - 1)
 
--- The command builds the `FuncDecl` field by field: the doc comment, the `as` name, the parameters
--- in order, the body, and the result type.
 example :
     addPred =
       { docstring := "Add `x` to one less than `y`."
@@ -790,7 +748,6 @@ example :
         resultType := .int } :=
   rfl
 
--- And what it builds type checks, which is the point of writing it this way.
 #guard (addPred.check {} []).isOk
 
 /-- Put `s` after an exclamation mark. -/
@@ -816,9 +773,7 @@ example : bang.name = "bang" :=
 
 #guard (revCons.check {} []).isOk
 
-/-- Every element of `xs` with one added to it.  The function takes one parameter, at the list's
-element type, which is what a mapping over a list holds it to where a hashmap's mapping takes
-two. -/
+/-- Every element of `xs` plus one. -/
 @[lgtm] def bumpAll as "bump-all" (xs : list int) : list int :=
   List.map(xs, fun (x : int) => x + 1)
 
@@ -829,8 +784,7 @@ example :
       (.plus (.varRef "x") (.intLit 1))] :=
   rfl
 
--- The element type is the one thing a mapping over a list does not carry through, so what the
--- function returns is what the result is a list of and the declaration has to say so.
+-- The result element type is the function's return type.
 #guard (({ bumpAll with
   body := [lgtm| List.map(xs, fun (x : int) => "a")]
   resultType := [lgtm_ty| list string] } : FuncDecl).check {} []).isOk
@@ -838,30 +792,25 @@ example :
 #guard
   !(({ bumpAll with body := [lgtm| List.map(xs, fun (x : int) => "a")] } : FuncDecl).check {} []).isOk
 
--- The function is held to the element type, and to taking one parameter: a two-parameter function is
--- a hashmap's mapping's, and no mapping over a list accepts one.
+-- The function must take exactly one parameter, of the element type.
 #guard
   !(({ bumpAll with body := [lgtm| List.map(xs, fun (x : string) => 1)] } : FuncDecl).check {} []).isOk
 
 #guard !(({ bumpAll with body := [lgtm| List.map(xs, fun (x : int) (y : int) => 1)] }
   : FuncDecl).check {} []).isOk
 
--- An operand that is not a list is turned down rather than read as something else: the name says
--- which mapping it is, so there is nothing left for a type to decide.  The message is the type
--- checker's, from the primitive's scheme.
+-- Operand type errors come from the type checker, via the builtin's scheme.
 /-- error: operand 1 of `List.map` has type int where list 'a was expected -/
 #guard_msgs (error) in
 @[lgtm] def chkMapInt(n : int) : list int :=
   List.map(n, fun (x : int) => x)
 
--- And a mapping over a list written as a hashmap's is turned down by the other message.
 /-- error: operand 1 of `Map.map` has type list int where hashmap 'a 'b was expected -/
 #guard_msgs (error) in
 @[lgtm] def chkHashmapMapList(xs : list int) : list int :=
   Map.map(xs, fun (x : int) => x)
 
--- The operations take the operands they take, and the count is this pass's business: the parser reads a
--- call and a call takes any number of them.
+-- Builtin arity is checked by the elaborator.
 /-- error: 'List.map' takes 2 argument(s), but 1 are given here -/
 #guard_msgs (error) in
 @[lgtm] def chkMapArity(xs : list int) : list int :=
@@ -882,9 +831,7 @@ example :
 @[lgtm] def chkFileNameArity(s : string) : option string :=
   FilePath.fileName(s, s)
 
-/-- Whether `xs` is empty or is `ys`: the shortest declaration the two boolean operators are in,
-and the one place their being looser than `==` is what keeps a comparison on either side
-unparenthesized. -/
+/-- Whether `xs` is empty or is `ys`. -/
 @[lgtm] def emptyOrEqual as"empty-or-equal"(xs : list int)(ys : list int) : bool :=
   List.length(xs) == 0 || xs == ys
 
@@ -893,8 +840,7 @@ unparenthesized. -/
 #guard
   (({ emptyOrEqual with body := [lgtm| List.length(xs) == 0 && xs == ys] } : FuncDecl).check {} []).isOk
 
--- Both operands have to be `bool`s, and what comes out is one whatever they were about: there is no
--- truthiness to read an `int` as, the same way a conditional's condition has none.
+-- No truthiness: operands must be `bool`.
 #guard !(({ emptyOrEqual with body := [lgtm| List.length(xs) || xs == ys] } : FuncDecl).check {} []).isOk
 
 #guard !(({ emptyOrEqual with body := [lgtm| xs == ys && List.length(xs)] } : FuncDecl).check {} []).isOk
@@ -911,13 +857,10 @@ unparenthesized. -/
 
 #guard (pick.check {} []).isOk
 
--- A `bool` is a type like any other, so a declaration can return one and a list can hold them, and
--- a literal is where one comes from when no parameter has one.
 @[lgtm] def firstOf as"first-of"(b : bool)(bs : list bool) : list bool := b :: bs
 
 #guard (firstOf.check {} []).isOk
 
-/-- The two literals, which is the shortest declaration that returns a `bool`. -/
 @[lgtm] def yes : bool := true
 
 #guard (yes.check {} []).isOk
@@ -926,8 +869,6 @@ unparenthesized. -/
 
 #guard !(({ yes with resultType := [lgtm_ty| int] } : FuncDecl).check {} []).isOk
 
--- So a `bool` need not be passed in: a conditional can be written with its condition spelled
--- out, and a list of them needs no parameter either.
 @[lgtm] def flags : list bool := [true, false, true : bool]
 
 #guard (flags.check {} []).isOk
@@ -938,14 +879,12 @@ unparenthesized. -/
 
 #guard !(({ pickFirst with body := [lgtm| if 1 then (x) else (y)] } : FuncDecl).check {} []).isOk
 
-/-- Whether `x` and `y` are the same, which is the other way a declaration returns a `bool`. -/
+/-- Whether `x` and `y` are equal. -/
 @[lgtm] def same(x : int)(y : int) : bool := x == y
 
 #guard (same.check {} []).isOk
 
--- The operands have to share a type, the result is a `bool` and not the type compared, and a
--- function is the one thing there is no comparing: a parameter of function type cannot be an operand
--- and neither can a list of them.
+-- Operands share a type; functions (and lists of them) are not comparable [ref:comparable_types].
 #guard !(({ same with body := [lgtm| x == "a"] } : FuncDecl).check {} []).isOk
 
 #guard !(({ same with resultType := [lgtm_ty| int] } : FuncDecl).check {} []).isOk
@@ -953,12 +892,10 @@ unparenthesized. -/
 private def fnTy : Ty :=
   [lgtm_ty| (int) -> int]
 
-/-- `same` comparing two functions, which is the one thing a comparison cannot reach the bottom of. -/
 private def sameFns : FuncDecl :=
   { same with
     parameters := [("g", fnTy), ("h", fnTy)], body := [lgtm| g == h] }
 
-/-- And comparing two lists of them, which is no more comparable than its elements are. -/
 private def sameFnLists : FuncDecl :=
   { sameFns with parameters := [("g", .list fnTy), ("h", .list fnTy)] }
 
@@ -966,7 +903,7 @@ private def sameFnLists : FuncDecl :=
 
 #guard !(sameFnLists.check {} []).isOk
 
--- Every other type is comparable, declared ones included, and a comparison goes where a `bool` goes.
+-- Other types are comparable.
 #guard
   (({ same with parameters := [("x", [lgtm_ty| list string]), ("y", [lgtm_ty| list string])] } :
           FuncDecl).check
@@ -978,14 +915,11 @@ private def sameFnLists : FuncDecl :=
 
 #guard (({ pick with body := [lgtm| if x == y then (x) else (y)] } : FuncDecl).check {} []).isOk
 
--- A declaration with no parameters is fine, and so is one that returns a function.
 @[lgtm] def three : int := 3
 
 #guard (three.check {} []).isOk
 
--- A declaration is called by its IR name, and a dotted one is the whole name rather than a field
--- read: `Nested.one` is the declaration below, which is how one declaration calls another.  A
--- nullary one still takes the parentheses — `Ty.fn [] .int` is not `Ty.int`.
+-- A declared dotted name is one IR name [ref:lgtm_dotted_ident].  Nullary calls still need `()`.
 @[lgtm] def Nested.one : int := 1
 
 example : [lgtm| Nested.one] = Expression.varRef "Nested.one" :=
@@ -1002,15 +936,14 @@ example : [lgtm| Nested.one()] = Expression.app (.varRef "Nested.one") [] :=
   !(({ three with body := [lgtm| Nested.one] } : FuncDecl).check {}
         [("Nested.one", Nested.one)]).isOk
 
--- A dotted name no declaration has taken is a variable and one field read per component, and the
--- postfix `.` is what reads a field off a name that is taken.
+-- An undeclared dotted name is field reads; postfix `.` reads a field of a declared one.
 example : [lgtm| Nested.two] = Expression.structGet (.varRef "Nested") "two" :=
   rfl
 
 example : [lgtm| (var"Nested.one").x] = Expression.structGet (.varRef "Nested.one") "x" :=
   rfl
 
--- `@[lgtm] private def` makes the Lean declaration private; the `FuncDecl` it builds is the same.
+-- `private` affects only the Lean declaration.
 /-- One more than `x`. -/
 @[lgtm] private def succ as"succ-one"(x : int) : int := x + 1
 
@@ -1022,8 +955,7 @@ example : succ.docstring = "One more than `x`." :=
 
 #guard (succ.check {} []).isOk
 
--- The DSL builds ill-typed programs as readily as well-typed ones; checking is what rejects
--- them.
+-- Fragments may be ill typed; `check` rejects them.
 #guard !(({ three with body := [lgtm| 1 + "a"] } : FuncDecl).check {} []).isOk
 
 #guard !(({ revCons with body := [lgtm| List.reverse(x)] } : FuncDecl).check {} []).isOk
@@ -1034,8 +966,6 @@ example : succ.docstring = "One more than `x`." :=
 
 /-! ### Structs -/
 
--- A struct type is written with its name, which is a type like any other: it nests under `list`,
--- appears in a function type, and can be spelled with a string when it is not a Lean identifier.
 example : [lgtm_ty| struct Point] = Ty.struct "Point" :=
   rfl
 
@@ -1048,7 +978,6 @@ example : [lgtm_ty| list struct Point] = Ty.list (.struct "Point") :=
 example : [lgtm_ty| (struct Point) -> struct Point] = Ty.fn [.struct "Point"] (.struct "Point") :=
   rfl
 
--- `new` gives each field an expression, in the order written.
 example :
     [lgtm| new Point{x = 1, y = 2}] =
       Expression.structNew "Point" [("x", .intLit 1), ("y", .intLit 2)] :=
@@ -1067,14 +996,13 @@ example :
           ("y", .lcons (.intLit 2) (.lnil .int))] :=
   rfl
 
--- A field read of a bare name is a dotted identifier, which is one `structGet` per component.
+-- Field reads: dotted identifier [ref:lgtm_dotted_ident] or postfix `.`.
 example : [lgtm| p.x] = Expression.structGet (.varRef "p") "x" :=
   rfl
 
 example : [lgtm| p.origin.x] = Expression.structGet (.structGet (.varRef "p") "origin") "x" :=
   rfl
 
--- A field read of anything else is the postfix `.`, and the two nest into each other.
 example : [lgtm| f(1).x] = Expression.structGet (.app (.varRef "f") [.intLit 1]) "x" :=
   rfl
 
@@ -1091,7 +1019,6 @@ example :
 example : [lgtm| (var"my-struct").x] = Expression.structGet (.varRef "my-struct") "x" :=
   rfl
 
--- A field read is tighter than arithmetic, and a struct is an ordinary operand everywhere else.
 example : [lgtm| p.x + 1] = Expression.plus (.structGet (.varRef "p") "x") (.intLit 1) :=
   rfl
 
@@ -1103,9 +1030,7 @@ example :
       Expression.app (.varRef "g") [.structGet (.varRef "p") "x", .structGet (.varRef "p") "y"] :=
   rfl
 
--- An update names only the fields it changes, in any order, and chains.  Each field is bound with
--- `:=`, which is what Lean's own `{ p with x := 1 }` writes, where a `new` binds its fields with
--- `=`.
+-- Updates name any subset of fields, in any order.
 example : [lgtm| {p with x := 1}] = Expression.structUpdate (.varRef "p") [("x", .intLit 1)] :=
   rfl
 
@@ -1136,11 +1061,9 @@ example :
   x : int
   y : int
 
--- The command builds the `StructDecl` field by field, in the order the fields are written.
 example : Point = { name := "Point", fields := [("x", .int), ("y", .int)] } :=
   rfl
 
--- With no `as`, the IR name is the Lean name; `as` overrides it, as it does for `@[lgtm] def`.
 @[lgtm] structure Renamed as"my-struct" where
   f : list int
 
@@ -1150,7 +1073,6 @@ example : Renamed.name = "my-struct" :=
 example : Renamed.fields = [("f", .list .int)] :=
   rfl
 
--- A struct may have no fields, and its fields may be of any type — another struct included.
 @[lgtm] structure Nothing where
 
 example : Nothing.fields = [] :=
@@ -1165,16 +1087,14 @@ example :
     Box.fields = [("label", .string), ("origin", .struct "Point"), ("step", .fn [.int] .int)] :=
   rfl
 
--- A field name may not be written twice: the second is one no read could reach, so the command
--- says so where the name is rather than leaving `Program.check` to turn the declaration down.
+-- [ref:struct_field_names_unique]
 /-- error: duplicate field `x`: a declaration names each field once -/
 #guard_msgs in
 @[lgtm] structure TwoXs where
   x : int
   x : string
 
--- Two structs may of course each have an `x`: a field name is scoped to the struct that declares
--- it, so the condition is on one declaration and never across them.
+-- Field names are per-struct.
 @[lgtm] private structure OtherX where
   x : string
 
@@ -1184,7 +1104,6 @@ example : OtherX.fields = [("x", .string)] :=
 /-- `fun (p : Point) => new Point { x = p.y, y = p.x }` -/
 @[lgtm] def swap(p : struct Point) : struct Point := new Point{x = p.y, y = p.x}
 
--- And what the two commands build together type checks, which is the point of writing it this way.
 #guard (swap.check { ss := Structs.ofDecls [Point] } []).isOk
 
 #guard !(swap.check {} []).isOk
@@ -1193,24 +1112,21 @@ example : OtherX.fields = [("x", .string)] :=
 
 #guard (shift.check { ss := Structs.ofDecls [Point] } []).isOk
 
-/-- Whether two points are the same point, which is field for field. -/
+/-- Whether two points are equal. -/
 @[lgtm] def samePoint as"same-point"(p : struct Point)(q : struct Point) : bool := p == q
 
 #guard (samePoint.check { ss := Structs.ofDecls [Point] } []).isOk
 
 #guard !(samePoint.check {} []).isOk
 
-/-- The same comparison on `Box`es, which carry a `step` of function type. -/
 private def sameBox : FuncDecl :=
   { samePoint with parameters := [("p", .struct "Box"), ("q", .struct "Box")] }
 
--- A struct is comparable when everything it carries is, so a `Box` is not — however ordinary its
--- other two fields are, and although every struct form other than `==` still works on one.
+-- `Box` has a function field, so is not comparable.
 #guard !(sameBox.check { ss := Structs.ofDecls [Point, Box] } []).isOk
 
 /-! ### Inductive types -/
 
--- An inductive type is written with its name, and is a type like any other.
 example : [lgtm_ty| inductive Color] = Ty.ind "Color" :=
   rfl
 
@@ -1223,8 +1139,6 @@ example : [lgtm_ty| list inductive Color] = Ty.list (.ind "Color") :=
 example : [lgtm_ty| (inductive Color) -> struct Point] = Ty.fn [.ind "Color"] (.struct "Point") :=
   rfl
 
--- `new Type.Ctor(...)` applies a constructor, with the parentheses written even when it takes
--- nothing, the way a call of no arguments is.
 example : [lgtm| new Color.Red()] = Expression.indNew "Color" "Red" [] :=
   rfl
 
@@ -1242,7 +1156,6 @@ example :
 example : [lgtm| new"my-type""my-ctor"(n)] = Expression.indNew "my-type" "my-ctor" [.varRef "n"] :=
   rfl
 
--- And it is an ordinary operand everywhere else, constructors nested inside it included.
 example :
     [lgtm| new Color.Red() :: cs] = Expression.lcons (.indNew "Color" "Red" []) (.varRef "cs") :=
   rfl
@@ -1252,8 +1165,6 @@ example :
       Expression.indNew "Tree" "Node" [.indNew "Tree" "Leaf" [], .indNew "Tree" "Leaf" []] :=
   rfl
 
--- A `match` is one alternative per constructor, each binding a name to everything that constructor
--- carries.
 example :
     [lgtm| match c with | Red => 0 | Rgb(r, g, b) => r] =
       Expression.indMatch (.varRef "c")
@@ -1265,8 +1176,7 @@ example :
       Expression.indMatch (.app (.varRef "f") [.intLit 1]) [("Circle", ["r"], .varRef "r")] :=
   rfl
 
--- An alternative's expression extends as far right as it can, so it stops only at the next `|`, and
--- a `match` inside one needs parentheses just as a `let` does.
+-- Alternatives extend to the next `|`.
 example :
     [lgtm| match c with | Red => 1 + 2 | Green => let x := 1; x + x] =
       Expression.indMatch (.varRef "c")
@@ -1279,8 +1189,7 @@ example :
       Expression.plus (.indMatch (.varRef "c") [("Red", [], .intLit 1)]) (.intLit 2) :=
   rfl
 
--- The parser is not the exhaustiveness check: a match with no alternatives at all is written the
--- same way as any other, and it is the type checker that has nothing to say for it.
+-- Exhaustiveness is the type checker's job.
 example : [lgtm| match c with] = Expression.indMatch (.varRef "c") [] :=
   rfl
 
@@ -1290,8 +1199,6 @@ example : [lgtm| match c with] = Expression.indMatch (.varRef "c") [] :=
   | Green
   | Blue
 
--- The command builds the `InductiveDecl` constructor by constructor, in the order they are written,
--- with an empty list of data types for the ones that carry nothing.
 example : Color = { name := "Color", constructors := [("Red", []), ("Green", []), ("Blue", [])] } :=
   rfl
 
@@ -1302,8 +1209,7 @@ example : Color = { name := "Color", constructors := [("Red", []), ("Green", [])
 example : Shape.constructors = [("Circle", [.int]), ("Rect", [.int, .int])] :=
   rfl
 
--- A constructor's data may be of any type, another inductive type and the type being declared
--- included: nothing about a constructor's types is resolved when it is declared.
+-- Constructor arguments may have any type, including the type being declared.
 @[lgtm] inductive Tree where
   | Leaf
   | Node(inductive Tree, inductive Tree)
@@ -1317,8 +1223,6 @@ example : Tree.constructors = [("Leaf", []), ("Node", [.ind "Tree", .ind "Tree"]
 example : Wrapped.constructors = [("C", [.list .int, .struct "Point", .fn [.int] .int])] :=
   rfl
 
--- With no `as`, the IR name is the Lean name; `as` overrides it, and a type may declare no
--- constructors at all — nothing can build a value of it, and nothing can take one apart.
 @[lgtm] inductive RenamedInd as"my-type" where
   | C
 
@@ -1330,8 +1234,7 @@ example : RenamedInd.name = "my-type" :=
 example : NoCtors.constructors = [] :=
   rfl
 
--- A constructor name may not be written twice, for the reason a field name may not: the second is
--- one nothing could build and no alternative of a match could be checked against.
+-- [ref:inductive_constructor_names_unique]
 /-- error: duplicate constructor `Red`: a declaration names each constructor once -/
 #guard_msgs in
 @[lgtm] inductive TwoReds where
@@ -1339,8 +1242,7 @@ example : NoCtors.constructors = [] :=
   | Green
   | Red(int)
 
--- Two types may each have a `Red` all the same: a constructor name is scoped to the type that
--- declares it, which is why `new` and `Value.ind` both name the type as well.
+-- Constructor names are per-type.
 @[lgtm] private inductive Hue where
   | Red
   | Green
@@ -1348,31 +1250,27 @@ example : NoCtors.constructors = [] :=
 example : Hue.constructors = [("Red", []), ("Green", [])] :=
   rfl
 
-/-- The perimeter of `s`, which is what a `match` is for: one answer per constructor, computed from
-what that constructor carries. -/
+/-- The perimeter of `s`. -/
 @[lgtm] def perimeter(s : inductive Shape) : int :=
   match s with | Circle(r) => r + r + r + r + r + r | Rect(w, h) => w + w + h + h
 
--- And what the two commands build together type checks, which is the point of writing it this way.
 #guard (perimeter.check { is := Inductives.ofDecls [Shape] } []).isOk
 
 #guard !(perimeter.check {} []).isOk
 
-/-- `Rect` with both sides `n`, which is the other half: a constructor applied to values. -/
+/-- `Rect` with both sides `n`. -/
 @[lgtm] def square(n : int) : inductive Shape := new Shape.Rect(n, n)
 
 #guard (square.check { is := Inductives.ofDecls [Shape] } []).isOk
 
-/-- Whether two trees are the same tree: the same constructors all the way down, carrying the same
-data.  A type being recursive is no obstacle to comparing two values of it — each value is finite —
-which is what makes this check. -/
+/-- Whether two trees are equal.  Recursive types are comparable. -/
 @[lgtm] def sameTree as"same-tree"(a : inductive Tree)(b : inductive Tree) : bool := a == b
 
 #guard (sameTree.check { is := Inductives.ofDecls [Tree] } []).isOk
 
 #guard !(sameTree.check {} []).isOk
 
-/-- The same comparison on `Wrapped`, whose one constructor carries a function among its data. -/
+/-- Not comparable: `Wrapped` carries a function. -/
 private def sameWrapped : FuncDecl :=
   { sameTree with parameters := [("a", .ind "Wrapped"), ("b", .ind "Wrapped")] }
 
@@ -1381,8 +1279,6 @@ private def sameWrapped : FuncDecl :=
 
 /-! ### Options -/
 
--- An option type holds another type, which it carries rather than names, so it nests both ways and
--- needs no declaration to be written.
 example : [lgtm_ty| option int] = Ty.option .int :=
   rfl
 
@@ -1404,7 +1300,7 @@ example : [lgtm_ty| option((int) -> int)] = Ty.option (.fn [.int] .int) :=
 example : [lgtm_ty| (option int) -> option string] = Ty.fn [.option .int] (.option .string) :=
   rfl
 
--- The option holding a value takes no annotation, and the empty one takes the type it is empty at.
+-- [ref:lgtm_type_annotations]
 example : [lgtm| some(1)] = Expression.optionSome (.intLit 1) :=
   rfl
 
@@ -1429,16 +1325,15 @@ example : [lgtm| none : ((int) -> int)] = Expression.optionNone (.fn [.int] .int
 example : [lgtm| some(none : int)] = Expression.optionSome (.optionNone .int) :=
   rfl
 
--- The bare form above is what the grammar accepts, but Lean has no bare `e : T` term, so DSL code
--- writes the parenthesized spelling instead; it is the existing `(e)` form, and elaborates the same.
+-- [tag:lgtm_parenthesized_ascription] DSL code writes `(none : T)` so the text looks like a Lean
+-- ascription; it is just the `(e)` form.
 example : [lgtm| (none : int)] = Expression.optionNone .int :=
   rfl
 
 example : [lgtm| (none : list (struct Point))] = Expression.optionNone (.list (.struct "Point")) :=
   rfl
 
--- `some` and `none` are keywords, so neither is a variable name inside a DSL term; outside one they
--- are Lean's own, which declaring them with `&` is what preserves.
+-- [ref:lgtm_dsl_keywords]
 example : [lgtm| var"some"] = Expression.varRef "some" :=
   rfl
 
@@ -1451,8 +1346,7 @@ example : (some 1 : Option Nat) = Option.some 1 :=
 example : (none : Option Nat) = Option.none :=
   rfl
 
--- Both are ordinary operands: the annotation stops at the type, so a `+` or a `==` after one
--- applies to the whole of it, and neither form needs parentheses to be an argument.
+-- As operands; the annotation ends at the type.
 example :
     [lgtm| some(1) == none : int] =
       Expression.equals (.optionSome (.intLit 1)) (.optionNone .int) :=
@@ -1478,8 +1372,7 @@ example :
 example : [lgtm| fun(o : option int) => o] = Expression.lam [("o", .option .int)] (.varRef "o") :=
   rfl
 
--- A list literal ends with an annotation of its own, so an empty option inside one is parenthesized
--- to say which `:` is which.
+-- Inside a list literal, parenthesize to disambiguate the `:`.
 example :
     [lgtm| [(none : int) : option int]] =
       Expression.lcons (.optionNone .int) (.lnil (.option .int)) :=
@@ -1491,8 +1384,7 @@ example :
         (.lcons (.optionNone .int) (.lnil (.option .int))) :=
   rfl
 
--- A `match` on an option is the two cases it has, which is an `optionMatch` rather than an
--- `indMatch`: the empty case computes with nothing and the other binds what the option held.
+-- `none`/`some` alternatives make an `optionMatch`.
 example :
     [lgtm| match o with | none => 0 | some(x) => x + 1] =
       Expression.optionMatch (.varRef "o") (.intLit 0) "x" (.plus (.varRef "x") (.intLit 1)) :=
@@ -1508,8 +1400,7 @@ example :
       Expression.optionMatch (.optionSome (.intLit 1)) (.intLit 0) "x" (.varRef "x") :=
   rfl
 
--- An alternative's expression extends as far right as it can here too, so a match nested in one
--- needs no parentheses and one nested in the scrutinee does.
+-- Alternatives extend as far right as possible.
 example :
     [lgtm| match o with | none => 0 | some(x) => match x with | none => 1 | some(y) => y] =
       Expression.optionMatch (.varRef "o") (.intLit 0) "x"
@@ -1521,31 +1412,27 @@ example :
       Expression.plus (.optionMatch (.varRef "o") (.intLit 0) "x" (.varRef "x")) (.intLit 1) :=
   rfl
 
--- A match naming neither is an `indMatch`, which is what the special case is special to.
+-- Otherwise an `indMatch`.
 example :
     [lgtm| match c with | Red => 0 | Rgb(r, g, b) => r] =
       Expression.indMatch (.varRef "c")
         [("Red", [], .intLit 0), ("Rgb", ["r", "g", "b"], .varRef "r")] :=
   rfl
 
--- The heads `none` and `some` are keywords, but only exactly: a constructor whose name begins with
--- one of them is the identifier it looks like, and the alternative an `indMatch`'s.
+-- Keyword heads match only exactly, not as prefixes.
 example :
     [lgtm| match c with | noneOfThese => 0 | someThing(y) => y] =
       Expression.indMatch (.varRef "c")
         [("noneOfThese", [], .intLit 0), ("someThing", ["y"], .varRef "y")] :=
   rfl
 
-/-- One more than what `o` holds, and zero when it holds nothing: the two option forms and the match
-between them, which is what a declaration returning an `int` from an option looks like. -/
+/-- One more than what `o` holds, or zero. -/
 @[lgtm] def succOrZero as"succ-or-zero"(o : option int) : int :=
   match o with | none => 0 | some(x) => x + 1
 
--- An option needs no declaration to be well formed, so this checks against no `TypeDecls` at all.
 #guard (succOrZero.check {} []).isOk
 
--- The two cases have to share a type, and the name bound is the type the option holds — so `x + 1`
--- is an `int` because the parameter is an `option int`.
+-- Branches share a type; `x` is at the option's element type.
 #guard
   !(({ succOrZero with body := [lgtm| match o with | none => 0 | some(x) => "a"] } : FuncDecl).check
         {} []).isOk
@@ -1554,38 +1441,35 @@ between them, which is what a declaration returning an `int` from an option look
   !(({ succOrZero with parameters := [("o", [lgtm_ty| option string])] } : FuncDecl).check {}
         []).isOk
 
--- And the scrutinee has to be an option: a list is not one, however much the match looks like it
--- could take one apart.
+-- The scrutinee must be an option.
 #guard
   !(({ succOrZero with parameters := [("o", [lgtm_ty| list int])] } : FuncDecl).check {} []).isOk
 
-/-- `n`, held in an option, which is the other half: a value put into one rather than taken out. -/
+/-- `some(n)`. -/
 @[lgtm] def justInt as"just-int"(n : int) : option int := some(n)
 
 #guard (justInt.check {} []).isOk
 
 #guard !(({ justInt with resultType := [lgtm_ty| option string] } : FuncDecl).check {} []).isOk
 
-/-- Nothing, at `int`: the shortest declaration returning an option, and the one place the
-annotation is all there is to go on. -/
+/-- The empty `option int`. -/
 @[lgtm] def noInt as"no-int" : option int := none : int
 
 #guard (noInt.check {} []).isOk
 
 #guard !(({ noInt with resultType := [lgtm_ty| option string] } : FuncDecl).check {} []).isOk
 
-/-- Whether two options are the same option, which an option is as comparable as what it holds. -/
+/-- Whether two options are equal. -/
 @[lgtm] def sameOpt as"same-opt"(a : option int)(b : option int) : bool := a == b
 
 #guard (sameOpt.check {} []).isOk
 
--- So an option of function type is no more comparable than the functions it holds.
+-- Not comparable when the element type is not.
 #guard
   !(({ sameOpt with parameters := [("a", .option fnTy), ("b", .option fnTy)] } : FuncDecl).check {}
         []).isOk
 
--- Both alternatives are required and in the order `optionMatch` holds them, since there is nothing
--- else a `match` naming `none` could have meant.
+-- [ref:lgtm_two_case_match]
 /-- error: a match on an option takes `none` first and `some` second -/
 #guard_msgs (error) in
 #check [lgtm| match o with | some(x) => x | none => 0]
@@ -1604,8 +1488,6 @@ annotation is all there is to go on. -/
 
 /-! ### Excepts -/
 
--- An except type is written with the two types it relates, the error first, and is a type like any
--- other: it nests both ways and needs no declaration to be written.
 example : [lgtm_ty| except string int] = Ty.except .string .int :=
   rfl
 
@@ -1633,8 +1515,7 @@ example : [lgtm_ty| except string((int) -> int)] = Ty.except .string (.fn [.int]
 example : [lgtm_ty| (except string int) -> int] = Ty.fn [.except .string .int] .int :=
   rfl
 
--- Both values carry a type, and in both it is the half the value itself does not say: a success
--- says the payload type, so its annotation is the error type, and a failure the other way round.
+-- [ref:lgtm_type_annotations]
 example : [lgtm| ok(1) : string] = Expression.exceptOk .string (.intLit 1) :=
   rfl
 
@@ -1657,16 +1538,14 @@ example :
       Expression.exceptOk .string (.exceptOk .string (.intLit 1)) :=
   rfl
 
--- The bare form above is what the grammar accepts, but DSL code writes the parenthesized spelling
--- for the reason it writes `(none : T)`; it is the existing `(e)` form, and elaborates the same.
+-- [ref:lgtm_parenthesized_ascription]
 example : [lgtm| (ok(1) : string)] = Expression.exceptOk .string (.intLit 1) :=
   rfl
 
 example : [lgtm| (error("no") : int)] = Expression.exceptError .int (.stringLit "no") :=
   rfl
 
--- `ok` and `error` are keywords, so neither is a variable name inside a DSL term; outside one they
--- are Lean's own, which declaring them with `&` is what preserves.
+-- [ref:lgtm_dsl_keywords]
 example : [lgtm| var"ok"] = Expression.varRef "ok" :=
   rfl
 
@@ -1676,8 +1555,7 @@ example : [lgtm| var"error"] = Expression.varRef "error" :=
 example : (Except.ok 1 : Except String Nat) = .ok 1 :=
   rfl
 
--- Both are ordinary operands: the annotation stops at the type, so a `==` after one applies to the
--- whole of it, and neither form needs parentheses to be an argument.
+-- As operands; the annotation ends at the type.
 example :
     [lgtm| ok(1) : string == error("no") : int] =
       Expression.equals (.exceptOk .string (.intLit 1)) (.exceptError .int (.stringLit "no")) :=
@@ -1700,15 +1578,13 @@ example :
       Expression.lam [("r", .except .string .int)] (.varRef "r") :=
   rfl
 
--- A list literal ends with an annotation of its own, so an except inside one is parenthesized to
--- say which `:` is which.
+-- Inside a list literal, parenthesize to disambiguate the `:`.
 example :
     [lgtm| [(ok(1) : string) : except string int]] =
       Expression.lcons (.exceptOk .string (.intLit 1)) (.lnil (.except .string .int)) :=
   rfl
 
--- A `match` on an except is the two cases it has, which is an `exceptMatch` rather than an
--- `indMatch`: each case binds what its half of the value carried.
+-- `error`/`ok` alternatives make an `exceptMatch`.
 example :
     [lgtm| match r with | error(e) => 0 | ok(x) => x + 1] =
       Expression.exceptMatch (.varRef "r") "e" (.intLit 0) "x"
@@ -1721,8 +1597,7 @@ example :
         (.varRef "s") :=
   rfl
 
--- An alternative's expression extends as far right as it can here too, so a match nested in one
--- needs no parentheses and one nested in the scrutinee does.
+-- Alternatives extend as far right as possible.
 example :
     [lgtm| match r with | error(e) => 0 | ok(x) => match x with | error(e2) => 1 | ok(y) => y] =
       Expression.exceptMatch (.varRef "r") "e" (.intLit 0) "x"
@@ -1734,24 +1609,20 @@ example :
       Expression.plus (.exceptMatch (.varRef "r") "e" (.intLit 0) "x" (.varRef "x")) (.intLit 1) :=
   rfl
 
--- The heads `error` and `ok` are keywords, but only exactly: a constructor whose name begins with
--- one of them is the identifier it looks like, and the alternative an `indMatch`'s.
+-- Keyword heads match only exactly, not as prefixes.
 example :
     [lgtm| match c with | errorish => 0 | okish(y) => y] =
       Expression.indMatch (.varRef "c")
         [("errorish", [], .intLit 0), ("okish", ["y"], .varRef "y")] :=
   rfl
 
-/-- What `r` holds, and zero when it failed: the two except forms and the match between them, which
-is what a declaration returning an `int` from an except looks like. -/
+/-- What `r` holds, or zero on failure. -/
 @[lgtm] def intOrZero as"int-or-zero"(r : except string int) : int :=
   match r with | error(e) => 0 | ok(x) => x
 
--- An except needs no declaration to be well formed, so this checks against no `TypeDecls` at all.
 #guard (intOrZero.check {} []).isOk
 
--- The two cases have to share a type, and each name is bound at its half of the scrutinee's type —
--- so `x` is an `int` and `e` a `string` because the parameter is an `except string int`.
+-- Branches share a type; `e : string`, `x : int`.
 #guard
   !(({ intOrZero with body := [lgtm| match r with | error(e) => 0 | ok(x) => "a"] } :
         FuncDecl).check {} []).isOk
@@ -1764,20 +1635,18 @@ is what a declaration returning an `int` from an except looks like. -/
   !(({ intOrZero with parameters := [("r", [lgtm_ty| except string string])] } : FuncDecl).check {}
         []).isOk
 
--- And the scrutinee has to be an except: an option is not one, however much the match looks like it
--- could take one apart.
+-- The scrutinee must be an except.
 #guard
   !(({ intOrZero with parameters := [("r", [lgtm_ty| option int])] } : FuncDecl).check {} []).isOk
 
-/-- `n`, held in a successful except, which is the other half: a value put into one rather than
-taken out.  The annotation is the error type, which nothing here carries a value of. -/
+/-- `ok(n)`; the annotation is the error type. -/
 @[lgtm] def okInt as"ok-int"(n : int) : except string int := ok(n) : string
 
 #guard (okInt.check {} []).isOk
 
 #guard !(({ okInt with resultType := [lgtm_ty| except int int] } : FuncDecl).check {} []).isOk
 
-/-- A failure at `except string int`, where the annotation is the payload type instead. -/
+/-- `error(m)`; the annotation is the payload type. -/
 @[lgtm] def failInt as"fail-int"(m : string) : except string int := error(m) : int
 
 #guard (failInt.check {} []).isOk
@@ -1785,13 +1654,13 @@ taken out.  The annotation is the error type, which nothing here carries a value
 #guard !(({ failInt with resultType := [lgtm_ty| except string string] } : FuncDecl).check {}
     []).isOk
 
-/-- Whether two excepts are the same, which an except is as comparable as both of its halves. -/
+/-- Whether two excepts are equal. -/
 @[lgtm] def sameExcept as"same-except"(a : except string int)(b : except string int) : bool :=
   a == b
 
 #guard (sameExcept.check {} []).isOk
 
--- So an except of function type on either half is no more comparable than the functions it holds.
+-- Not comparable when either half is not.
 #guard
   !(({ sameExcept with
         parameters := [("a", .except fnTy .int), ("b", .except fnTy .int)] } : FuncDecl).check {}
@@ -1802,13 +1671,11 @@ taken out.  The annotation is the error type, which nothing here carries a value
         parameters := [("a", .except .string fnTy), ("b", .except .string fnTy)] } :
       FuncDecl).check {} []).isOk
 
--- And an except has no ordering, where an option of the same types has one: an error and a success
--- carry values of two unrelated types, so neither comes first.
+-- Excepts are not orderable [ref:orderable_types].
 #guard
   !(({ sameExcept with body := [lgtm| a <= b] } : FuncDecl).check {} []).isOk
 
--- Both alternatives are required and in the order `exceptMatch` holds them, since there is nothing
--- else a `match` naming `error` could have meant.
+-- [ref:lgtm_two_case_match]
 /-- error: a match on an except takes `error` first and `ok` second -/
 #guard_msgs (error) in
 #check [lgtm| match r with | ok(x) => x | error(e) => 0]
@@ -1827,8 +1694,6 @@ taken out.  The annotation is the error type, which nothing here carries a value
 
 /-! ### Hashmaps -/
 
--- A hashmap type is written with the two types it relates, in that order, and is a type like any
--- other: it nests both ways and needs no declaration to be written.
 example : [lgtm_ty| hashmap string int] = Ty.hashmap .string .int :=
   rfl
 
@@ -1863,8 +1728,7 @@ example : [lgtm_ty| option hashmap string int] = Ty.option (.hashmap .string .in
 example : [lgtm_ty| (hashmap string int) -> int] = Ty.fn [.hashmap .string .int] .int :=
   rfl
 
--- The empty map carries both of its types, for the reason an empty list carries its one: it binds
--- nothing, so there is neither a key nor a value to read either off.
+-- [ref:lgtm_type_annotations]
 example : [lgtm| hashmap(string, int)] = Expression.prim (.builtin .hashmapEmpty) [.string, .int]
     [] :=
   rfl
@@ -1881,12 +1745,11 @@ example :
     [lgtm| hashmap(string, (int) -> int)] = Expression.prim (.builtin .hashmapEmpty) [.string, (.fn [.int] .int)] [] :=
   rfl
 
--- `hashmap` is a keyword, so it is no variable name inside a DSL term; outside one it is an
--- ordinary Lean identifier, which declaring it with `&` is what preserves.
+-- [ref:lgtm_dsl_keywords]
 example : [lgtm| var"hashmap"] = Expression.varRef "hashmap" :=
   rfl
 
--- A lookup is written with no space before the `[`, which is what tells it from a list literal.
+-- Lookup (no space before `[`).
 example : [lgtm| m[k]] = Expression.prim (.builtin .hashmapGet) [] [.varRef "m", .varRef "k"] :=
   rfl
 
@@ -1899,7 +1762,7 @@ example :
         [.varRef "m", .plus (.varRef "x") (.intLit 1)] :=
   rfl
 
--- It binds as tightly as a field read does, and nests into itself and into the other postfix forms.
+-- Binds like a field read.
 example :
     [lgtm| m[a][b]] =
       Expression.prim (.builtin .hashmapGet) []
@@ -1914,8 +1777,7 @@ example : [lgtm| f(1)[k]] = Expression.prim (.builtin .hashmapGet) []
     [.app (.varRef "f") [.intLit 1], .varRef "k"] :=
   rfl
 
--- And what it produces is an ordinary operand: an option, so a comparison and a match both read one
--- with no parentheses.
+-- As an operand.
 example :
     [lgtm| m[k] + 1] = Expression.plus (.prim (.builtin .hashmapGet) []
         [.varRef "m", .varRef "k"]) (.intLit 1) :=
@@ -1934,8 +1796,6 @@ example :
         (.varRef "x") :=
   rfl
 
--- An insertion is a call of `Map.insert` over the map, the key and the value, so binding two keys
--- is two calls nested.
 example :
     [lgtm| Map.insert(m, k, 1)] =
       Expression.prim (.builtin .hashmapPut) [] [.varRef "m", .varRef "k", .intLit 1] :=
@@ -1960,15 +1820,13 @@ example :
           [.varRef "m", .varRef "k", .plus (.varRef "x") (.intLit 1)] :=
   rfl
 
--- A `{ ... with ... }` is a struct update and nothing else, since an insertion is written as a
--- call: `{ p with }` is a struct update and so is every other.
+-- `{ ... with ... }` is always a struct update.
 example : [lgtm| {p with x := 1}] = Expression.structUpdate (.varRef "p") [("x", .intLit 1)] :=
   rfl
 
 example : [lgtm| {p with }] = Expression.structUpdate (.varRef "p") [] :=
   rfl
 
--- An insertion is an operand like any other, so a lookup reads one with no parentheses.
 example :
     [lgtm| Map.insert(m, "a", 1)["a"]] =
       Expression.prim (.builtin .hashmapGet) []
@@ -1976,10 +1834,7 @@ example :
            .stringLit "a"] :=
   rfl
 
--- The brackets are one form over several readings, and the type inferred for what is indexed is
--- what says which: a list gives a `listIndex`, an array an `arrayIndex` and everything else a
--- `hashmapGet`.  A list literal
--- carries its own element type, so it is a list even in a fragment, where nothing else is.
+-- Brackets dispatch on the inferred operand type.  A list literal is typed even in a fragment.
 example :
     [lgtm| [1, 2 : int][0]] =
       Expression.prim (.builtin .listIndex) []
@@ -1996,8 +1851,6 @@ example :
            .intLit 0] :=
   rfl
 
--- What is consulted is the operand's type rather than how it was arrived at, so anything else a
--- type is readable off reads the same way.
 example :
     [lgtm| (List.reverse([1, 2 : int]))[0]] =
       Expression.prim (.builtin .listIndex) []
@@ -2012,8 +1865,6 @@ example :
            .intLit 0] :=
   rfl
 
--- The index is itself a postfix form at `max`, and a call's operands are read at no level at all,
--- so the brackets of an operand are read before the operation around it.
 example :
     [lgtm| List.reverse([1, 2 : int][0])] =
       Expression.prim (.builtin .listReverse) []
@@ -2028,16 +1879,14 @@ example :
           [.prim (.builtin .hashmapEmpty) [.string, .int] [], .stringLit "a"] :=
   rfl
 
--- And so is one with no type at all, which is the documented fallback: a fragment has no context,
--- so a free name has nothing to be read by and the brackets are a lookup.  An index over a free
--- name is written inside a declaration instead.
+-- So is an untyped operand, e.g. a free name in a fragment.
 example : [lgtm| xs[0]] = Expression.prim (.builtin .hashmapGet) [] [.varRef "xs", .intLit 0] :=
   rfl
 
 example : [lgtm| xs[i]] = Expression.prim (.builtin .hashmapGet) [] [.varRef "xs", .varRef "i"] :=
   rfl
 
--- Arrays: the type, the conversions, and the brackets over an operand inferred to be an array.
+-- Arrays.
 example : [lgtm_ty| array int] = Ty.array .int :=
   rfl
 
@@ -2083,14 +1932,12 @@ example : arrayAt.body = Expression.prim (.builtin .arrayIndex) [] [.varRef "a",
 
 #guard (roundTrip.check {} []).isOk
 
--- An array is not a list: a list operation over one does not check.
+-- Arrays are not lists.
 #guard !(({ roundTrip with body := [lgtm| List.reverse(Array.fromList(xs))] } : FuncDecl).check
   {} []).isOk
 #guard !(({ roundTrip with body := [lgtm| Array.toList(xs)] } : FuncDecl).check {} []).isOk
 
--- What an index produces is an ordinary operand, an option, so the forms that read one read it with
--- no parentheses — the same nesting a lookup has, over a literal here because a fragment is where
--- the ill-typed ones can be written at all.
+-- Indexing as an operand.
 example :
     [lgtm| [1 : int][0] + 1] =
       Expression.plus (.prim (.builtin .listIndex) []
@@ -2111,7 +1958,6 @@ example :
         "x" (.varRef "x") :=
   rfl
 
--- And the index itself is an expression like any other.
 example :
     [lgtm| [1, 2 : int][i + 1]] =
       Expression.prim (.builtin .listIndex) []
@@ -2126,10 +1972,8 @@ example :
                [.lcons (.intLit 1) (.lcons (.intLit 2) (.lnil .int))]) (.intLit 1)] :=
   rfl
 
--- Chaining is where an index and a lookup part company.  The first bracket of a `list list int` is an
--- index and hands back an `option list int`, and an option is no list, so the second is a lookup —
--- where `m[k1][k2]` is two lookups because neither needs the first to have produced a map.  See
--- `chkChainedIndex` below for what that costs inside a declaration.
+-- Chained indexing: the second bracket is over an `option`, so it is a lookup (see
+-- `chkChainedIndex`).
 example :
     [lgtm| [[1 : int] : list int][0][0]] =
       Expression.prim (.builtin .hashmapGet) []
@@ -2138,13 +1982,10 @@ example :
            .intLit 0] :=
   rfl
 
-/-- A struct with a list in it, to index a field read. -/
 @[lgtm] structure Bag where
   items : list int
 
-/-- The element of `xs` at `i`, and zero where there is none.  A parameter is where a declaration's
-operands come from, and the type declared for it is what the brackets are read by — so this is the
-shape real code writes an index in, where a fragment needs an operand carrying its own type. -/
+/-- The element of `xs` at `i`, or zero.  The parameter type makes the brackets an index. -/
 @[lgtm] def elemOr as"elem-or"(xs : list int)(i : int) : int :=
   match xs[i] with | none => 0 | some(x) => x
 
@@ -2157,16 +1998,13 @@ example :
         (.varRef "x") :=
   rfl
 
--- And what the brackets were read as is settled once, where the body was elaborated: changing the
--- parameter's type afterwards leaves the index where it is, now over a hashmap, which does not
--- check.
+-- The reading is fixed at elaboration; changing the parameter type afterwards breaks the check.
 #guard
   !(({ elemOr with parameters := [("xs", [lgtm_ty| hashmap int int]), ("i", .int)] } :
             FuncDecl).check
         {} []).isOk
 
-/-- The same declaration over a hashmap, which is the dispatch read the other way: the brackets are
-the ones above, and the type of what is indexed is the whole of what tells the two apart. -/
+/-- As `elemOr` over a hashmap, so the brackets are a lookup. -/
 @[lgtm] def valueOr as"value-or"(m : hashmap int int)(k : int) : int :=
   match m[k] with | none => 0 | some(x) => x
 
@@ -2179,8 +2017,7 @@ example :
         (.varRef "x") :=
   rfl
 
-/-- The same read over a `let`, which is the other place a declaration's operands come from: the
-type the name is bound at is what the brackets are read by, exactly as a parameter's is. -/
+/-- Indexing a `let`-bound list. -/
 @[lgtm] def firstOrZero as"first-or-zero"(p : struct Point) : int :=
   let ys := [p.x, p.y : int];
   match ys[0] with | none => 0 | some(x) => x
@@ -2195,8 +2032,7 @@ example :
             [.varRef "ys", .intLit 0]) (.intLit 0) "x" (.varRef "x")) :=
   rfl
 
-/-- A field's list and a call's list are both indexed with no parentheses, the way a lookup reads
-`p.m[k]` and `f(1)[k]`: the brackets bind as tightly as the field read and the call do. -/
+/-- Indexing a field read (and, below, a call) without parentheses. -/
 @[lgtm] def bagAt as"bag-at"(b : struct Bag)(i : int) : option int :=
   b.items[i]
 
@@ -2212,10 +2048,7 @@ example :
         [.app (.varRef "bang") [.varRef "s"], .intLit 0] :=
   rfl
 
--- An index of a `list list int` does not chain: the first bracket hands back an `option list int`,
--- which is no list, so the second reads as a lookup and the declaration does not check.  That is
--- the whole of what the fallback costs inside a declaration, and it is reported on the chain rather
--- than anywhere else.
+-- Chained indexing does not check: the second bracket is a lookup over an `option`.
 /-- error: operand 1 of `Map.get?` has type option list int where hashmap 'a 'b was expected -/
 #guard_msgs (error) in
 @[lgtm] def chkChainedIndex(xss : list list int) : option int :=
@@ -2227,9 +2060,7 @@ example :
           [.prim (.builtin .listIndex) [] [(.varRef "xss"), (.intLit 0)], .intLit 0] :=
   rfl
 
--- A tuple type lists its types in one group in parentheses, the way a function type's parameters
--- are listed and unlike `hashmap`'s two: the group is what says how many there are, so a function
--- type among them needs no parentheses of its own and there is an empty one to write.
+-- Tuple types.
 example : [lgtm_ty| tuple(string, int)] = Ty.tuple [.string, .int] :=
   rfl
 
@@ -2260,7 +2091,7 @@ example : [lgtm_ty| list tuple(string, int)] = Ty.list (.tuple [.string, .int]) 
 example : [lgtm_ty| hashmap tuple(string, int)int] = Ty.hashmap (.tuple [.string, .int]) .int :=
   rfl
 
--- An insertion is written as a call of a name of its own, and it takes three operands: the map, the key and the value, each an expression needing no parentheses.
+-- `Map.insert`.
 example :
     [lgtm| Map.insert(p.m, f(1), x + 1)] =
       Expression.prim (.builtin .hashmapPut) []
@@ -2273,9 +2104,7 @@ example :
 @[lgtm] def chkInsertArity(m : hashmap string int)(k : string) : hashmap string int :=
   Map.insert(m, k)
 
--- What it costs is a call of the name, the way `Map.map` costs one: the name on its own is a field
--- read, since nothing declares `Map.insert`, and `var` is what reaches a declaration that has taken
--- it.
+-- Uncalled, the name is a field read; `var` calls a declaration of that name.
 example : [lgtm| Map.insert] = Expression.structGet (.varRef "Map") "insert" :=
   rfl
 
@@ -2283,8 +2112,7 @@ example : [lgtm| var"Map.insert"(m, k, v)] =
     Expression.app (.varRef "Map.insert") [.varRef "m", .varRef "k", .varRef "v"] :=
   rfl
 
--- A conversion is written as a call of a name of its own, so it binds and nests as a call does and
--- whatever its operand is needs no parentheses to be told from what follows.
+-- `Map.toList`.
 example : [lgtm| Map.toList(m)] = Expression.prim (.builtin .hashmapToList) [] [.varRef "m"] :=
   rfl
 
@@ -2308,8 +2136,7 @@ example :
           [.prim (.builtin .hashmapPut) [] [(.varRef "m"), (.varRef "k"), (.intLit 1)]] :=
   rfl
 
--- And what it produces is an ordinary list operand: `List.reverse` reads one, a cons extends one,
--- and a comparison against the empty list is what asking whether a map binds anything comes to.
+-- Its result is a list operand.
 example :
     [lgtm| List.reverse(Map.toList(m))] =
       Expression.prim (.builtin .listReverse) []
@@ -2322,18 +2149,14 @@ example :
           [.varRef "m"]) (.lnil (.tuple [.string, .int])) :=
   rfl
 
--- `toList` is no keyword, so `var` is not needed to reach a variable of the name — though it still
--- reaches one, the way it reaches any other.
+-- `toList` is an ordinary name.
 example : [lgtm| var"toList"] = Expression.varRef "toList" :=
   rfl
 
 example : [lgtm| toList] = Expression.varRef "toList" :=
   rfl
 
--- A mapping over a hashmap is `Map.map(m, f)`, a call of a name of its own the way `List.map` is.
--- The name is the whole of what says which of the two mappings a term is, so there is nothing a
--- type has to say about it and an operand that carries no type is a hashmap's mapping like any
--- other.
+-- `Map.map`; the name alone fixes the operation, whatever the operand's type.
 example :
     [lgtm| Map.map(hashmap(string, int), f)] =
       Expression.prim (.builtin .hashmapMap) []
@@ -2348,9 +2171,7 @@ example :
            .app (.varRef "g") [.intLit 1]] :=
   rfl
 
--- A function written out needs no parentheses of its own, since the comma or the closing
--- parenthesis is what ends an operand — and the key comes before the value, which is the order the
--- parameters go in.
+-- The function takes the key, then the value.
 example : [lgtm| Map.map(hashmap(string, int), fun (k : string) (v : int) => v + 1)]
     = Expression.prim (.builtin .hashmapMap) []
         [.prim (.builtin .hashmapEmpty) [.string, .int] [],
@@ -2361,9 +2182,7 @@ example : [lgtm| Map.map(hashmap(string, int), fun (k : string) (v : int) => k)]
         [.prim (.builtin .hashmapEmpty) [.string, .int] [],
          .lam [("k", .string), ("v", .int)] (.varRef "k")] := rfl
 
--- What it produces is a map, so every form that reads one reads this: a lookup, an insertion,
--- another mapping, and a conversion.  The lookup is read by the type of what it is given, which is
--- the one reading a type decides.
+-- Its result is a map operand.
 example :
     [lgtm| Map.map(hashmap(string, int), f)[k]] =
       Expression.prim (.builtin .hashmapGet) []
@@ -2395,8 +2214,7 @@ example :
               [(.prim (.builtin .hashmapEmpty) [.string, .int] []), (.varRef "f")]] :=
   rfl
 
--- How many operands each takes is this pass's business rather than the parser's, exactly as it is
--- for the list operations: the parser reads a call and a call takes any number of them.
+-- Builtin arity is checked by the elaborator.
 /-- error: 'Map.map' takes 2 argument(s), but 1 are given here -/
 #guard_msgs (error) in
 @[lgtm] def chkHashmapMapArity(m : hashmap string int) : hashmap string int :=
@@ -2407,9 +2225,7 @@ example :
 @[lgtm] def chkToListArity(m : hashmap string int) : list tuple(string, int) :=
   Map.toList(m, m)
 
--- What they cost is a call of a name of their own.  The name on its own is a dotted identifier
--- like any other — a field read, since nothing declares `Map.map` — and `var` is what reaches a
--- declaration that has taken the name.
+-- Uncalled, the name is a field read; `var` calls a declaration of that name.
 example : [lgtm| Map.map] = Expression.structGet (.varRef "Map") "map" :=
   rfl
 
@@ -2417,9 +2233,7 @@ example : [lgtm| var"Map.map"(m, f)] =
     Expression.app (.varRef "Map.map") [.varRef "m", .varRef "f"] :=
   rfl
 
--- The other thing there is to map over is a list, and that mapping is a name of its own: whatever
--- the operand is — a name, a field read, a call, a literal — the two forms are told apart where
--- they are written rather than by what a type says about them.
+-- `List.map`, over any operand.
 example : [lgtm| List.map(xs, f)] = Expression.prim (.builtin .listMap) []
     [.varRef "xs", .varRef "f"] :=
   rfl
@@ -2444,16 +2258,13 @@ example : [lgtm| List.map([ : int], f)] = Expression.prim (.builtin .listMap) []
     [.lnil .int, .varRef "f"] :=
   rfl
 
--- Its function takes one parameter where a hashmap's takes two, which the type checker holds each to
--- rather than reads either by: an element is one value where a binding is a key beside its value.
--- Written as a call, the function needs no parentheses of its own.
+-- The function takes one parameter (`Map.map`'s takes two).
 example : [lgtm| List.map(xs, fun (x : int) => x + 1)]
     = Expression.prim (.builtin .listMap) []
         [.varRef "xs", .lam [("x", .int)] (.plus (.varRef "x") (.intLit 1))]
     := rfl
 
--- What it produces is a list, so every form that reads one reads this: a reversal, a length, a cons,
--- and another mapping.
+-- Its result is a list operand.
 example :
     [lgtm| List.reverse(List.map(xs, f))] =
       Expression.prim (.builtin .listReverse) []
@@ -2477,8 +2288,6 @@ example :
           [.prim (.builtin .listMap) [] [.varRef "xs", .varRef "f"], .varRef "g"] :=
   rfl
 
--- A conversion produces a list of tuples, which is a list like any other, so the mapping over one
--- is the list's and says so in its name.
 example :
     [lgtm| List.map(Map.toList(hashmap(string, int)), f)] =
       Expression.prim (.builtin .listMap) []
@@ -2490,9 +2299,7 @@ example :
 #guard !(({ bumpAll with body := [lgtm| Map.map(xs, fun (x : int) => x + 1)] }
   : FuncDecl).check {} []).isOk
 
--- `map` is no keyword, so `var` is not needed to reach a variable of the name, though it still
--- reaches one.  `list` *is* one, as the keyword of a list type, and has nothing but the escape
--- hatch.
+-- `map` is an ordinary name; `list` is a keyword and needs `var`.
 example : [lgtm| var"map"] = Expression.varRef "map" :=
   rfl
 
@@ -2502,8 +2309,7 @@ example : [lgtm| map] = Expression.varRef "map" :=
 example : [lgtm| var"list"] = Expression.varRef "list" :=
   rfl
 
--- `List.flatMap` reads its two operands the way `List.map` reads its two, and is read by nothing:
--- a list is the one thing there is to flat map over.
+-- `List.flatMap`.
 example : [lgtm| List.flatMap(xs, f)] = Expression.prim (.builtin .listFlatMap) []
     [.varRef "xs", .varRef "f"] :=
   rfl
@@ -2528,9 +2334,6 @@ example : [lgtm| List.flatMap([ : int], f)] = Expression.prim (.builtin .listFla
     [.lnil .int, .varRef "f"] :=
   rfl
 
--- Its function takes one parameter as a list's mapping's does, and returns a list: the name is the
--- whole of what tells the two forms apart here, since what the function returns is readable only
--- where it is written out and says nothing about a named `f`.
 example :
     [lgtm| List.flatMap(xs, fun (x : int) => [x, x : int])] =
       Expression.prim (.builtin .listFlatMap) []
@@ -2538,8 +2341,7 @@ example :
            .lam [("x", .int)] (.lcons (.varRef "x") (.lcons (.varRef "x") (.lnil .int)))] :=
   rfl
 
--- What it produces is a list, so every form that reads one reads this, and it reads whatever
--- produces one: a reversal, a length, a cons, a mapping, and another flat mapping.
+-- Nesting with other list forms.
 example :
     [lgtm| List.reverse(List.flatMap(xs, f))] =
       Expression.prim (.builtin .listReverse) []
@@ -2582,13 +2384,11 @@ example :
           [.prim (.builtin .hashmapToList) [] [(.varRef "m")], .varRef "f"] :=
   rfl
 
--- `flatMap` is no keyword either, so the name is an ordinary variable, and `var` reaches it the
--- way it reaches any other.
+-- `flatMap` is an ordinary name.
 example : [lgtm| var"flatMap"] = Expression.varRef "flatMap" :=
   rfl
 
--- `List.filter` reads its two operands the way `List.flatMap` reads its two, and unlike it is read
--- by everything that reads a list: what comes back is a list of the type that went in.
+-- `List.filter`.
 example : [lgtm| List.filter(xs, f)] = Expression.prim (.builtin .listFilter) []
     [.varRef "xs", .varRef "f"] :=
   rfl
@@ -2613,16 +2413,13 @@ example : [lgtm| List.filter([ : int], f)] = Expression.prim (.builtin .listFilt
     [.lnil .int, .varRef "f"] :=
   rfl
 
--- Its predicate is a search's, parameter for parameter and answer for answer, so the name is the
--- whole of what tells the two forms apart: a named `f` shows neither which it is.
 example :
     [lgtm| List.filter(xs, fun (x : int) => x == 0)] =
       Expression.prim (.builtin .listFilter) []
           [.varRef "xs", .lam [("x", .int)] (.equals (.varRef "x") (.intLit 0))] :=
   rfl
 
--- It reads whatever produces a list and produces one itself, so it chains both ways where a search
--- hands the next form an option.
+-- Nesting with other list forms.
 example :
     [lgtm| List.filter(List.reverse(xs), f)] =
       Expression.prim (.builtin .listFilter) []
@@ -2653,12 +2450,11 @@ example :
           [.prim (.builtin .listFilter) [] [(.varRef "xs"), (.varRef "f")], .varRef "g"] :=
   rfl
 
--- The same of `filter`, which `List.filter` leaves as free a name as `reverse` and `length`.
+-- `filter` is an ordinary name.
 example : [lgtm| var"filter"] = Expression.varRef "filter" :=
   rfl
 
--- `List.findIndex` reads its two operands the way `List.flatMap` reads its two, and is read by
--- nothing either: a list is the one thing there is to search.
+-- `List.findIndex`.
 example : [lgtm| List.findIndex(xs, f)] = Expression.prim (.builtin .listFindIndex) []
     [.varRef "xs", .varRef "f"] :=
   rfl
@@ -2684,17 +2480,13 @@ example : [lgtm| List.findIndex([ : int], f)] = Expression.prim (.builtin .listF
     [.lnil .int, .varRef "f"] :=
   rfl
 
--- Its predicate takes one parameter at the element type and answers with a `bool`, which is a
--- comparison's answer at a projection's arity — and the name is the whole of what says so, since
--- a named `f` shows neither.
 example :
     [lgtm| List.findIndex(xs, fun (x : int) => x == 0)] =
       Expression.prim (.builtin .listFindIndex) []
           [.varRef "xs", .lam [("x", .int)] (.equals (.varRef "x") (.intLit 0))] :=
   rfl
 
--- It reads whatever produces a list, as the other list forms do, and what it produces is an option
--- rather than a list — so a `match` takes it apart where the others hand the next form a list.
+-- Nesting; its result is an option.
 example :
     [lgtm| List.findIndex(List.reverse(xs), f)] =
       Expression.prim (.builtin .listFindIndex) []
@@ -2720,12 +2512,11 @@ example :
         (.varRef "i") :=
   rfl
 
--- And of `findIndex`.
+-- `findIndex` is an ordinary name.
 example : [lgtm| var"findIndex"] = Expression.varRef "findIndex" :=
   rfl
 
--- `List.sortOn` reads its two operands the way `List.map` reads its two, and is read by nothing:
--- a list is the one thing there is to sort.
+-- `List.sortOn`.
 example : [lgtm| List.sortOn(xs, f)] = Expression.prim (.builtin .listSortOn) []
     [.varRef "xs", .varRef "f"] :=
   rfl
@@ -2750,9 +2541,6 @@ example : [lgtm| List.sortOn([ : int], f)] = Expression.prim (.builtin .listSort
     [.lnil .int, .varRef "f"] :=
   rfl
 
--- The projection takes one parameter, as a list's mapping's function does, and what it returns is
--- the key rather than the element: a sort whose projection returns a `string` is still a sort of
--- the list it was given.
 example :
     [lgtm| List.sortOn(xs, fun (x : int) => 0 - x)] =
       Expression.prim (.builtin .listSortOn) []
@@ -2765,8 +2553,7 @@ example :
           [.varRef "ps", .lam [("p", .struct "Point")] (.structGet (.varRef "p") "x")] :=
   rfl
 
--- What it produces is a list, so every form that reads one reads this, and it reads whatever
--- produces one: a reversal, a length, a cons, a mapping, and another sort.
+-- Nesting with other list forms.
 example :
     [lgtm| List.reverse(List.sortOn(xs, f))] =
       Expression.prim (.builtin .listReverse) []
@@ -2807,13 +2594,11 @@ example :
         [.prim (.builtin .hashmapToList) [] [(.varRef "m")], .varRef "f"] :=
   rfl
 
--- And of `sortOn`.
+-- `sortOn` is an ordinary name.
 example : [lgtm| var"sortOn"] = Expression.varRef "sortOn" :=
   rfl
 
--- `List.sortBy` reads its two operands exactly as `List.sortOn` reads its two: the name is the whole of what
--- tells the sorts apart here, since what the function takes is readable only where it is written
--- out and says nothing about a named `f`.
+-- `List.sortBy`.
 example : [lgtm| List.sortBy(xs, f)] = Expression.prim (.builtin .listSortBy) []
     [.varRef "xs", .varRef "f"] :=
   rfl
@@ -2838,8 +2623,6 @@ example : [lgtm| List.sortBy([ : int], f)] = Expression.prim (.builtin .listSort
     [.lnil .int, .varRef "f"] :=
   rfl
 
--- The comparison takes two parameters where a projection takes one, and returns the answer rather
--- than a key: a `fun` written out is where that becomes visible.
 example :
     [lgtm| List.sortBy(xs, fun (a : int) (b : int) => b <= a)] =
       Expression.prim (.builtin .listSortBy) []
@@ -2853,8 +2636,7 @@ example :
           (.lt (.structGet (.varRef "p") "x") (.structGet (.varRef "q") "x"))] :=
   rfl
 
--- What it produces is a list, so every form that reads one reads this, and it reads whatever produces
--- one: the sorts nest into each other as readily as either nests with a mapping.
+-- Nesting with other list forms.
 example :
     [lgtm| List.reverse(List.sortBy(xs, f))] =
       Expression.prim (.builtin .listReverse) []
@@ -2895,8 +2677,7 @@ example :
         [.prim (.builtin .hashmapToList) [] [(.varRef "m")], .varRef "f"] :=
   rfl
 
--- `List.foldl` takes three operands: the list, the initial accumulator and the step, whose
--- parameters are the accumulator and then the element.
+-- `List.foldl(xs, init, step)`; `step` takes the accumulator, then the element.
 example :
     [lgtm| List.foldl(xs, 0, f)] = Expression.prim (.builtin .listFoldl) []
         [.varRef "xs", .intLit 0, .varRef "f"] :=
@@ -2956,12 +2737,11 @@ example :
 @[lgtm] def chkFoldlArity(xs : list int) : int :=
   List.foldl(xs, 0)
 
--- And of `sortBy`.
+-- `sortBy` is an ordinary name.
 example : [lgtm| var"sortBy"] = Expression.varRef "sortBy" :=
   rfl
 
--- `var` is not needed for any of them, though: the names are ordinary identifiers, since the
--- operations are written as calls.
+-- None of these names needs `var`.
 example : [lgtm| reverse] = Expression.varRef "reverse" :=
   rfl
 
@@ -2971,9 +2751,7 @@ example : [lgtm| length + 1] = Expression.plus (.varRef "length") (.intLit 1) :=
 example : [lgtm| filter(xs)] = Expression.app (.varRef "filter") [.varRef "xs"] :=
   rfl
 
--- What the operations cost is a call of a name of their own.  The name on its own is a dotted
--- identifier like any other — a field read, since nothing declares `List.map` — and `var` is what
--- reaches a declaration that has taken the name.
+-- Uncalled, the name is a field read; `var` calls a declaration of that name.
 example : [lgtm| List.map] = Expression.structGet (.varRef "List") "map" :=
   rfl
 
@@ -2981,18 +2759,15 @@ example : [lgtm| var"List.map"(xs, f)] =
     Expression.app (.varRef "List.map") [.varRef "xs", .varRef "f"] :=
   rfl
 
-/-- The empty map from `string` to `int`: the shortest declaration that returns one, and the one
-place the annotations are all there is to go on. -/
+/-- The empty map from `string` to `int`. -/
 @[lgtm] def noneBound as"none-bound" : hashmap string int := hashmap(string, int)
 
--- A hashmap needs no declaration to be well formed, so this checks against no `TypeDecls` at all.
 #guard (noneBound.check {} []).isOk
 
 #guard
   !(({ noneBound with resultType := [lgtm_ty| hashmap int string] } : FuncDecl).check {} []).isOk
 
-/-- `m` with `k` bound to `v`, which is the other half: a binding put into a map rather than read
-out of one. -/
+/-- `m` with `k` bound to `v`. -/
 @[lgtm] def bind(m : hashmap string int)(k : string)(v : int) : hashmap string int :=
   Map.insert(m, k, v)
 
@@ -3002,8 +2777,7 @@ out of one. -/
 
 #guard !(({ bind with resultType := [lgtm_ty| hashmap string string] } : FuncDecl).check {} []).isOk
 
-/-- What `k` is bound to in `m`, and zero when it is bound to nothing: the two halves of a lookup,
-which is what an option result is for. -/
+/-- What `k` is bound to in `m`, or zero. -/
 @[lgtm] def getOr as"get-or"(m : hashmap string int)(k : string) : int :=
   match m[k] with | none => 0 | some(x) => x
 
@@ -3016,10 +2790,7 @@ which is what an option result is for. -/
             FuncDecl).check
         {} []).isOk
 
-/-- Every value of `m` with one added to it, the keys left as they were.  The function takes the key
-as well as the value, so its parameters are the map's two types in that order.  This is the shape
-real code writes a hashmap's mapping in: the type declared for the parameter is what the operand is
-held to, where the name is what says the mapping is a hashmap's at all. -/
+/-- Every value of `m` plus one. -/
 @[lgtm] def bump (m : hashmap string int) : hashmap string int :=
   Map.map(m, fun (k : string) (v : int) => v + 1)
 
@@ -3033,16 +2804,13 @@ example :
 
 #guard !(({ bump with resultType := [lgtm_ty| hashmap string string] } : FuncDecl).check {} []).isOk
 
--- The parameters go in the map's two types' order, and the name saying the mapping is a hashmap's
--- is what holds them to it: the swapped pair is reported against the types the map has.
+-- Parameters must be key then value.
 /-- error: operand 2 of `Map.map` has type (int, string) -> int where (string, int) -> 'c was expected -/
 #guard_msgs (error) in
 @[lgtm] def chkBumpSwapped(m : hashmap string int) : hashmap string int :=
   Map.map(m, fun (v : int) (k : string) => v + 1)
 
--- A mapping is what makes the value type the one thing about a map that can change, since the keys
--- it hands back are the ones it was given: a map to `string` comes out of a map to `int` and the
--- declaration says so.
+-- The value type may change.
 @[lgtm] def keysOf as"keys-of"(m : hashmap string int) : hashmap string string :=
   Map.map(m, fun (k : string) (v : int) => k)
 
@@ -3054,8 +2822,7 @@ example :
           [.varRef "m", .lam [("k", .string), ("v", .int)] (.varRef "k")] :=
   rfl
 
-/-- A mapping over a `let`, which is the other place a declaration's operands get a type: the type
-the name is bound at is what the operand is held to, exactly as a parameter's is. -/
+/-- Mapping over a `let`-bound map. -/
 @[lgtm] def bumpNew as"bump-new"(k : string) : hashmap string int :=
   let m := Map.insert(hashmap(string, int), k, 1);
   Map.map(m, fun (k : string) (v : int) => v + 1)
@@ -3070,8 +2837,7 @@ example :
             [.varRef "m", .lam [("k", .string), ("v", .int)] (.plus (.varRef "v") (.intLit 1))]) :=
   rfl
 
--- The key type has to be one a comparison can reach the bottom of, which is the one condition every
--- one of the forms shares and the one way an annotation alone makes a map ill typed.
+-- Key types must be comparable [ref:comparable_types].
 #guard
   !(({ noneBound with
               body := [lgtm| hashmap((int) -> int, int)]
@@ -3079,7 +2845,7 @@ example :
             FuncDecl).check
         {} []).isOk
 
--- The *value* type is under no such condition: nothing compares a value a map holds.
+-- Value types need not be.
 #guard
   (({ noneBound with
             body := [lgtm| hashmap(string, (int) -> int)]
@@ -3087,9 +2853,7 @@ example :
           FuncDecl).check
       {} []).isOk
 
--- And a hashmap is itself not comparable, whatever it relates, where a list of the same things
--- would be: an association list has no canonical form, so a structural comparison would answer
--- something other than whether the two are the same map.
+-- Hashmaps are not comparable [ref:hashmap_not_comparable].
 #guard !(({ getOr with body := [lgtm| if m == m then (1) else (0)] } : FuncDecl).check {} []).isOk
 
 #guard
@@ -3099,9 +2863,7 @@ example :
             FuncDecl).check
         {} []).isOk
 
--- A tuple expression lists its elements in one group in parentheses, the way the *type* lists its
--- types: the group is what says how many there are, so there is an empty one to write and no
--- annotation anywhere — the elements are what the types are read off.
+-- Tuples.
 example : [lgtm| tuple(1, "a")] = Expression.tupleNew [.intLit 1, .stringLit "a"] :=
   rfl
 
@@ -3127,13 +2889,11 @@ example :
     [lgtm| tuple(tuple(1), "a")] = Expression.tupleNew [.tupleNew [.intLit 1], .stringLit "a"] :=
   rfl
 
--- `tuple` is a keyword, so it is no variable name inside a DSL term; outside one it is an ordinary
--- Lean identifier, which declaring it with `&` is what preserves.
+-- [ref:lgtm_dsl_keywords]
 example : [lgtm| var"tuple"] = Expression.varRef "tuple" :=
   rfl
 
--- A read is written like a field read with an index in place of the name, binds as tightly as one,
--- and nests into the other postfix forms the same way.
+-- Projection binds like a field read.
 example : [lgtm| t.0] = Expression.tupleGet (.varRef "t") 0 :=
   rfl
 
@@ -3156,17 +2916,14 @@ example : [lgtm| m[k].0] = Expression.tupleGet (.prim (.builtin .hashmapGet) []
 example : [lgtm| tuple(1, "a").0] = Expression.tupleGet (.tupleNew [.intLit 1, .stringLit "a"]) 0 :=
   rfl
 
--- What it does not nest into is itself, because Lean's tokenizer reads `0.1` as a decimal and `0.x`
--- as an attempt at one.  Parentheses are what say which `.` is which, the same way they do for the
--- two `:`s of `[(none : int) : option int]`.
+-- Chained projection needs parentheses (`0.1` tokenizes as a decimal).
 example : [lgtm| (t.0).1] = Expression.tupleGet (.tupleGet (.varRef "t") 0) 1 :=
   rfl
 
 example : [lgtm| (t.0).x] = Expression.structGet (.tupleGet (.varRef "t") 0) "x" :=
   rfl
 
--- And what a read produces is an ordinary operand, so the looser operators take one without
--- parentheses.
+-- As an operand.
 example : [lgtm| t.0 + 1] = Expression.plus (.tupleGet (.varRef "t") 0) (.intLit 1) :=
   rfl
 
@@ -3179,11 +2936,9 @@ example : [lgtm| List.reverse(tuple(1))] = Expression.prim (.builtin .listRevers
     [.tupleNew [.intLit 1]] :=
   rfl
 
-/-- The pair of its two arguments: the shortest declaration whose result type is a tuple, and the
-one place the element types are the arguments' and nothing else. -/
+/-- The pair of `s` and `n`. -/
 @[lgtm] def pair(s : string)(n : int) : tuple(string, int) := tuple(s, n)
 
--- A tuple needs no declaration to be well formed, so this checks against no `TypeDecls` at all.
 #guard (pair.check {} []).isOk
 
 #guard !(({ pair with resultType := [lgtm_ty| tuple(int, string)] } : FuncDecl).check {} []).isOk
@@ -3192,8 +2947,7 @@ one place the element types are the arguments' and nothing else. -/
 
 #guard !(({ pair with resultType := [lgtm_ty| list string] } : FuncDecl).check {} []).isOk
 
-/-- The first half of a pair, which is the other half: a value read out of a tuple rather than put
-into one. -/
+/-- The first component of `t`. -/
 @[lgtm] def fst(t : tuple(string, int)) : string := t.0
 
 #guard (fst.check {} []).isOk
@@ -3204,15 +2958,12 @@ into one. -/
           FuncDecl).check
       {} []).isOk
 
--- An index past the end is ill typed, which is what makes the index a literal: the type at a
--- position that is not known until something runs is a type nothing could report.
+-- An out-of-range index is a type error.
 #guard !(({ fst with body := [lgtm| t.2] } : FuncDecl).check {} []).isOk
 
 #guard !(({ fst with body := [lgtm| t.1] } : FuncDecl).check {} []).isOk
 
--- A tuple is comparable exactly when everything in it is, so a pair of a map is not and a pair of
--- its two types is: what `Ty.comparable` turns a hashmap down for is the order its bindings are
--- carried in, which converting does not escape.
+-- A tuple is comparable iff its components are.
 #guard (({ fst with body := [lgtm| if t == t then (t.0) else (t.0)] } : FuncDecl).check {} []).isOk
 
 #guard
@@ -3222,8 +2973,7 @@ into one. -/
             FuncDecl).check
         {} []).isOk
 
-/-- The bindings of a map as a list of pairs, which is the type `Map.toList` gives one: the form a
-`tuple` is in the IR for. -/
+/-- The bindings of `m` as a list of pairs. -/
 @[lgtm] def bindings(m : hashmap string int) : list tuple(string, int) := Map.toList(m)
 
 #guard (bindings.check {} []).isOk
@@ -3232,8 +2982,7 @@ into one. -/
   !(({ bindings with resultType := [lgtm_ty| list tuple(int, string)] } : FuncDecl).check {}
         []).isOk
 
--- An unreachable branch is written with its annotation, which is read the way `none`'s is: a type
--- at `max`, so everything but a function type goes without parentheses.
+-- `unreachable` [ref:lgtm_type_annotations].
 example : [lgtm| unreachable"why" : int] = Expression.unreachable .int "why" :=
   rfl
 
@@ -3256,8 +3005,7 @@ example :
     [lgtm| unreachable"why" : ((int) -> int)] = Expression.unreachable (.fn [.int] .int) "why" :=
   rfl
 
--- It stands where a value of its annotation would, and `unreachable` is a keyword, so a variable of
--- that name takes the escape hatch every other keyword leaves.
+-- As an operand; `var` escapes the keyword.
 example :
     [lgtm| if b then (1) else (unreachable"why" : int)] =
       Expression.ite (.varRef "b") (.intLit 1) (.unreachable .int "why") :=
@@ -3274,21 +3022,18 @@ example :
 example : [lgtm| var"unreachable"] = Expression.varRef "unreachable" :=
   rfl
 
--- As with `none : T`, DSL code parenthesizes the annotation so the text is shaped like a Lean
--- ascription; the `Expression` is the same one the bare form builds.
+-- [ref:lgtm_parenthesized_ascription]
 example : [lgtm| (unreachable"why" : int)] = Expression.unreachable .int "why" :=
   rfl
 
-/-- One less than a positive `n`, with the branch that would have gone negative written as the
-unreachable it is: the annotation is the `int` the branch beside it has, and nothing else about the
-form is the type checker's business. -/
+/-- One less than a positive `n`. -/
 @[lgtm] def pred(n : int) : int := if 0 < n then (n - 1) else (unreachable"n is positive" : int)
 
 #guard (pred.check {} []).isOk
 
 #guard !(({ pred with resultType := [lgtm_ty| string] } : FuncDecl).check {} []).isOk
 
--- The annotation has to be the branch's type, which is the one thing it is checked against.
+-- The annotation must match the sibling branch.
 #guard
   !(({ pred with
               body := [lgtm| if 0 < n then (n - 1) else (unreachable"n is positive" : string)] } :
@@ -3297,13 +3042,9 @@ form is the type checker's business. -/
 
 /-! ## What a command checks where it is written
 
-The declarations below are wrong on purpose, and what is checked is the message each draws and the
-token it lands on: `#guard_msgs` fails if a command reports anything other than what is written
-above it, which is also how it is checked that a *correct* declaration reports nothing at all.
-
-The commands report rather than throw, so the Lean declaration is still made and the errors of one
-declaration do not bury the next.  See the "What the commands do besides declare" section of
-`Lgtm.Lang.Syntax`. -/
+Each `#guard_msgs` pins the exact error (or, for correct declarations, the absence of one).
+Commands log rather than throw, so the Lean declaration is still made.  See "What the commands do
+besides declare" in `Lgtm.Lang.Syntax`. -/
 
 @[lgtm] structure ChkPt where
   x : int
@@ -3315,25 +3056,20 @@ declaration do not bury the next.  See the "What the commands do besides declare
 
 @[lgtm] def chkPtX(p : struct ChkPt) : int := p.x
 
-/-! ### Names
-
-A name is resolved against the parameters and `let`s it is written under and the declarations in
-scope, and one neither of them has is reported on the token itself. -/
+/-! ### Names -/
 
 /-- error: no variable named 'q' is in scope; did you mean 'p'? -/
 #guard_msgs (error) in
 @[lgtm] def chkUnbound(p : struct ChkPt) : int := q
 
--- A dotted name is either one declaration or a field read of a variable, so one that is neither is
--- reported over the whole of it: what it was meant to be is far more often the declaration.
+-- An unresolved dotted name is reported as a whole.
 /-- error: nothing named 'q.x' is declared, and 'q' is not a variable in scope -/
 #guard_msgs (error) in
 @[lgtm] def chkDotted(p : struct ChkPt) : int := q.x
 
 @[lgtm] def Threads.asAlist.sortThreadLists(n : int) : int := n
 
--- Four edits apart and over twenty characters long is a rename rather than a coincidence, and is
--- said to be.
+-- Suggestions tolerate more edits for long names (renames).
 /--
 error: nothing named 'Threads.asAlist.sortThreads' is declared, and 'Threads' is not a variable in scope; did you mean 'Threads.asAlist.sortThreadLists'?
 -/
@@ -3348,8 +3084,7 @@ error: nothing named 'Threads.asAlist.sortThreads' is declared, and 'Threads' is
 #guard_msgs (error) in
 @[lgtm] def chkWrongKind2(h : struct ChkHue) : int := 1
 
--- A field's type is a name like any other, which `Program.check` never looks at: it checks the
--- bodies of declarations, so a field of a type nothing declares is a mistake only this reports.
+-- Only caught here; `Program.check` does not check field types [ref:lgtm_scope_prefix].
 /-- error: no struct named 'Nope' is declared -/
 #guard_msgs (error) in
 @[lgtm] structure ChkNoSuchField where
@@ -3371,16 +3106,14 @@ error: nothing named 'Threads.asAlist.sortThreads' is declared, and 'Threads' is
 #guard_msgs (error) in
 @[lgtm] def chkBadArity(p : struct ChkPt) : int := chkPtX(p, p)
 
--- A `let` binds for its body and nowhere else, so the second mention of `m` is out of scope rather
--- than ill typed, and is reported on the name.
+-- `let` scope ends with its body.
 /-- error: no variable named 'm' is in scope; did you mean 'n'? -/
 #guard_msgs (error) in
 @[lgtm] def chkLetEscapes(n : int) : int := (let m := n + 1; m) + m
 
 /-! ### Types
 
-A declaration whose names all resolve is type checked, and what is reported lands on the innermost
-part of it that does not check rather than on the whole body. -/
+Errors land on the innermost ill-typed subexpression. -/
 
 /-- error: the left operand of `+` has type struct ChkPt where int was expected -/
 #guard_msgs (error) in
@@ -3392,23 +3125,19 @@ part of it that does not check rather than on the whole body. -/
 #guard_msgs (error) in
 @[lgtm] def chkBadBranch(b : bool)(n : int) : int := n + (if b then (1) else ("two"))
 
--- A body that checks but not at the type declared for it is a disagreement between the two rather
--- than a mistake inside the body, and is reported on the body.
+-- A return type mismatch is reported on the body.
 /-- error: this expression has type int where string was expected -/
 #guard_msgs (error) in
 @[lgtm] def chkWrongResult(n : int) : string := n + 1
 
--- A name nothing declares is reported once.  The type checker would reach it again, one form out,
--- and say the same thing about more of the term, so a declaration that has had something said
--- about it is not then checked.
+-- After a name error, type checking is skipped, so it is reported once.
 /-- error: no variable named 'zzqqxx' is in scope -/
 #guard_msgs (error) in
 @[lgtm] def chkOneErrorOnly(n : int) : string := zzqqxx + 1
 
 /-! ### What is not reported
 
-A correct declaration reports nothing, and neither does a bare `[lgtm| ...]`: a fragment has no
-context in which a name could be wrong, so it is read but not resolved. -/
+Correct declarations and bare `[lgtm| ...]` fragments report nothing. -/
 
 #guard_msgs (error) in
 @[lgtm] def chkFine(p : struct ChkPt) : int := chkPtX(p) + p.y
@@ -3419,17 +3148,16 @@ example : [lgtm| anything.at.all + unknownName] =
       (.varRef "unknownName") :=
   rfl
 
--- A declaration may call itself: its own name and signature are in scope for its body.
+-- Self-recursion.
 #guard_msgs (error) in
 @[lgtm] def chkCountdown(n : int) : int := chkCountdown(n - 1)
 
--- And a struct may hold a value of its own type.
+-- Self-referential struct.
 #guard_msgs (error) in
 @[lgtm] structure ChkNest where
   kids : list (struct ChkNest)
 
--- Two that call each other need `@[lgtm, forward]`, which declares a signature and no Lean
--- declaration.
+-- Mutual recursion via `@[lgtm, forward]`.
 #guard_msgs (error) in
 @[lgtm, forward] def chkEvenish(n : int) : bool
 
@@ -3441,9 +3169,7 @@ example : [lgtm| anything.at.all + unknownName] =
 
 /-! ### A term with a splice in it is not checked here
 
-A splice is a Lean term, so the value a command builds around one has a marker where an expression
-should be and is not what the writer wrote.  Nothing is reported about it, and `Program.check` is
-what checks it. -/
+`Program.check` checks it instead. -/
 
 #guard_msgs (error) in
 @[lgtm] def chkSpliced(n : int) : string := ~(Expression.plus (.varRef "n") (.intLit 1))
@@ -3452,11 +3178,7 @@ what checks it. -/
 
 /-! ## The commands are shaped like the Lean declarations they generate
 
-Each command is spelled as an attribute and then `def`, `structure` or `inductive`, with a
-`structure`'s fields and an `inductive`'s constructors one to a line under a `where`.  What that
-buys is a file of DSL declarations that a tool reading Lean by its grammar can get through, and what
-it costs is nothing: the declarations below are Lean's own, written in a module that imports this
-syntax, and they mean what they would without it. -/
+Ordinary Lean declarations still parse with this syntax imported. -/
 
 @[simp] theorem lgtmAttrLeavesLeanAttrsAlone : 1 + 1 = 2 :=
   rfl
@@ -3477,17 +3199,14 @@ private inductive LeanIndStillParses where
 example : (LeanStructStillParses.mk 1).f = 1 :=
   rfl
 
--- `@[lgtm]` is one token of its own and the `forward` form spells both of its words with `&`, so
--- `lgtm` is not reserved and is an ordinary Lean name.
+-- `lgtm` is not reserved [ref:lgtm_dsl_keywords].
 private def lgtm : Nat :=
   0
 
 example : lgtm = 0 :=
   rfl
 
--- A field list ends where its indentation does: the command after one is a command and not a field
--- of it, which is what `manyIndent` is for.  `EndsAtIndent` has the two fields written and no
--- more, and the `def` under it is its own declaration.
+-- A field list ends with its indentation (`manyIndent`).
 @[lgtm] private structure EndsAtIndent where
   x : int
   y : int
@@ -3501,8 +3220,7 @@ example : EndsAtIndent.fields = [("x", .int), ("y", .int)] :=
 example : notAFieldOfEndsAtIndent = 1 :=
   rfl
 
--- And a declaration with nothing under the `where` is followed by whatever comes next, which the
--- empty list of fields and the empty list of constructors below are read with.
+-- An empty `where` does not swallow the next command.
 @[lgtm] private structure NoFieldsAtAll where
 
 @[lgtm] private inductive NoCtorsAtAll as"no-ctors-at-all" where
@@ -3515,8 +3233,7 @@ example : NoCtorsAtAll = { name := "no-ctors-at-all", constructors := [] } :=
 
 /-! ## `@[lgtm, public_api]`
 
-The same commands with `isPublic` set, which nothing else changes; without it the flag is `false`.
-`private` is the Lean declaration's visibility and is orthogonal. -/
+Sets `isPublic` and nothing else.  Orthogonal to Lean `private`. -/
 
 @[lgtm, public_api] def pubF(n : int) : int := n + 1
 

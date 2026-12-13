@@ -7,14 +7,14 @@ module
 namespace Extract
 
 structure ExtractOptions where
-  /-- Translate `unreachable` as a signalled `lgtm-unreachable` error rather than dropping its
-  branch. -/
+  /-- Error mode: translate `unreachable` as a `lgtm-unreachable` signal.  The default mode instead
+  drops every `unreachable` branch of a match or `if`, which `checkGuarantees` justifies.
+  [tag:unreachable_branch_dropping] -/
   unreachableAsError : Bool := false
-  /-- Run the guarantee checks (`checkGuarantees`) in the default mode.  Only the test driver turns them
-  off, to test branch dropping on a program that fails them; `lake exe extract` never does. -/
+  /-- Run `checkGuarantees` in the default mode.  Only the test driver turns this off, to test branch
+  dropping on functions the checks reject. -/
   checkGuarantees : Bool := true
-  /-- Extract every function, each as a root, not just those reachable from `extractionRoots`.  Only
-  the test driver sets it, to test internal functions directly; `lake exe extract` never does. -/
+  /-- Make every function a root.  Only the test driver sets this, to test internal functions. -/
   allRoots : Bool := false
   deriving Repr, Inhabited
 

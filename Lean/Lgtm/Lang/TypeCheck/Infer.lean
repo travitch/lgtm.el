@@ -7,36 +7,17 @@ public import Lgtm.Lang.TypeCheck.TypeDecls
 
 /-! # Inference
 
-`Expression.inferE` and the walks it is mutual with, one per kind of list an expression holds,
-each answering with the type it inferred or with a description of why there is none.
-`Expression.infer` is that answer with the description dropped, and it is what the rest of the
-development is stated over, with an inversion principle apiece: those lemmas are what a proof about
-the type of an expression that is *not* a literal — a variable, or one checked under a context that
-is — has to go through, since there is nothing in such a goal to evaluate.
+`Expression.inferE` infers a type or returns an error message.  `Expression.infer` drops the
+message; the rest of the development is stated over it, via one `simp` inversion lemma per form.
 
-The walks are exposed, so a goal in which both the expression and the context are literals is
-instead decided by running them: that is what `modelProgram.check_eq_ok` does, and it is why nothing
-in `Lgtm.Model.WellTyped` names a declaration.  Exposure is for the kernel, not an
-invitation to unfold these in a proof — a `simp` reaching into `inferE` produces the whole walk
-where an inversion lemma produces the one premise the form imposes.
-
-What an expression is inferred under is here too — `Context`, the types of the variables in scope —
-along with the conditions inference states over lists rather than over any one subexpression:
-`Ty.common`, which is what makes an `indMatch`'s alternatives agree on a type, and
-`Expression.altsExhaustive`, which is what makes them one apiece for the constructors.  The facts
-about `List.lookup` that the struct and match rules are read through are here with them, since it is
-those rules that need them.
-
-Checking an expression against an expected type is `Expression.check`, in
-`Lgtm.Lang.TypeCheck`: every form determines its own type, so checking is this module plus a
-comparison. -/
+The walks are exposed so the kernel can decide literal goals by running them (as
+`modelProgram.check_eq_ok` does).  In proofs, use the inversion lemmas rather than unfolding
+`inferE`. -/
 
 /-- The types of the variables in scope, innermost binding first. -/
 public abbrev Context :=
   List (String × Ty)
 
-/-- A name is looked up in the left half of an appended context first, so what is on the left
-shadows what is on the right. -/
 public theorem Context.lookup_append {ctx₁ ctx₂ : Context} {x : String} :
     (ctx₁ ++ ctx₂).lookup x =
       match ctx₁.lookup x with
@@ -48,15 +29,12 @@ public theorem Context.lookup_append {ctx₁ ctx₂ : Context} {x : String} :
     obtain ⟨k, t⟩ := p
     by_cases h : x == k <;> simp [List.lookup_cons, h, ih]
 
-/-- If all of the given types are the same, return that type.  Otherwise `none`.
-
-This is used to validate that all of the branches of an `indMatch` have the same type.  If the list
-is empty, also return `none`. -/
+/-- The type shared by every element, or `none` if they differ or the list is empty.  Used for
+`indMatch` alternatives. -/
 @[expose] public def Ty.common : List Ty → Option Ty
   | [] => none
   | t :: ts => if ts.all (· == t) then some t else none
 
-/-- `Ty.common` satisfies its documented behavior. -/
 @[simp, grind =]
 public theorem Ty.common_eq_some {ts : List Ty} {t : Ty} :
     Ty.common ts = some t ↔ ts ≠ [] ∧ ∀ t' ∈ ts, t' = t := by
@@ -80,13 +58,9 @@ public theorem Ty.common_eq_some {ts : List Ty} {t : Ty} :
         List.all_eq_true.mpr fun t' ht' => by simp [hall t' (List.mem_cons_of_mem _ ht')]
       simp [Ty.common, hcond]
 
-/-! Two facts about `List.lookup` over a pair of association lists carrying the same keys in the
-same order.  Every rule about a struct is stated with `lookup`, and these are what carry a fact
-about one such list over to another: the field types a declaration gives, the expressions a
-`structNew` gives for them, and the values those evaluate to are three lists with one key sequence
-between them. -/
+/-! `List.lookup` facts for association lists with the same key sequence, as a struct's field
+types, field expressions and field values are. -/
 
-/-- Association lists with the same keys in the same order are defined at the same names. -/
 public theorem List.lookup_isSome_congr {α β γ : Type} [BEq α] {as : List (α × β)}
     {bs : List (α × γ)} (h : as.map Prod.fst = bs.map Prod.fst) (k : α) :
     (as.lookup k).isSome = (bs.lookup k).isSome := by
@@ -102,21 +76,13 @@ public theorem List.lookup_isSome_congr {α β γ : Type} [BEq α] {as : List (�
       obtain ⟨rfl, h⟩ := h
       by_cases hk : k == ka <;> simp [List.lookup_cons, hk, ih h]
 
-/-- A lookup succeeds exactly for the names the list carries.
-
-`List.lookup_isSome_congr` compares two association lists with each other; this compares one with its
-own keys, which is what a fact stated over `List.Perm` — as `Expression.altsExhaustive` is — has to
-be read through: a permutation says which names are there, and this is what that means for looking
-one up. -/
+/-- Bridges `List.Perm` facts on keys (e.g. `Expression.altsExhaustive`) to `lookup`. -/
 private theorem List.lookup_isSome_iff_mem_keys {α β : Type} [BEq α] [LawfulBEq α]
     {l : List (α × β)} {k : α} : (l.lookup k).isSome ↔ k ∈ l.map Prod.fst := by
   simp only [List.lookup_isSome_iff, List.mem_map]
   grind
 
-/-- Where two such lists both resolve a name, the entries they resolve it to are paired in the zip.
-
-This is what turns a premise stated over `List.zip` — as `Eval`'s rules for the struct forms are,
-following `EApp` — into one about the entry a `lookup` found. -/
+/-- Turns a premise over `List.zip` (as in `Eval`'s struct rules) into one about a `lookup`. -/
 public theorem List.mem_zip_of_lookup {α β γ : Type} [BEq α] [LawfulBEq α] {as : List (α × β)}
     {bs : List (α × γ)} {k : α} {b : β} {c : γ} (h : as.map Prod.fst = bs.map Prod.fst)
     (hb : as.lookup k = some b) (hc : bs.lookup k = some c) : ((k, b), (k, c)) ∈ as.zip bs := by
@@ -138,20 +104,11 @@ public theorem List.mem_zip_of_lookup {α β γ : Type} [BEq α] [LawfulBEq α] 
       · simp only [hk] at hb hc
         exact List.mem_cons_of_mem _ (ih h hb hc)
 
-/-- The positional counterpart of `List.mem_zip_of_lookup`: where two lists both have an entry at
-one index, those two entries are paired in the zip.
-
-This is what a `tupleGet` is typed through, the way the struct rules are read through the `lookup`
-version: a tuple's value and its type are two lists of the same length, so the value at a position
-and the type at that position are a pair the `Value.HasType` premise over `List.zip` already speaks
-for. -/
+/-- Positional counterpart of `List.mem_zip_of_lookup`, used for `tupleGet`. -/
 public theorem List.mem_zip_of_getElem? {α β : Type} {as : List α} {bs : List β} {i : Nat} {a : α}
     {b : β} (ha : as[i]? = some a) (hb : bs[i]? = some b) : (a, b) ∈ as.zip bs :=
   List.mem_of_getElem? (i := i) (by simp [List.zip, List.getElem?_zipWith, ha, hb])
 
-/-- A lookup only ever hands back an entry the list contains, which is how a fact stated over every
-entry of a table — as `Globals.WellTyped` and `structUpdate`'s typing rule both are — reaches the one
-entry a name resolved to. -/
 public theorem List.mem_of_lookup {α β : Type} [BEq α] [LawfulBEq α] {l : List (α × β)} {k : α}
     {b : β} (h : l.lookup k = some b) : (k, b) ∈ l := by
   induction l with
@@ -167,30 +124,22 @@ public theorem List.mem_of_lookup {α β : Type} [BEq α] [LawfulBEq α] {l : Li
 
 /-! ## Exhaustiveness
 
-What a match's alternatives have to be, as a condition on the two lists rather than on any one
-alternative.  It is separate from `Expression.inferAlts` because it is not something the walk along
-the alternatives can see: each alternative resolves its own constructor by name, and no alternative
-knows whether the others between them covered the rest. -/
+A condition on the whole alternative list, so it is separate from the per-alternative walk
+`Expression.inferAlts`. -/
 
-/-- The alternatives of a match expression must be exhaustive.
-
-This is checked by validating that the constructor names of the cases are a permutation of
-the constructor names in the inductive declaration. -/
+/-- The alternatives' constructor names are a permutation of the declared ones: exhaustive, with no
+duplicates. -/
 @[expose]
 public def Expression.altsExhaustive (cs : List (CtorName × List Ty))
     (alts : List (CtorName × List String × Expression)) : Bool :=
   (alts.map Prod.fst).isPerm (cs.map Prod.fst)
 
-/-- `Expression.altsExhaustive` is correct. -/
 public theorem Expression.altsExhaustive_eq_true {cs : List (CtorName × List Ty)}
     {alts : List (CtorName × List String × Expression)} :
     Expression.altsExhaustive cs alts = true ↔ (alts.map Prod.fst).Perm (cs.map Prod.fst) := by
   simp [Expression.altsExhaustive, List.isPerm_iff]
 
-/-- Every constructor of the declaration has an alternative (a derived fact from exhaustiveness).
-
-This is stated over `lookup` because that is how both lists are read in `Eval.EIndMatch` and
-`Value.HasType`. -/
+/-- Stated over `lookup`, as `Eval.EIndMatch` and `Value.HasType` read both lists. -/
 public theorem Expression.lookup_isSome_of_altsExhaustive {cs : List (CtorName × List Ty)}
     {alts : List (CtorName × List String × Expression)}
     (h : Expression.altsExhaustive cs alts = true) {c : CtorName} (hc : (cs.lookup c).isSome) :
@@ -198,8 +147,6 @@ public theorem Expression.lookup_isSome_of_altsExhaustive {cs : List (CtorName �
   List.lookup_isSome_iff_mem_keys.mpr
     ((Expression.altsExhaustive_eq_true.mp h).mem_iff.mpr (List.lookup_isSome_iff_mem_keys.mp hc))
 
-/-- Over a declaration that names each of its constructors once, an exhaustive match names each of
-its alternatives' constructors once too. -/
 public theorem Expression.alts_nodup_of_altsExhaustive {cs : List (CtorName × List Ty)}
     {alts : List (CtorName × List String × Expression)} (hu : (cs.map Prod.fst).Nodup)
     (h : Expression.altsExhaustive cs alts = true) : (alts.map Prod.fst).Nodup :=
@@ -207,38 +154,22 @@ public theorem Expression.alts_nodup_of_altsExhaustive {cs : List (CtorName × L
 
 /-! ## Completeness
 
-What the fields of a `structNew` have to be, as a condition on the two lists rather than on any one
-field.  It is separate from `Expression.inferFields` for the reason `Expression.altsExhaustive` is
-separate from `Expression.inferAlts`: the walk sees one field at a time, and no field knows whether
-the others between them covered the rest of the declaration. -/
+A condition on a `structNew`'s whole field list, separate from `Expression.inferFields` as
+exhaustiveness is from `Expression.inferAlts`. -/
 
-/-- The fields given must be the declaration's fields, each of them once and at the type declared
-for it, in any order.
-
-Two conditions where a comparison of the two lists would have been one, which is what accepting any
-order costs: the names are a permutation of the declared names, the way a match's constructors are a
-permutation of the declared ones, and then every field's type is the type the declaration gives it
-*under its own name* rather than the type standing at its position.
-
-Together they are as strong as that comparison would be.  A field named twice makes the names no
-permutation of a declaration's — which name each `lookup` would have found does not arise — and a
-field the declaration does not have fails both halves at once. -/
+/-- The given fields `fts` are the declared fields `fs`, each once, at the declared type, in any
+order: the names are a permutation, and each field's type matches by name, not position.  A
+repeated field breaks the permutation. -/
 @[expose]
 public def Expression.fieldsComplete (fs fts : List (FieldName × Ty)) : Bool :=
   (fts.map Prod.fst).isPerm (fs.map Prod.fst) && fts.all fun p => fs.lookup p.1 == some p.2
 
-/-- `Expression.fieldsComplete` is correct. -/
 public theorem Expression.fieldsComplete_eq_true {fs fts : List (FieldName × Ty)} :
     Expression.fieldsComplete fs fts = true ↔
       (fts.map Prod.fst).Perm (fs.map Prod.fst) ∧ ∀ p ∈ fts, fs.lookup p.1 = some p.2 := by
   simp [Expression.fieldsComplete, List.isPerm_iff]
 
-/-- A complete field list is defined at exactly the names the declaration is (a derived fact from
-the permutation half).
-
-This is `Expression.lookup_isSome_of_altsExhaustive` for fields, and it is what the order-insensitive
-half of `Value.HasType`'s struct case is discharged with: the declaration and the value agree on
-*which* fields there are, which is a fact about the names alone. -/
+/-- Discharges the name half of `Value.HasType`'s struct case. -/
 public theorem Expression.lookup_isSome_of_fieldsComplete {fs fts : List (FieldName × Ty)}
     (h : Expression.fieldsComplete fs fts = true) (f : FieldName) :
     (fs.lookup f).isSome = (fts.lookup f).isSome :=
@@ -246,44 +177,30 @@ public theorem Expression.lookup_isSome_of_fieldsComplete {fs fts : List (FieldN
     rw [List.lookup_isSome_iff_mem_keys, List.lookup_isSome_iff_mem_keys]
     exact ((Expression.fieldsComplete_eq_true.mp h).1.mem_iff).symm
 
-/-! ## Asking for a type
+/-! ## Combinators
 
-The combinators the rules are written with: `Except.ofOption` for an answer that may be missing,
-`Except.expect` for an inferred type required to be a particular type, and `Except.expectAll` for a
-list of them required to be a list of particular types.  The `expect` combinators carry the name of
-the position they are about rather than a message and build the message themselves, so a rule that
-holds pays for no string.
+The `expect` combinators take the name of a position and build the message only on failure, so a
+well-typed program builds no strings.  A subexpression's error is passed through unchanged, so the
+reported error is the innermost one [tag:infer_innermost_error]. -/
 
-A subexpression that has no type at all is passed along as it stands, which is what makes the
-message that comes out of a nest of forms the innermost one: every rule either reports its own
-condition or repeats what it was told. -/
-
-/-- An answer that may be missing, with what to say where it is missing: a `lookup` that resolved
-nothing says no more than `none`, and this is where the reason is supplied.
-
-The message is a function because this is on the path a well-typed program takes: a name that
-resolves builds no string. -/
+/-- The message is a thunk so the success path builds no string. -/
 @[expose] public def Except.ofOption {α : Type} (o : Option α) (err : Unit → String) : Except String α :=
   match o with
   | some a => .ok a
   | none => .error (err ())
 
-/-- An inferred type required to be `t` exactly.  `what` names the position it was inferred for, as
-in `the left operand of `+``. -/
+/-- Require type `t`.  `what` names the position, e.g. `the left operand of `+``. -/
 @[expose] public def Except.expect (r : Except String Ty) (t : Ty) (what : String) : Except String Unit :=
   match r with
   | .error m => .error m
   | .ok t' => if t' == t then .ok () else .error s!"{what} has type {t'} where {t} was expected"
 
-/-- The first position at which two lists of types differ, with the type each gives there: what a
-message about an argument list names once the list is known to be the right length. -/
+/-- The first index where two type lists differ, with both types there. -/
 @[expose] public def Ty.firstMismatch : Nat → List Ty → List Ty → Option (Nat × Ty × Ty)
   | _, [], _ => none
   | _, _, [] => none
   | i, t :: ts, t' :: ts' => if t' == t then Ty.firstMismatch (i + 1) ts ts' else some (i, t, t')
 
-/-- Two lists of types of the same length agree exactly when there is no first position at which
-they differ.  This is what `Except.expectAll` decides, read as the comparison it stands for. -/
 private theorem Ty.firstMismatch_eq_none {ts ts' : List Ty} (h : ts'.length = ts.length) (i : Nat) :
     Ty.firstMismatch i ts ts' = none ↔ ts' = ts := by
   induction ts generalizing ts' i with
@@ -295,11 +212,8 @@ private theorem Ty.firstMismatch_eq_none {ts ts' : List Ty} (h : ts'.length = ts
       simp only [List.length_cons, Nat.add_right_cancel_iff] at h
       by_cases ht : t' == t <;> simp [Ty.firstMismatch, ht, ih h] <;> grind
 
-/-- Inferred types required to be `ts`, in order.
-
-How many there are first and then the first position where they disagree, because `Ty.fn` records
-every parameter at once: a call passing too few arguments is ill typed rather than partially
-applied, and that is a different thing to say than that an argument is of the wrong type. -/
+/-- Require types `ts`, in order.  Arity is checked first since there is no partial application
+[ref:no_partial_application], then the first mismatching argument. -/
 @[expose] public def Except.expectAll (r : Except String (List Ty)) (ts : List Ty) (what : String) :
     Except String Unit :=
   match r with
@@ -313,8 +227,7 @@ applied, and that is a different thing to say than that an argument is of the wr
         .error s!"argument {i + 1} of {what} has type {t'} where {t} was expected"
       | none => .ok ()
 
-/-! What success comes to for each of them, which is what every inversion principle below is read
-through: the message an `Except` carries says nothing about whether it carries one. -/
+/-! Success lemmas for the combinators, used by the inversion lemmas. -/
 
 @[simp, grind =]
 public theorem Except.toOption_eq_some_iff {ε α : Type} {x : Except ε α} {a : α} :
@@ -346,8 +259,7 @@ public theorem Except.mapError_eq_ok {ε ε' α : Type} {f : ε → ε'} {x : Ex
 public theorem Except.bind_eq_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {b : β} :
     (x >>= f) = .ok b ↔ ∃ a, x = .ok a ∧ f a = .ok b := by cases x <;> simp [Bind.bind, Except.bind]
 
-/-- A `Unit` answer carries nothing, so all there is to know about one that succeeded is that it
-did: this is what collapses the `∃` a `do` over the combinators leaves behind. -/
+/-- Collapses the `∃` left by a `do` over the combinators. -/
 @[simp]
 public theorem Except.exists_eq_ok_unit {ε : Type} {x : Except ε Unit} :
     (∃ u, x = .ok u) ↔ x = .ok () := by grind
@@ -369,15 +281,12 @@ public theorem Except.expectAll_eq_ok {r : Except String (List Ty)} {ts : List T
         have hlen : ts'.length = ts.length := by grind
         split <;> grind [Ty.firstMismatch_eq_none]
 
-/-! ## What went wrong
+/-! ## Error messages
 
-The messages for the rules whose condition is over two lists rather than over one type.  Each of
-these runs only once the condition it describes has already failed, so none of them decides
-anything: what accepts or turns down a program is the condition inference had before any of it
-carried a message, and these only say which entry of which list it was.  That is also why each is
-total — there is always something to say, even where nothing in particular can be pointed at. -/
+Messages for list-level conditions.  They run only after the condition has failed and decide
+nothing; each is total, with a generic fallback. -/
 
-/-- The first field given that the declaration does not have, or does not have at the type given. -/
+/-- The first given field the declaration lacks, or has at a different type. -/
 public def Expression.fieldProblem (name : String) (fs fts : List (FieldName × Ty)) : String :=
   match fts.find? fun p => fs.lookup p.1 != some p.2 with
   | some (f, t) =>
@@ -386,8 +295,7 @@ public def Expression.fieldProblem (name : String) (fs fts : List (FieldName × 
     | none => s!"struct '{name}' has no field named '{f}'"
   | none => s!"the fields given are not the fields of struct '{name}'"
 
-/-- Why the fields given are not the declaration's: one of them is wrong, or one is missing, or one
-is given twice — what `Expression.fieldsComplete` turns down. -/
+/-- Why `Expression.fieldsComplete` failed: a wrong, missing or repeated field. -/
 public def Expression.fieldsProblem (name : String) (fs fts : List (FieldName × Ty)) : String :=
   if fts.any fun p => fs.lookup p.1 != some p.2 then Expression.fieldProblem name fs fts
   else
@@ -395,8 +303,7 @@ public def Expression.fieldsProblem (name : String) (fs fts : List (FieldName ×
     | some (f, _) => s!"struct '{name}' is missing field '{f}'"
     | none => s!"a field of struct '{name}' is given more than once"
 
-/-- Why a match's alternatives are not one apiece for the constructors: one is for a constructor the
-declaration does not have, or one of the declaration's has none, or one is covered twice. -/
+/-- Why `Expression.altsExhaustive` failed: an unknown, missing or repeated constructor. -/
 public def Expression.altsProblem (name : String) (cs : List (CtorName × List Ty))
     (alts : List (CtorName × List String × Expression)) : String :=
   match alts.find? fun a => !(cs.map Prod.fst).contains a.1 with
@@ -406,18 +313,14 @@ public def Expression.altsProblem (name : String) (cs : List (CtorName × List T
     | some c => s!"this match has no alternative for constructor '{c.1}' of inductive '{name}'"
     | none => s!"this match has two alternatives for one constructor of inductive '{name}'"
 
-/-- Why the types of a match's alternatives have no type in common: they disagree, or there are no
-alternatives at all. -/
+/-- Why `Ty.common` failed on a match's alternative types. -/
 public def Expression.commonProblem (rs : List Ty) : String :=
   match rs with
   | [] => "this match has no alternatives, so there is no type for it to have"
   | _ => s!"the alternatives of this match have types {Ty.renderGroup rs}, which differ"
 
 mutual
-/-- Infer the type of `e` under `ctx`, or describe why it has none.
-
-Every rule either reports its own condition or passes along what a subexpression reported, so what
-comes out of a nest of forms names the innermost expression that nothing could be done with. -/
+/-- Infer the type of `e` under `ctx`, or describe why it has none [ref:infer_innermost_error]. -/
 @[expose] public def Expression.inferE (td : TypeDecls) (ctx : Context) : Expression → Except String Ty
   | .lam ps body => do
     let r ← body.inferE td (ps ++ ctx)
@@ -581,7 +484,6 @@ comes out of a nest of forms names the innermost expression that nothing could b
     let sig ← Except.ofOption r.sig? fun _ => s!"no primitive named '{r.name}' is declared"
     let ts ← Expression.inferListE td ctx args
     sig.scheme.apply td sig.name tys ts
-/-- Infer the types of `es`, in order, or describe why one of them has none. -/
 @[expose] public def Expression.inferListE (td : TypeDecls) (ctx : Context) :
     List Expression → Except String (List Ty)
   | [] => .ok []
@@ -589,12 +491,7 @@ comes out of a nest of forms names the innermost expression that nothing could b
     let t ← e.inferE td ctx
     let ts ← Expression.inferListE td ctx es
     .ok (t :: ts)
-/-- Infer the type of each field's expression, keeping the field it belongs to, or describe why one
-of them has none.
-
-The result is an association list of the fields given, in the order given, which is what lets
-`structNew` compare it against a declaration's field list in one step.  `structUpdate`, which names
-only some of the fields, reads it with `lookup` instead. -/
+/-- Infer each field's type, as an association list in the order given. -/
 @[expose] public def Expression.inferFieldsE (td : TypeDecls) (ctx : Context) :
     List (FieldName × Expression) → Except String (List (FieldName × Ty))
   | [] => .ok []
@@ -602,9 +499,8 @@ only some of the fields, reads it with `lookup` instead. -/
     let t ← (e.inferE td ctx).mapError fun m => s!"in field '{f}': {m}"
     let fts ← Expression.inferFieldsE td ctx fes
     .ok ((f, t) :: fts)
-/-- Infer the type of each alternative's expression, in the order the alternatives were written, or
-describe why one of them is for a constructor `cs` does not declare, binds the wrong number of
-names, or has an expression with no type. -/
+/-- Infer each alternative's type, in order.  Each alternative must name a constructor in `cs` and
+bind one name per value it carries. -/
 @[expose] public def Expression.inferAltsE (td : TypeDecls) (ctx : Context) (cs : List (CtorName × List Ty)) :
     List (CtorName × List String × Expression) → Except String (List Ty)
   | [] => .ok []
@@ -625,49 +521,30 @@ names, or has an expression with no type. -/
         .ok (t :: rs)
 end
 
-/-! ## Inference, undescribed
+/-! ## Inference without messages
 
-What the walks above answer with the description of the failure dropped, which is the form the
-rest of the development is stated over: nothing outside this module is about a message, and an
-inversion principle that carried one would be a principle about which message rather than about the
-program.
+The `Option`-valued forms the rest of the development is stated over. -/
 
-`Expression.inferE_eq_ok_iff` is the one fact that crosses between the two, and
-`Expression.check` — in `Lgtm.Lang.TypeCheck` — is where the message is picked back up. -/
-
-/-- Infer the type of `e` under `ctx`, or `none` if `e` is ill typed. -/
 @[expose] public def Expression.infer (td : TypeDecls) (ctx : Context) (e : Expression) : Option Ty :=
   (e.inferE td ctx).toOption
 
-/-- Infer the types of `es`, in order, or `none` if any one of them is ill typed. -/
 public def Expression.inferList (td : TypeDecls) (ctx : Context) (es : List Expression) :
     Option (List Ty) :=
   (Expression.inferListE td ctx es).toOption
 
-/-- Infer the type of each field's expression, keeping the field it belongs to, or `none` if any one
-of them is ill typed. -/
 public def Expression.inferFields (td : TypeDecls) (ctx : Context)
     (fes : List (FieldName × Expression)) : Option (List (FieldName × Ty)) :=
   (Expression.inferFieldsE td ctx fes).toOption
 
-/-- Infer the type of each alternative's expression, in the order the alternatives were written, or
-`none` if one of them is for a constructor `cs` does not declare, binds the wrong number of names, or
-has an ill-typed expression. -/
 public def Expression.inferAlts (td : TypeDecls) (ctx : Context) (cs : List (CtorName × List Ty))
     (alts : List (CtorName × List String × Expression)) : Option (List Ty) :=
   (Expression.inferAltsE td ctx cs alts).toOption
 
-/-- A type inferred is a type reported: the two forms of inference accept the same expressions at
-the same types, so a fact about either of them is a fact about the other. -/
 public theorem Expression.inferE_eq_ok_iff {td : TypeDecls} {ctx : Context} {e : Expression}
     {t : Ty} : e.inferE td ctx = .ok t ↔ e.infer td ctx = some t := by simp [Expression.infer]
 
-/-! Inversion principles for `infer`, one per syntactic form.
-
-What a proof elsewhere reads `e.infer td ctx = some t` with, rather than unfolding the walk: each
-says what one form imposes and nothing about how the walk reaches it.  They are `simp` lemmas, so
-such a hypothesis decomposes into premises about `e`'s subterms automatically — which is what an
-unfolding would not do, and is why these remain the way in even though `infer` is exposed. -/
+/-! Inversion lemmas for `infer`, one per form.  As `simp` lemmas they decompose a typing
+hypothesis into premises about subterms, which unfolding `infer` would not. -/
 
 @[simp, grind =]
 public theorem Expression.infer_varRef {td : TypeDecls} {ctx : Context} {x : String} :
@@ -688,19 +565,19 @@ public theorem Expression.infer_stringLit {td : TypeDecls} {ctx : Context} {s : 
     (Expression.stringLit s).infer td ctx = some .string := by
   simp [Expression.infer, Expression.inferE]
 
+/-- [tag:annotations_unchecked] Type annotations (here and on `optionNone`, `exceptOk`, etc.) are not
+checked against `td`: an undeclared name is accepted.  Only forms that build a declared type's value
+consult the table. -/
 @[simp, grind =]
 public theorem Expression.infer_lnil {td : TypeDecls} {ctx : Context} {t : Ty} :
     (Expression.lnil t).infer td ctx = some (.list t) := by
   simp [Expression.infer, Expression.inferE]
 
-/-- An empty option takes its type from its annotation, the way an empty list does: there is no
-value in it for an element type to be read off. -/
 @[simp, grind =]
 public theorem Expression.infer_optionNone {td : TypeDecls} {ctx : Context} {t : Ty} :
     (Expression.optionNone t).infer td ctx = some (.option t) := by
   simp [Expression.infer, Expression.inferE]
 
-/-- A `plus` is typeable exactly when both operands are `int`s, and then it is an `int`. -/
 @[simp, grind =]
 public theorem Expression.infer_plus_eq_some {td : TypeDecls} {ctx : Context} {l r : Expression}
     {t : Ty} :
@@ -709,7 +586,6 @@ public theorem Expression.infer_plus_eq_some {td : TypeDecls} {ctx : Context} {l
   simp [Expression.infer, Expression.inferE]
   grind
 
-/-- A `minus` is typeable exactly when both operands are `int`s, and then it is an `int`. -/
 @[simp, grind =]
 public theorem Expression.infer_minus_eq_some {td : TypeDecls} {ctx : Context} {l r : Expression}
     {t : Ty} :
@@ -718,10 +594,6 @@ public theorem Expression.infer_minus_eq_some {td : TypeDecls} {ctx : Context} {
   simp [Expression.infer, Expression.inferE]
   grind
 
-/-- An `lcons` is typeable exactly when its tail is a list of its head's type.
-
-This is what makes the values `Eval` builds homogeneous: the element type is read off the head
-and then *required* of the tail, so one `Ty` covers every element. -/
 @[simp, grind =]
 public theorem Expression.infer_lcons_eq_some {td : TypeDecls} {ctx : Context} {hd tl : Expression}
     {t : Ty} :
@@ -730,15 +602,7 @@ public theorem Expression.infer_lcons_eq_some {td : TypeDecls} {ctx : Context} {
   simp [Expression.infer, Expression.inferE]
   grind
 
-/-- A `listMatch` is typeable when its scrutinee is a list and its two cases have one type — and then
-that is its type.
-
-`optionMatch`'s rule read over a list: the cases are the two a list has, so there is nothing to be
-exhaustive about and no list of inferred types to find a common one among.  What the non-empty case
-adds is the *two* names it binds — the head at the element type and the tail at the scrutinee's own
-list type, which is the whole of what distinguishes this from an option match.  Both are in scope in
-that case alone, the head in front of the tail, so a form binding one name twice reads it as the
-head. -/
+/-- The head is bound in front of the tail, so if `hd = tl` the name refers to the head. -/
 @[simp, grind =]
 public theorem Expression.infer_listMatch_eq_some {td : TypeDecls} {ctx : Context}
     {scrut nbody cbody : Expression} {hd tl : String} {t : Ty} :
@@ -750,9 +614,6 @@ public theorem Expression.infer_listMatch_eq_some {td : TypeDecls} {ctx : Contex
   simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
   split <;> simp_all
 
-/-- An `optionSome` is typeable exactly when the expression it holds is, and then it is an option of
-that expression's type.  No annotation is needed, unlike `optionNone`: the value is what the element
-type is read off, the way `lcons` reads a list's element type off its head. -/
 @[simp, grind =]
 public theorem Expression.infer_optionSome_eq_some {td : TypeDecls} {ctx : Context} {e : Expression}
     {t : Ty} :
@@ -761,13 +622,6 @@ public theorem Expression.infer_optionSome_eq_some {td : TypeDecls} {ctx : Conte
   simp [Expression.infer, Expression.inferE]
   grind
 
-/-- An `optionMatch` is typeable when its scrutinee is an option and its two cases have one type —
-and then that is its type.
-
-The same shape as `ite` rather than as `indMatch`: the cases are the two the type has, so there is
-nothing to be exhaustive about and no list of inferred types to find a common one among.  What the
-`some` case adds is the name it binds, which is in scope in that case alone and at the type the
-scrutinee's option holds. -/
 @[simp, grind =]
 public theorem Expression.infer_optionMatch_eq_some {td : TypeDecls} {ctx : Context}
     {scrut nbody sbody : Expression} {x : String} {t : Ty} :
@@ -778,11 +632,7 @@ public theorem Expression.infer_optionMatch_eq_some {td : TypeDecls} {ctx : Cont
   simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
   split <;> simp_all
 
-/-- An `exceptOk` is typeable exactly when the value it holds is, and then it is an except of the
-annotation and that value's type.
-
-`optionSome`'s rule with the annotation beside it: a success says what the payload half is and the
-annotation is the error half, which is the half nothing in the expression could say. -/
+/-- The annotation gives the error type. -/
 @[simp, grind =]
 public theorem Expression.infer_exceptOk_eq_some {td : TypeDecls} {ctx : Context} {et : Ty}
     {e : Expression} {t : Ty} :
@@ -791,8 +641,7 @@ public theorem Expression.infer_exceptOk_eq_some {td : TypeDecls} {ctx : Context
   simp [Expression.infer, Expression.inferE]
   grind
 
-/-- And an `exceptError` the same read at the other half: the error it holds is what the error half
-is, and the annotation is the payload half. -/
+/-- The annotation gives the success type. -/
 @[simp, grind =]
 public theorem Expression.infer_exceptError_eq_some {td : TypeDecls} {ctx : Context} {ot : Ty}
     {e : Expression} {t : Ty} :
@@ -801,12 +650,6 @@ public theorem Expression.infer_exceptError_eq_some {td : TypeDecls} {ctx : Cont
   simp [Expression.infer, Expression.inferE]
   grind
 
-/-- An `exceptMatch` is typeable when its scrutinee is an except and its two cases have one type —
-and then that is its type.
-
-`optionMatch`'s rule with a name in both cases rather than in one: an error carries a value where an
-empty option carries nothing, so each case has a binding, and each stands at the half of the
-scrutinee's type its case is for. -/
 @[simp, grind =]
 public theorem Expression.infer_exceptMatch_eq_some {td : TypeDecls} {ctx : Context}
     {scrut ebody obody : Expression} {x y : String} {t : Ty} :
@@ -817,11 +660,8 @@ public theorem Expression.infer_exceptMatch_eq_some {td : TypeDecls} {ctx : Cont
   simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
   split <;> simp_all <;> grind
 
-/-- A `lam` is typeable when its body is, under its parameters extended with the enclosing
-context, and then it is a function from the parameters' types to the body's.
-
-Parameters go on the front of the context, so they shadow same-named bindings from outside, and — as
-in `FuncDecl.callEnv` — a name repeated in the parameter list refers to its leftmost occurrence. -/
+/-- Parameters shadow outer bindings; a repeated parameter name refers to its leftmost occurrence,
+as in `FuncDecl.callEnv`. -/
 @[simp, grind =]
 public theorem Expression.infer_lam_eq_some {td : TypeDecls} {ctx : Context}
     {ps : List (String × Ty)} {body : Expression} {t : Ty} :
@@ -830,11 +670,8 @@ public theorem Expression.infer_lam_eq_some {td : TypeDecls} {ctx : Context}
   simp [Expression.infer, Expression.inferE]
   grind
 
-/-- An `app` is typeable when its function's type is a function type whose parameter types
-are the types of the arguments, in order, and then it is that function type's result.
-
-Because `Ty.fn` records all the parameters at once, arity is part of that one comparison: a call
-passing too few arguments is ill typed rather than partially applied. -/
+/-- [tag:no_partial_application] `Ty.fn` records all parameters at once, so a call with too few
+arguments is ill typed rather than partially applied. -/
 @[simp, grind =]
 public theorem Expression.infer_app_eq_some {td : TypeDecls} {ctx : Context} {f : Expression}
     {args : List Expression} {t : Ty} :
@@ -846,8 +683,6 @@ public theorem Expression.infer_app_eq_some {td : TypeDecls} {ctx : Context} {f 
     | grind
     | (simp_all <;> grind)
 
-/-- An `ite` is typeable when its condition is a `bool` and its two branches have one type —
-and then that is its type. -/
 @[simp, grind =]
 public theorem Expression.infer_ite_eq_some {td : TypeDecls} {ctx : Context}
     {c thn els : Expression} {t : Ty} :
@@ -855,12 +690,6 @@ public theorem Expression.infer_ite_eq_some {td : TypeDecls} {ctx : Context}
       c.infer td ctx = some .bool ∧ thn.infer td ctx = some t ∧ els.infer td ctx = some t := by
   simp [Expression.infer, Expression.inferE]
 
-/-- A `boolAnd` is typeable exactly when both operands are `bool`s, and then it is a `bool`.
-
-The shape `plus` and `minus` have, over `bool` rather than `int`: one type on both sides and the
-same type out.  Unlike `ite`, which also asks for a `bool`, nothing here is polymorphic — the
-operands are what a conditional's *condition* is, not what its branches are — and unlike `equals`
-there is no comparability to ask after, since the one type this accepts is a leaf. -/
 @[simp, grind =]
 public theorem Expression.infer_boolAnd_eq_some {td : TypeDecls} {ctx : Context} {l r : Expression}
     {t : Ty} :
@@ -869,10 +698,6 @@ public theorem Expression.infer_boolAnd_eq_some {td : TypeDecls} {ctx : Context}
   simp [Expression.infer, Expression.inferE]
   grind
 
-/-- A `boolOr` is typeable exactly when both operands are `bool`s, and then it is a `bool`.
-
-The same rule as `boolAnd`'s: the two differ in which operand's value settles the result without the
-other, which is a fact about evaluating one and not about typing it. -/
 @[simp, grind =]
 public theorem Expression.infer_boolOr_eq_some {td : TypeDecls} {ctx : Context} {l r : Expression}
     {t : Ty} :
@@ -881,10 +706,6 @@ public theorem Expression.infer_boolOr_eq_some {td : TypeDecls} {ctx : Context} 
   simp [Expression.infer, Expression.inferE]
   grind
 
-/-- A `boolNot` is typeable exactly when its operand is a `bool`, and then it is a `bool`.
-
-`boolAnd`'s rule over one operand rather than two.  The one condition it imposes is also the only
-place it can fail, since the type it produces is the type it asked for. -/
 @[simp, grind =]
 public theorem Expression.infer_boolNot_eq_some {td : TypeDecls} {ctx : Context} {e : Expression}
     {t : Ty} :
@@ -892,8 +713,7 @@ public theorem Expression.infer_boolNot_eq_some {td : TypeDecls} {ctx : Context}
   simp [Expression.infer, Expression.inferE]
   grind
 
-/-- An `equals` is typeable when its two operands are the same type and that type is one a
-comparison can reach the bottom of (see `Ty.comparable`).  The `equals` itself is of type `bool`. -/
+/-- [ref:comparable_types] -/
 @[simp, grind =]
 public theorem Expression.infer_equals_eq_some {td : TypeDecls} {ctx : Context} {l r : Expression}
     {t : Ty} :
@@ -904,12 +724,7 @@ public theorem Expression.infer_equals_eq_some {td : TypeDecls} {ctx : Context} 
   simp [Expression.infer, Expression.inferE]
   grind
 
-/-- An `lt` is typeable when its two operands are the same type and that type is one with an
-ordering (see `Ty.orderable`).  The `lt` itself is of type `bool`.
-
-`equals`'s rule with `Ty.orderable` in place of `Ty.comparable`, which is the only thing between the
-two: both read a type off the left operand, require it of the right, and produce a `bool` whatever
-it was. -/
+/-- [ref:orderable_types] -/
 @[simp, grind =]
 public theorem Expression.infer_lt_eq_some {td : TypeDecls} {ctx : Context} {l r : Expression}
     {t : Ty} :
@@ -920,10 +735,7 @@ public theorem Expression.infer_lt_eq_some {td : TypeDecls} {ctx : Context} {l r
   simp [Expression.infer, Expression.inferE]
   grind
 
-/-- An `le` is typeable under the same conditions as an `lt`, and is a `bool` as well.
-
-The two differ in nothing a type checker sees: which of the two answers a comparison of equal values
-gives is what they differ in, and that is what `Eval` says of them. -/
+/-- [ref:orderable_types] -/
 @[simp, grind =]
 public theorem Expression.infer_le_eq_some {td : TypeDecls} {ctx : Context} {l r : Expression}
     {t : Ty} :
@@ -934,8 +746,6 @@ public theorem Expression.infer_le_eq_some {td : TypeDecls} {ctx : Context} {l r
   simp [Expression.infer, Expression.inferE]
   grind
 
-/-- A `let_` is typeable when the expression it binds is and its body is under that name at
-that type, and then it has the body's type. -/
 @[simp, grind =]
 public theorem Expression.infer_let_eq_some {td : TypeDecls} {ctx : Context} {x : String}
     {e body : Expression} {t : Ty} :
@@ -943,12 +753,7 @@ public theorem Expression.infer_let_eq_some {td : TypeDecls} {ctx : Context} {x 
       ∃ t', e.infer td ctx = some t' ∧ body.infer td ((x, t') :: ctx) = some t := by
   simp [Expression.infer, Expression.inferE]
 
-/-- A `structNew` is typeable when the name it gives is declared and the fields it gives are that
-declaration's fields, at those types, in any order.
-
-Any order, because the fields are matched up by name: `Expression.fieldsComplete` is what says the
-two lists are the same fields, and it is the only thing between this and `structUpdate`'s rule —
-which is the same condition over *some* of the declaration's fields rather than all of them. -/
+/-- Fields may be given in any order (`Expression.fieldsComplete`). -/
 @[simp, grind =]
 public theorem Expression.infer_structNew_eq_some {td : TypeDecls} {ctx : Context} {name : String}
     {fes : List (FieldName × Expression)} {t : Ty} :
@@ -960,7 +765,6 @@ public theorem Expression.infer_structNew_eq_some {td : TypeDecls} {ctx : Contex
   simp [Expression.infer, Expression.inferE, Expression.inferFields]
   grind
 
-/-- A `structGet` is typeable when its operand is a declared struct with the named field. -/
 @[simp, grind =]
 public theorem Expression.infer_structGet_eq_some {td : TypeDecls} {ctx : Context} {e : Expression}
     {f : FieldName} {t : Ty} :
@@ -971,8 +775,7 @@ public theorem Expression.infer_structGet_eq_some {td : TypeDecls} {ctx : Contex
   simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
   split <;> grind
 
-/-- A `structUpdate` is typeable when its operand is a declared struct and every field it
-rebinds is one of that declaration's, at the type the declaration gives it. -/
+/-- At least one field must be rebound. -/
 @[simp, grind =]
 public theorem Expression.infer_structUpdate_eq_some {td : TypeDecls} {ctx : Context}
     {e : Expression} {fes : List (FieldName × Expression)} {t : Ty} :
@@ -988,8 +791,6 @@ public theorem Expression.infer_structUpdate_eq_some {td : TypeDecls} {ctx : Con
     | grind
     | (simp_all <;> grind)
 
-/-- An `indNew` is typeable when the type it names is declared, that declaration has the
-constructor it names, and the arguments are the data types that constructor takes, in order. -/
 @[simp, grind =]
 public theorem Expression.infer_indNew_eq_some {td : TypeDecls} {ctx : Context} {name : String}
     {c : CtorName} {args : List Expression} {t : Ty} :
@@ -1001,9 +802,6 @@ public theorem Expression.infer_indNew_eq_some {td : TypeDecls} {ctx : Context} 
   simp [Expression.infer, Expression.inferE, Expression.inferList]
   grind
 
-/-- An `indMatch` is typeable when its scrutinee is a declared inductive type, it has one
-alternative per constructor of that declaration, those alternatives all check, and they all have one
-type. -/
 @[simp, grind =]
 public theorem Expression.infer_indMatch_eq_some {td : TypeDecls} {ctx : Context}
     {scrut : Expression} {alts : List (CtorName × List String × Expression)} {t : Ty} :
@@ -1021,16 +819,6 @@ public theorem Expression.infer_indMatch_eq_some {td : TypeDecls} {ctx : Context
     | grind
     | (simp_all <;> grind)
 
-/-! The tuple forms.  None asks for anything the expression does not carry: a tuple type
-holds the types it relates, so there is no declaration to resolve the way the struct and inductive
-forms have one, and no comparability condition the way the hashmap forms have one. -/
-
-/-- A `tupleNew` is typeable exactly when every element is, and then it is the tuple of their types
-in the order they were written.
-
-It takes no annotation, unlike `lnil` and `optionNone` and `hashmapEmpty`: the elements are what the
-types are read off, and `tupleNew []` needs none either — `tuple []` is the only type it could
-have. -/
 @[simp, grind =]
 public theorem Expression.infer_tupleNew_eq_some {td : TypeDecls} {ctx : Context}
     {es : List Expression} {t : Ty} :
@@ -1039,13 +827,7 @@ public theorem Expression.infer_tupleNew_eq_some {td : TypeDecls} {ctx : Context
   simp [Expression.infer, Expression.inferE, Expression.inferList]
   grind
 
-/-- A `tupleGet` is typeable when its operand is a tuple with an element at that index, and then it
-has the type that tuple type gives at it.
-
-The index is read off the expression rather than evaluated, which is what lets one `Ty` come out of
-a heterogeneous value: `getElem?` is a lookup in the *type*, so an index past the end is ill typed
-rather than a failure at run time.  That is the positional reading of `structGet`, whose field name
-is looked up in the declaration the operand's type names. -/
+/-- The index is static, so an out-of-range index is a type error, not a runtime failure. -/
 @[simp, grind =]
 public theorem Expression.infer_tupleGet_eq_some {td : TypeDecls} {ctx : Context} {e : Expression}
     {i : Nat} {t : Ty} :
@@ -1054,23 +836,14 @@ public theorem Expression.infer_tupleGet_eq_some {td : TypeDecls} {ctx : Context
   simp only [Expression.infer, Expression.inferE, Except.toOption_eq_some_iff]
   split <;> grind
 
-/-- An `unreachable` takes its type from its annotation and asks nothing of anything: the form
-imposes no condition at all, so there is no message for it and nothing for an inversion principle
-to recover beyond the annotation itself.
-
-That annotation is what "a branch nothing reaches can have any type" comes to under inference that
-determines one type per form, and it is the same reason `lnil` and `optionNone` and `hashmapEmpty`
-carry theirs.  Where those hold nothing for a type to be read off, this is never evaluated at all —
-so unlike theirs, this annotation is not even checked against a value by `Eval.hasType`: `Eval` has
-no rule for the form, which is what `Eval.not_unreachable` says. -/
+/-- Any annotation is accepted.  `Eval` has no rule for this form (`Eval.not_unreachable`), so the
+annotation is never checked against a value. -/
 @[simp, grind =]
 public theorem Expression.infer_unreachable {td : TypeDecls} {ctx : Context} {t : Ty}
     {why : String} : (Expression.unreachable t why).infer td ctx = some t := by
   simp [Expression.infer, Expression.inferE]
 
-/-- A `prim` is typeable when it resolves to a signature, its operands are typeable, and its scheme
-accepts their types; it then has the type the scheme answers with.  `Scheme.apply_sound` reads that
-answer as a substitution. -/
+/-- `Scheme.apply_sound` reads the result as a substitution. -/
 @[simp, grind =]
 public theorem Expression.infer_prim_eq_some {td : TypeDecls} {ctx : Context} {r : PrimRef}
     {tys : List Ty} {args : List Expression} {t : Ty} :
@@ -1085,9 +858,6 @@ public theorem Expression.infer_prim_eq_some {td : TypeDecls} {ctx : Context} {r
   · rintro ⟨sig, ts, h₁, h₂, h₃⟩
     exact ⟨sig, h₁, ts, h₂, h₃⟩
 
-/-! Inversion principles for `inferList`.  Together these say what it computes: the argument types
-in order, and `none` as soon as one argument has no type. -/
-
 @[simp, grind =]
 public theorem Expression.inferList_nil {td : TypeDecls} {ctx : Context} :
     Expression.inferList td ctx [] = some [] := by
@@ -1101,9 +871,6 @@ public theorem Expression.inferList_cons_eq_some {td : TypeDecls} {ctx : Context
         e.infer td ctx = some t ∧ Expression.inferList td ctx es = some ts' ∧ ts = t :: ts' := by
   simp [Expression.inferList, Expression.inferListE, Expression.infer]
   grind
-
-/-! Inversion principles for `inferFields`, and then what it says about the list it produces: the
-fields it was given, in order, and `none` as soon as one field's expression has no type. -/
 
 @[simp, grind =]
 public theorem Expression.inferFields_nil {td : TypeDecls} {ctx : Context} :
@@ -1120,11 +887,7 @@ public theorem Expression.inferFields_cons_eq_some {td : TypeDecls} {ctx : Conte
   simp [Expression.inferFields, Expression.inferFieldsE, Expression.infer]
   grind
 
-/-- Inference renames nothing: the fields it reports are the fields it was given, in that order.
-
-This is the fact that ties the lists a `structNew` involves together.  Its declaration's fields
-are `inferFields`' output, the expressions are its input, and `Eval` relates those to the values, so
-one key sequence runs through all of them. -/
+/-- Field expressions, inferred field types and field values share one key sequence. -/
 public theorem Expression.map_fst_of_inferFields {td : TypeDecls} {ctx : Context}
     {fes : List (FieldName × Expression)} {fts : List (FieldName × Ty)}
     (h : Expression.inferFields td ctx fes = some fts) : fts.map Prod.fst = fes.map Prod.fst := by
@@ -1135,10 +898,7 @@ public theorem Expression.map_fst_of_inferFields {td : TypeDecls} {ctx : Context
     obtain ⟨t, fts', -, hfts, rfl⟩ := Expression.inferFields_cons_eq_some.mp h
     simp [ih hfts]
 
-/-- The type `inferFields` reports for a field is the type of the expression that field was given.
-
-Stated over `lookup` rather than position because that is how both struct rules read the list: a
-field's expression is found by name, and the type beside it is the one that field has. -/
+/-- Stated over `lookup`, as the struct rules read fields by name. -/
 public theorem Expression.lookup_of_inferFields {td : TypeDecls} {ctx : Context}
     {fes : List (FieldName × Expression)} {fts : List (FieldName × Ty)}
     (h : Expression.inferFields td ctx fes = some fts) {f : FieldName} {e : Expression}
@@ -1153,17 +913,11 @@ public theorem Expression.lookup_of_inferFields {td : TypeDecls} {ctx : Context}
     · exact ⟨t, by simp_all, by grind⟩
     · exact ih hfts hf
 
-/-! Inversion principles for `inferAlts`.  There is one alternative list to run out, and the second
-says what one step along it asks for. -/
-
 @[simp, grind =]
 public theorem Expression.inferAlts_nil {td : TypeDecls} {ctx : Context}
     {cs : List (CtorName × List Ty)} : Expression.inferAlts td ctx cs [] = some [] := by
   simp [Expression.inferAlts, Expression.inferAltsE]
 
-/-- One step of the walk: the alternative is for a constructor the declaration has, it binds one
-name per data type that constructor carries, and its expression is typeable under those names at
-those types. -/
 @[simp, grind =]
 public theorem Expression.inferAlts_cons_eq_some {td : TypeDecls} {ctx : Context}
     {cs : List (CtorName × List Ty)} {c : CtorName} {xs : List String} {body : Expression}
@@ -1177,8 +931,7 @@ public theorem Expression.inferAlts_cons_eq_some {td : TypeDecls} {ctx : Context
   simp [Expression.inferAlts, Expression.inferAltsE, Expression.infer]
   grind
 
-/-- The alternative a constructor's name resolves to is the one checked against that constructor's
-data types, and the type inferred for its expression is one of the types `inferAlts` reports. -/
+/-- The alternative `c` resolves to was checked against `c`'s data types. -/
 public theorem Expression.lookup_of_inferAlts {td : TypeDecls} {ctx : Context}
     {cs : List (CtorName × List Ty)} {alts : List (CtorName × List String × Expression)}
     {rs : List Ty} (h : Expression.inferAlts td ctx cs alts = some rs) {c : CtorName} {ts : List Ty}

@@ -6,66 +6,46 @@ public import Lean
 
 /-! # The declarations in scope
 
-What an `lgtm` command needs to know to check the declaration it is elaborating: every declaration
-the surface syntax has made so far, under the name it made it.  `Program.check` reads that table off
-a `Program`, which is assembled in Lean from the declarations and so exists only downstream of all
-of them; this is the same table accumulated as the declarations go by, so a command can check its
-own declaration where it is written instead of waiting for a module that collects it.
+Every declaration the `lgtm` commands have made so far, accumulated as they are elaborated, so each
+command can check its own declaration in place rather than waiting for `Program.check`.
 
-## What is in scope
+## What is in scope [tag:lgtm_scope_prefix]
 
-The entries of every module imported, in import order, followed by the entries of the current module
-in the order its commands appear.  That order is the whole reason this is worth stating: `Globals`,
-`Structs` and `Inductives` are association lists read with `List.lookup`, which takes the first
-entry for a name, so a table built in declaration order and extended at the end can never change a
-lookup that already succeeded.  The table a declaration is checked against here is a prefix of the
-one `modelProgram` presents (`Lgtm.Model.Program` appends its modules' lists in import
-order), and therefore:
+Imported modules' entries in import order, then the current module's in command order.  Lookups use
+`List.lookup` (first match wins) and entries are only appended, so a lookup that succeeded never
+changes.  The table a declaration is checked against is thus a prefix of the one `modelProgram`
+presents, hence:
 
-* a declaration that *type checks* here type checks there as well: the inline type check turns down
-  nothing `Program.check` would have accepted; and
-* a declaration that mentions something declared *after* it fails here and would have passed there,
-  which is why `Lgtm.Model.Tests` keeps checking the whole program rather than trusting
-  this, and why `@[lgtm, forward]` exists for the one case that needs it — two declarations that
-  call each other.
+* a declaration that type checks here also type checks under `Program.check`;
+* a declaration mentioning something declared *after* it fails here but would pass there.  That is
+  why `Lgtm.Model.Tests` still checks the whole program, and why `@[lgtm, forward]` exists (for
+  mutual recursion).
 
-Declaring something before it is used is what the model does anyway, so the second case is a
-convention rather than a restriction.
-
-The *names* are a different matter, and the prefix argument says nothing about them: resolving them
-checks things `Program.check` does not look at, since it checks the bodies of declarations and so
-never asks whether a struct's field type names a type anything declares.  So the inline pass is not merely
-an earlier copy of the whole-program check; it is also the only thing that looks at some of this.
+Name resolution is not covered by the prefix argument: it checks things `Program.check` never looks
+at (e.g. whether a struct field's type names a declared type), so this pass is the only check of
+those.
 
 ## Why an environment extension
 
-A persistent extension is loaded from an ordinary `import`, so a module gets the declarations of
-everything it imports with no bookkeeping of its own.  That is also what lets the surface syntax
-not ask about Lean names: `Foo.bar` is one IR name rather than a field read when *the IR* has a
-declaration called `Foo.bar`, which this answers directly. -/
+A persistent extension is loaded by ordinary `import`, with no bookkeeping.  It also answers whether
+`Foo.bar` is an IR name (vs. a field read) without consulting Lean names. -/
 
 open Lean
 
-/-- One declaration an `lgtm` command has made, under whichever of the IR's kinds it is. -/
 public inductive IrDecl where
   | st (d : StructDecl)
   | ind (d : InductiveDecl)
   | fn (d : FuncDecl)
 
-/-- One entry of the scope: a declaration, the IR name it was made under, and the Lean constant the
-command generated for it.
-
-The Lean name is what makes a mention of an IR name navigable: it is what goto-definition on a call
-inside a DSL body follows.  See `addIrNameInfo` in `Lgtm.Lang.Syntax`. -/
+/-- A declaration with its IR name and the Lean constant its command generated.  `leanName` is the
+goto-definition target for mentions in DSL bodies (see `addIrNameInfo`). -/
 public structure LgtmEntry where
   irName : String
   leanName : Name
   decl : IrDecl
 
-/-- The declarations in scope, as the tables that read them.
-
-`entries` is the whole of the state and the others are derived from it, kept alongside so that
-a lookup is a lookup rather than a walk with a `match` in it.  All are in declaration order. -/
+/-- `entries` is the state; the other fields are caches derived from it.  All are in declaration
+order. -/
 public structure LgtmScope where
   entries : List LgtmEntry := []
   structs : Structs := []
@@ -73,8 +53,7 @@ public structure LgtmScope where
   globals : Globals := []
   deriving Inhabited
 
-/-- `s` with `e` added at the end, which is where a new declaration goes: appending is what keeps
-every lookup that already succeeded answering what it did. -/
+/-- Appends, so earlier lookups are unaffected [ref:lgtm_scope_prefix]. -/
 public def LgtmScope.addEntry (s : LgtmScope) (e : LgtmEntry) : LgtmScope :=
   let s := { s with entries := s.entries ++ [e] }
   match e.decl with
@@ -82,16 +61,14 @@ public def LgtmScope.addEntry (s : LgtmScope) (e : LgtmEntry) : LgtmScope :=
   | .ind d => { s with inductives := s.inductives ++ [(e.irName, d)] }
   | .fn d => { s with globals := s.globals ++ [(e.irName, d)] }
 
-/-- The type declarations in scope, as the one bundle everything that resolves a type name takes. -/
 public def LgtmScope.typeDecls (s : LgtmScope) : TypeDecls where
   ss := s.structs
   is := s.inductives
 
-/-- The entry declaring `irName`, whichever kind it is, or `none` if nothing declares it. -/
 public def LgtmScope.find? (s : LgtmScope) (irName : String) : Option LgtmEntry :=
   s.entries.find? fun e => e.irName == irName
 
-/-- Every IR name in scope, for suggesting the one that was meant. -/
+/-- Every IR name in scope, for typo suggestions. -/
 public def LgtmScope.names (s : LgtmScope) : List String :=
   s.entries.map LgtmEntry.irName
 
@@ -101,25 +78,17 @@ public initialize lgtmScopeExt : SimplePersistentEnvExtension LgtmEntry LgtmScop
     addImportedFn := mkStateFromImportedEntries LgtmScope.addEntry {}
   }
 
-/-- The declarations in scope here. -/
 public def getLgtmScope [Monad m] [MonadEnv m] : m LgtmScope := do
   return lgtmScopeExt.getState (← getEnv)
 
-/-- Add `e` to the scope of everything after it, and of every module importing this one. -/
+/-- Visible to later commands and to importing modules. -/
 public def addLgtmEntry [Monad m] [MonadEnv m] (e : LgtmEntry) : m Unit :=
   modifyEnv fun env => lgtmScopeExt.addEntry env e
 
-/-! ## Suggesting the name that was meant
+/-! ## Suggesting the name that was meant -/
 
-A mention of a name nothing declares is usually a name that *is* declared, spelled wrong or renamed
-out from under its callers.  The scope has every name, so saying which one it looks like costs a
-walk over the names in scope. -/
-
-/-- The edit distance between `a` and `b`, capped at `limit`: how many single-character
-insertions, deletions and substitutions turn one into the other.
-
-Capped because the answer is only wanted when it is small, and a cap is what keeps the table
-narrow. -/
+/-- Levenshtein distance between `a` and `b`, or `limit + 1` when the lengths alone rule out
+`≤ limit`. -/
 public def editDistance (a b : String) (limit : Nat) : Nat :=
   let as := a.toList.toArray
   let bs := b.toList.toArray
@@ -137,13 +106,8 @@ public def editDistance (a b : String) (limit : Nat) : Nat :=
       prev := cur
     return prev[bs.size]!
 
-/-- The name among `candidates` that `name` is most likely a misspelling of, if any is close
-enough.
-
-"Close enough" is a quarter of the name's length, at least one and at most six: a short name has
-few spellings a typo could reach, while a long one is mostly its own evidence, and the mistake a
-long name is likely to have is a rename rather than a typo — `sortThreads` for `sortThreadLists` is
-four edits apart and the same name. -/
+/-- The closest candidate within a quarter of `name`'s length (clamped to 1..6) edits.  The upper
+range allows for renames in long names: `sortThreads` vs `sortThreadLists` is 4 edits. -/
 public def closestName? (name : String) (candidates : List String) : Option String :=
   let limit := max 1 (min 6 (name.length / 4))
   let scored := candidates.filterMap fun c =>
@@ -153,8 +117,7 @@ public def closestName? (name : String) (candidates : List String) : Option Stri
   | [] => none
   | p :: ps => some (ps.foldl (fun best q => if q.1 < best.1 then q else best) p).2
 
-/-- `message`, with "did you mean `x`?" after it when `name` looks like a misspelling of something
-in scope. -/
+/-- Appends "did you mean ...?" when `closestName?` finds one. -/
 public def withSuggestion (name : String) (candidates : List String) (message : String) : String :=
   match closestName? name candidates with
   | some c => s!"{message}; did you mean '{c}'?"

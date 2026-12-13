@@ -5,16 +5,10 @@ meta import Lean.Meta.Tactic.Simp.RegisterCommand
 
 /-! # Simp sets
 
-The named `simp` sets this development gathers lemmas in.  A set has to be declared in a module of
-its own: `register_simp_attr` expands to an `initialize`, and the extension it sets up exists only
-once the module declaring it has been imported, so a set cannot be used in the file that declares
-it. -/
+Named `simp` sets.  `register_simp_attr` must be in its own module: the set only exists once the
+declaring module is imported. -/
 
-/-- The walk `Env.lookup` takes through an environment a call built, as rewrites: the bindings a
-`FuncDecl.callEnv` or an `Env.extend` puts in front, and the name-by-name search through them.
-
-What this set is for is the side conditions a proof about a declaration leaves everywhere — that the
-body's environment binds this parameter to this value, that it does not shadow that global.  They
-are discharged by rewriting rather than by unfolding `Env.lookup` into `List.lookup`'s `if`-chains,
-which is what keeps a lookup under a symbolic argument from turning into a case split. -/
+/-- Rewrites for `Env.lookup` through environments built by `FuncDecl.callEnv` and `Env.extend`.
+Discharges lookup side conditions by rewriting rather than unfolding into `List.lookup`'s
+`if`-chains, so symbolic arguments do not cause case splits. -/
 register_simp_attr lgtm_env

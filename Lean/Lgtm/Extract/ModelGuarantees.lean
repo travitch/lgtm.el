@@ -13,11 +13,10 @@ import Lgtm.Model.Repositories.Properties
 
 /-! # The model's guarantees
 
-Every model `Properties` module is imported, so every tagged theorem is seen. -/
+Imports every model `Properties` module so `lgtm_guarantees%` sees every tagged theorem. -/
 
 @[expose] public section
 
-/-- The guarantee theorems of the model's functions. -/
 def modelGuarantees : Extract.Guarantees := lgtm_guarantees%
 
 end

@@ -11,66 +11,42 @@ public import Lgtm.Model.Program
 
 /-! # Assembling a batch of comments into threads
 
-What `LgtmLean`'s `CreateThreads.lean` proves of the shallow `assembleCommentTrees` by filling in the
-invariant fields of the `CommentThreads` it returns, proved here of the call the relational semantics
-says that declaration has: a batch of comments the checks below accept is assembled into a thread
-pool that is well formed, in which every comment of the batch is a comment of a thread, and which
-records the batch's own parent links as children and its root comments as roots at their locations.
-`CommentBatch.WellFormed` is the checks, `CommentThreads.AssembledFrom` is what the pool is, and
-`assembleCommentTrees.apply_exists` is the theorem.
+`assembleCommentTrees.apply_exists`: a batch satisfying `CommentBatch.WellFormed` assembles into a
+pool satisfying `CommentThreads.AssembledFrom` — well formed, with every comment in a thread, the
+batch's parent links as children and its root comments as roots at their locations.
 
-The shallow version takes its preconditions as *proof arguments* and uses them computationally
-(`comment.backendId.get h`); here they are hypotheses of one theorem, and what they buy is a
-derivation.  `Eval` has no rule for `unreachable` (`Eval.not_unreachable`), so a call that has a
-value is a call that reached none of the `unreachable`s these bodies carry — a comment with no
-server id, a parent nothing registered, and a tree node nothing registered — which is why the
-statement is `∃ v, … .Apply … v ∧ …` rather than an implication from an assumed derivation.  An
-inversion-shaped statement would need none of the checks.
+The statement is existential (`∃ v, … .Apply … v ∧ …`) because `Eval` has no rule for
+`unreachable`: having a value means no `unreachable` was hit (missing server id, unregistered
+parent or node).  An inversion-shaped statement would need none of the checks.
 
-## The shape of the proof
+## Proof structure
 
-The maps a `CommentThreads` value carries are `KeyValues` — assoc lists — and the recursions
-walk the batch rebinding them one comment at a time.  `KeyValues.Models` is what keeps
-that readable: a map is carried as the assoc list the semantics rebinds *beside* the function it
-binds keys to, so an induction states what it knows about the function and never about the list's
-shape.  `Value.KeyTy` is what makes the rebinding total — a put is a `KeyValues.erase?`, which gives
-up on a key it cannot compare the new one with, and the model's key types are all types whose
-values `Value.beq?` decides.
+Maps are `KeyValues` assoc lists.  `KeyValues.Models` pairs one with the function it denotes, so
+inductions talk about the function, not the list.  `Value.KeyTy` makes puts total: `KeyValues.erase?`
+gets stuck on keys `Value.beq?` cannot compare.
 
-Each recursion is then one induction over the batch that builds the derivation and proves everything
-said about the pool it answers with at the same time (`RegisteredFrom`, `LinkedFrom`).  That is the
-one structural difference from the shallow development, where the function is already defined and
-its properties are proved a lemma apiece: here the pool *is* what the induction produces, so a fact
-about it cannot be stated before the derivation that produces it exists. -/
+Each recursion is one induction over the batch that builds the derivation and proves the pool's
+properties together (`RegisteredFrom`, `LinkedFrom`), since the pool only exists once the derivation
+does. -/
 
 @[expose] public section
 
 /-! ## Keys a map read never gives up on
 
-`KeyValues.lookup?` and `KeyValues.erase?` are `Value.beq?` run along a map's keys, and
-`Value.beq?` is partial: a pair of values it has no answer about leaves a get and a put stuck.
-`Value.KeyTy` is the property of a *key type* that rules that out, and the lemmas after it are the
-model's key types —`CommentRef`, `ServerId` and `ThreadLocation` — having it.
+`Value.beq?` is partial, so `KeyValues.lookup?`/`erase?` can get stuck.  `Value.KeyTy` rules that
+out for a key type; the model's key types (`CommentRef`, `ServerId`, `ThreadLocation`) have it
+because their values bottom out in one `string` or `int`. -/
 
-Read to the bottom, the way `CommentRef.beq?_eq_some` is and unlike every other use of a
-declaration in this development: what makes the comparison answer is that a value of one of these
-types carries nothing but a `string` or an `int`. -/
+/-- Types whose values `Value.beq?` always compares, and by equality.
 
-/-- The key types whose values `Value.beq?` compares, and compares by equality.
-
-Equality and not `Value.Equiv`: a struct value is compared field by field *by name*, so two values
-of one struct type carrying their fields in different orders compare equal while being different
-`Value`s.  The types below have one field apiece, so there is only one order to carry it in and the
-two readings coincide — which is what lets a map modelled over this be read with `=`. -/
+Equality rather than `Value.Equiv` is sound here because the types used have one field each, so
+field order cannot differ. -/
 def Value.KeyTy (td : TypeDecls) (kt : Ty) : Prop :=
   ∀ a b, a.HasType td kt → b.HasType td kt →
     ∃ x, Value.beq? a b = some x ∧ (x = true ↔ a = b)
 
-/-- A value typed as a struct whose declaration is one `string` field is that field holding a
-string.
-
-`CommentRef.eq_of_hasType` (Properties/Sorted.lean) read of any such declaration: `CommentRef` and
-`ServerId` are the ones the model has, and nothing in the argument is about either name. -/
+/-- A value of a struct with a single `string` field is that field holding a string.  Generalizes
+`CommentRef.eq_of_hasType` to cover `ServerId` too. -/
 theorem Value.eq_struct_string_of_hasType {td : TypeDecls} {name : String} {sd : StructDecl}
     {f : FieldName} {v : Value} (hd : td.ss.lookup name = some sd)
     (hfields : sd.fields = [(f, .string)]) (hv : v.HasType td (.struct name)) :
@@ -85,8 +61,7 @@ theorem Value.eq_struct_string_of_hasType {td : TypeDecls} {name : String} {sd :
   obtain ⟨s, rfl⟩ := Value.hasType_string_iff.mp (htys f .string w (by simp) (by simp))
   exact ⟨s, rfl⟩
 
-/-- So such a type is a key type: the comparison walks down to the one `string` either value
-carries. -/
+/-- So such a type is a key type. -/
 theorem Value.keyTy_struct_string {td : TypeDecls} {name : String} {sd : StructDecl}
     {f : FieldName} (hd : td.ss.lookup name = some sd) (hfields : sd.fields = [(f, .string)]) :
     Value.KeyTy td (.struct name) := by
@@ -121,8 +96,6 @@ theorem ThreadLocation.eq_of_hasType {td : TypeDecls} {v : Value}
         have e2 : (c == "LineNumber") = false := by simpa using h2
         simp [ThreadLocation, List.lookup, e1, e2] at hc
 
-/-- And `ThreadLocation` is a key type: the comparison is the constructors' names and then the one
-`int` a `LineNumber` carries. -/
 theorem ThreadLocation.keyTy {td : TypeDecls}
     (hd : td.is.lookup "ThreadLocation" = some ThreadLocation) :
     Value.KeyTy td (.ind "ThreadLocation") := by
@@ -136,29 +109,21 @@ theorem ThreadLocation.keyTy {td : TypeDecls}
 
 /-! ## A map as the function it binds keys to
 
-A hashmap value carries a `KeyValues`, and the recursions below rebind one at every step; what
-they have to *say* about one is which key it binds to what.  `KeyValues.Models` is the two read
-together: the assoc list the semantics produces beside the function it denotes, so an induction's
-hypotheses are equations about the function and the list's shape never appears in one. -/
+`KeyValues.Models` relates an assoc list to the function it denotes, so inductions state equations
+about the function rather than the list's shape. -/
 
 /-- `kvs` binds every key of type `kt` to what `f` says, and carries only well-typed bindings.
-
-The `lookup` clause is restricted to keys of the key type because that is all it could say: a key
-of another type is one `KeyValues.lookup?` may have no answer about, and no map read the model
-performs is at one. -/
+`lookup` covers only keys of type `kt`, since lookups at other keys may get stuck. -/
 structure KeyValues.Models (td : TypeDecls) (kt vt : Ty) (kvs : KeyValues)
     (f : Value → Option Value) : Prop where
   keys : ∀ p ∈ kvs, p.1.HasType td kt
   values : ∀ p ∈ kvs, p.2.HasType td vt
   lookup : ∀ k, k.HasType td kt → KeyValues.lookup? kvs k = some (f k)
 
-/-- A modelled map is a value of its hashmap type, which is what a `structNew` holding it and an
-`ArgsHaveType` passing it along need. -/
 theorem KeyValues.Models.hashmapHasType {td : TypeDecls} {kt vt : Ty} {kvs : KeyValues}
     {f : Value → Option Value} (h : KeyValues.Models td kt vt kvs f) :
     (Value.hashmap kvs).HasType td (.hashmap kt vt) := .hashmap h.keys h.values
 
-/-- And whatever it binds a key to is of its value type. -/
 theorem KeyValues.Models.valueHasType {td : TypeDecls} {kt vt : Ty} {kvs : KeyValues}
     {f : Value → Option Value} (h : KeyValues.Models td kt vt kvs f) {k v : Value}
     (hk : k.HasType td kt) (hf : f k = some v) : v.HasType td vt := by
@@ -168,13 +133,8 @@ theorem KeyValues.Models.valueHasType {td : TypeDecls} {kt vt : Ty} {kvs : KeyVa
 theorem KeyValues.Models.empty {td : TypeDecls} {kt vt : Ty} :
     KeyValues.Models td kt vt [] (fun _ => none) := ⟨by simp, by simp, fun _ _ => rfl⟩
 
-/-- An erase at a key of a key type answers, drops no binding it did not have to, and leaves every
-other key bound as it was.
-
-The conclusions are one induction, which is why they are one lemma: the walk compares every
-key — including those after the one that matched, which is what `KeyValues.erase?` does and the
-reason it is partial — so the answer at an unrelated key and the existence of the answer at all come
-out of the same case split. -/
+/-- An erase at a key of a key type succeeds and leaves every other key bound as it was.  One lemma
+because `KeyValues.erase?` compares every key, so both facts come from the same induction. -/
 theorem KeyValues.erase?_of_keyTy {td : TypeDecls} {kt : Ty} (hK : Value.KeyTy td kt)
     {kvs : KeyValues} (hkeys : ∀ p ∈ kvs, p.1.HasType td kt) {k : Value}
     (hk : k.HasType td kt) :
@@ -213,12 +173,8 @@ theorem KeyValues.erase?_of_keyTy {td : TypeDecls} {kt : Ty} (hK : Value.KeyTy t
         | true => rw [KeyValues.lookup?, KeyValues.lookup?, hc]
         | false => rw [KeyValues.lookup?, KeyValues.lookup?, hc, hother k' hk' hne]
 
-/-- So a put at a key of a key type answers too, and what comes out models the function with that
-one key rebound.
-
-The new function is existential rather than written out: nothing below reads it except through the
-equations here, and producing `fun k' => if k' = k then …` would be a classical `if` in a
-statement for no gain. -/
+/-- A put at a key of a key type succeeds and models the function with that key rebound.  The new
+function is existential to avoid a classical `if` in the statement. -/
 theorem KeyValues.Models.put {td : TypeDecls} {kt vt : Ty} (hK : Value.KeyTy td kt)
     {kvs : KeyValues} {f : Value → Option Value} (h : KeyValues.Models td kt vt kvs f)
     {k v : Value} (hk : k.HasType td kt) (hv : v.HasType td vt) :
@@ -252,8 +208,8 @@ theorem KeyValues.Models.put {td : TypeDecls} {kt vt : Ty} (hK : Value.KeyTy td 
       rw [KeyValues.lookup?, hx, hother k'' hk'' heq, h.lookup k'' hk'']
       simp [heq]
 
-/-- An erase that answers splits the assoc list: what it keeps, all keyed apart from `k`, and what it
-drops, all keyed at `k`.  Stated on the list itself, which is what `Map.toList` reads. -/
+/-- An erase splits the assoc list into kept bindings (keyed apart from `k`) and dropped ones (keyed
+at `k`).  Stated on the list, which is what `Map.toList` reads. -/
 theorem KeyValues.erase?_perm {kvs kvs' : KeyValues} {k : Value}
     (h : KeyValues.erase? kvs k = some kvs') :
     ∃ dropped, (kvs' ++ dropped).Perm kvs ∧ (∀ p ∈ dropped, Value.beq? p.1 k = some true) ∧
@@ -283,7 +239,6 @@ theorem KeyValues.erase?_perm {kvs kvs' : KeyValues} {k : Value}
       · exact hkeep q hq'
     · exact absurd h (by simp)
 
-/-- A lookup that finds a value found it at a binding whose key compares equal to `k`. -/
 theorem KeyValues.beq_of_lookup? {kvs : KeyValues} {k v : Value}
     (h : KeyValues.lookup? kvs k = some (some v)) :
     ∃ k', (k', v) ∈ kvs ∧ Value.beq? k' k = some true := by
@@ -300,7 +255,6 @@ theorem KeyValues.beq_of_lookup? {kvs : KeyValues} {k v : Value}
       exact ⟨k', List.mem_cons_of_mem _ hmem, hb⟩
     · exact absurd h (by simp)
 
-/-- The model's key types, read off the declarations `Model.DeclaresTypes` holds. -/
 theorem Model.DeclaresTypes.keyTyCommentRef {td : TypeDecls} (hd : Model.DeclaresTypes td) :
     Value.KeyTy td (.struct "CommentRef") := Value.keyTy_struct_string hd.commentRef rfl
 
@@ -312,25 +266,19 @@ theorem Model.DeclaresTypes.keyTyThreadLocation {td : TypeDecls} (hd : Model.Dec
 
 /-! ## The pool as its maps, and a node as the ref it is the thread of
 
-The values these bodies build and rebind, written out.  `structUpdate` rebinds a struct's fields
-in place (`FieldValues.update`), and `structNew` keeps the order the fields were written in, so every
-state either recursion threads carries the maps in the order `assembleCommentTrees` wrote them
-— which is what makes a field read and an update *compute* rather than needing a hypothesis about
-which fields the value has. -/
+The values these bodies build, written out.  `structNew` keeps field order and `structUpdate`
+rebinds in place, so field reads and updates on them compute. -/
 
-/-- The `CommentThreads` value whose maps are the given bindings. -/
 def threadsValue (nodes sids roots : KeyValues) : Value :=
   .struct "CommentThreads"
     [("commentTreeNodes", .hashmap nodes), ("serverCommentIds", .hashmap sids),
      ("locationRoots", .hashmap roots)]
 
-/-- The thread node of `ref` with `children` under it: what `registerServerCommentIds` inserts
-childless and what `CommentThread.addChild` puts one more child on. -/
+/-- The thread node of `ref` with `children`. -/
 def nodeValue (ref : Value) (children : List Value) : Value :=
   .struct "CommentThread" [("value", ref), ("children", .list children)]
 
-/-- The thread roots `threads` records at `loc`: `CommentThreads.node?`'s counterpart for the other
-map a pool is read out of. -/
+/-- `threads.locationRoots[loc]`. -/
 def CommentThreads.rootsAt? (threads loc : Value) : Option Value :=
   threads.lookupField? "locationRoots" loc
 
@@ -367,7 +315,6 @@ theorem threadsValue_hasType {td : TypeDecls} {nodes sids roots : KeyValues}
   · exact hs
   · exact hr
 
-/-- A node read out of a written-out pool is what the map it is read from binds the ref to. -/
 theorem node?_threadsValue {td : TypeDecls} {nodes sids roots : KeyValues}
     {fn : Value → Option Value}
     (hn : KeyValues.Models td (.struct "CommentRef") (.struct "CommentThread") nodes fn)
@@ -384,42 +331,18 @@ theorem rootsAt?_threadsValue {td : TypeDecls} {nodes sids roots : KeyValues}
   simp [CommentThreads.rootsAt?, Value.lookupField?, threadsValue, Value.field?, List.lookup_cons,
     hr.lookup loc hloc]
 
-/-! ## The batch `assembleCommentTrees` may be called on
+/-! ## Preconditions of `assembleCommentTrees` -/
 
-`LgtmLean`'s preconditions (`allCommentsHaveBackendId`, `allParentsInComments`,
-`commentRefsNodup`, `parentsCreatedBefore` — and `commentsAllInSameFileOrAllTopLevel`, which paid for
-an invariant this embedding's `CommentThreads.WellFormed` does not carry), read over `Value`s and
-with the one the deep embedding adds in front: a value is a `Comment` only if typing says so, where
-the shallow model's argument had the type. -/
+/-- What a batch must satisfy for `assembleCommentTrees` to assemble it.
 
-/-- What a batch of comments has to be for `assembleCommentTrees` to assemble it.
-
-A `structure … : Prop` rather than a conjunction, the way `CommentThreads.WellFormed` is: each clause
-keeps its name, and a proof reads one off by projection.
-
-What each clause pays for, which is the whole reason it is there:
-
-* `hasType` is the deep embedding's own.  A `Value` carries no type, so this is what says the field
-  reads below reach anything and what gives the refs, the server ids and the timestamps their types
-  — and a key type is what makes a map read answer at all (`Value.KeyTy`).
-* `backendIds` is `allCommentsHaveBackendId`: `registerServerCommentIds` reads `comment.backendId`
-  and has an `unreachable` on `none`, so a comment without one is a call with no value.
-* `parentsInBatch` is `allParentsInComments`: `linkReplies` resolves `comment.parent` through
-  `serverCommentIds` and has an `unreachable` where it is unbound, and what binds a parent id is the
-  batch's own comment carrying it.
-* `refsDistinguish` is `commentRefsNodup` in the form this development spends it in — a ref names at
-  most one comment of the batch — which is what makes "the timestamp of the comment at this node"
-  well defined, and so what makes the rank below a function.
-* `nodup` is the rest of `commentRefsNodup`: a comment listed twice would be put on its parent's
-  children twice, which `CommentThreads.WellFormed.childrenNodup` rules out.
-* `parentsCreatedBefore` is the batch's acyclicity.  Nothing else rules out two comments each
-  claiming the other as parent, and a pool whose child links cycle has no
-  `CommentThreads.WellFormed.childEdgeWf` — the clause `CommentThread.linearize` needs in order to
-  terminate.
-
-`commentsAllInSameFileOrAllTopLevel` has no counterpart: it paid for the shallow
-`hLocationsConsistent`, and `CommentThreads.WellFormed` has no such clause, so asking for it here
-would be a hypothesis nothing spends. -/
+* `hasType`: gives field reads their types, and keys a key type (`Value.KeyTy`).
+* `backendIds`: `registerServerCommentIds` is `unreachable` on a missing `backendId`.
+* `parentsInBatch`: `linkReplies` is `unreachable` on a parent id not in `serverCommentIds`.
+* `refsDistinguish`: a ref names at most one comment, so the rank below is well defined.
+* `nodup`: a comment listed twice would be added to its parent's children twice
+  (`CommentThreads.WellFormed.childrenNodup`).
+* `parentsCreatedBefore`: rules out cycles of parent links, giving
+  `CommentThreads.WellFormed.childEdgeWf`. -/
 structure CommentBatch.WellFormed (td : TypeDecls) (comments : List Value) : Prop where
   hasType : ∀ c ∈ comments, c.HasType td (.struct "Comment")
   backendIds : ∀ c ∈ comments, ∃ sid, c.field? "backendId" = some (.option (some sid))
@@ -432,15 +355,11 @@ structure CommentBatch.WellFormed (td : TypeDecls) (comments : List Value) : Pro
     c.field? "createdTimestamp" = some (.int i) →
     ∀ c' ∈ comments, ∀ j, c'.field? "backendId" = some (.option (some pid)) →
       c'.field? "createdTimestamp" = some (.int j) → j < i
-  /-- No comment is in the batch twice; with `refsDistinguish`, `commentRefsNodup`.  Spent on
-  `CommentThreads.WellFormed.childrenNodup`: a reply listed twice is linked twice. -/
   nodup : comments.Nodup
 
 /-! ### What typing gives about a comment's fields
 
-One lemma per field these bodies read, each one application of `Value.hasType_field` to the
-declaration `Model.DeclaresTypes` holds `Comment` to.  The option-valued fields are read at the value
-they carry rather than at the option, since that is the shape the `optionMatch` on them produces. -/
+Option-valued fields are stated at the carried value, the shape `optionMatch` produces. -/
 
 theorem Comment.hasType_ref {td : TypeDecls} {c : Value} (hd : Model.DeclaresTypes td)
     (hc : c.HasType td (.struct "Comment")) :
@@ -472,8 +391,6 @@ theorem Comment.hasType_parent {td : TypeDecls} {c pid : Value} (hd : Model.Decl
   cases hwTy with
   | optionSome h' => exact h'
 
-/-- A comment's `parent` is an option, so it either holds a server id or is empty — the split
-`linkReplies` makes on it. -/
 theorem Comment.parent_cases {td : TypeDecls} {c : Value} (hd : Model.DeclaresTypes td)
     (hc : c.HasType td (.struct "Comment")) :
     c.field? "parent" = some (.option none) ∨
@@ -494,19 +411,11 @@ theorem Comment.hasType_createdTimestamp {td : TypeDecls} {c : Value} (hd : Mode
 
 /-! ## Registering the batch: `registerServerCommentIds`
 
-The first walk.  It inserts a childless node for every comment under the comment's own
-ref and binds the comment's server id to that ref, leaving `locationRoots` alone — which is why the
-pool it answers with carries the `locationRoots` it was given.
+Inserts a childless node per comment under its ref and binds its server id to that ref.
+`locationRoots` is untouched.  Uses `backendIds`. -/
 
-`backendIds` is spent here and nowhere else: the `unreachable` on an empty `backendId` is the branch
-this never takes. -/
-
-/-- What one run of `registerServerCommentIds` leaves of the maps it rebinds.
-
-One clause per question the second walk asks the pool, each proved in the same induction that
-builds the derivation.  `nodeKeep` and `sidKeep` are what carry a binding made for one
-comment past the comments after it: a later insert at the same ref rebinds it to the same childless
-node, which is what makes `nodeOf` provable at the *head* of the list from a fact about the tail. -/
+/-- What `registerServerCommentIds` leaves of the maps.  `nodeKeep` and `sidKeep` carry a binding
+past later comments, which makes `nodeOf` provable at the head from a fact about the tail. -/
 private structure RegisteredFrom (comments : List Value) (fn fs fn' fs' : Value → Option Value) :
     Prop where
   nodeOf : ∀ c ∈ comments, ∀ ref, c.field? "ref" = some ref → fn' ref = some (nodeValue ref [])
@@ -634,19 +543,16 @@ private theorem registerServerCommentIds.apply_exists {td : TypeDecls} {gs : Glo
 
 /-! ## The location a comment's thread is rooted at
 
-`linkReplies` turns a root comment's `CommentLocation` into the `ThreadLocation` its bucket of
-`locationRoots` is keyed by, by calling `CommentLocation.asThreadLocation`.  `threadLocOf` is what
-that call answers with, read off the value, so that the induction below can speak of the key before
-the call that produces it is built. -/
+`threadLocOf` is the value-level `CommentLocation.asThreadLocation`, so the induction can name a
+root's `locationRoots` key before the call producing it is built. -/
 
-/-- The `ThreadLocation` a `CommentLocation` value names, and `none` for a value that is not one. -/
+/-- The `ThreadLocation` a `CommentLocation` value names, or `none`. -/
 def threadLocOf : Value → Option Value
   | .ind "CommentLocation" "TopLevel" [] => some (.ind "ThreadLocation" "TopLevel" [])
   | .ind "CommentLocation" "FileLocation" [floc] =>
     (floc.field? "startLine").map fun l => .ind "ThreadLocation" "LineNumber" [l]
   | _ => none
 
-/-- And the same read off a comment: the location it carries, as a thread location. -/
 def Comment.threadLoc? (c : Value) : Option Value := (c.field? "location").bind threadLocOf
 
 /-- A value typed as a `CommentLocation` is `TopLevel`, or a `FileLocation` carrying a file
@@ -676,8 +582,6 @@ theorem CommentLocation.eq_of_hasType {td : TypeDecls} {v : Value}
         have e2 : (c == "FileLocation") = false := by simpa using h2
         simp [CommentLocation, List.lookup, e1, e2] at hc
 
-/-- So a call to `CommentLocation.asThreadLocation` on a well-typed location has a value, and the
-value is `threadLocOf`'s. -/
 theorem CommentLocation.asThreadLocation.apply_exists {td : TypeDecls} {gs : Globals}
     (hDeclares : Model.Declares td gs) {loc : Value}
     (hloc : loc.HasType td (.ind "CommentLocation")) :
@@ -701,9 +605,7 @@ theorem CommentLocation.asThreadLocation.apply_exists {td : TypeDecls} {gs : Glo
       (Eval.Yields.indMatch (.varRef (by yields_lookup)) rfl
         (.indNew (.cons (.structGet (.varRef (by yields_lookup)) hn) .nil)))
 
-/-- And nothing else: a call to it answers with `threadLocOf`'s value and no other, which is
-`Eval.unique` read at this declaration.  This is what lets the statement of the theorem below name
-the call where its proof names the function. -/
+/-- Lets the final theorem's statement name the call while its proof uses `threadLocOf`. -/
 theorem CommentLocation.asThreadLocation.eq_threadLocOf {td : TypeDecls} {gs : Globals}
     (hDeclares : Model.Declares td gs) {loc l : Value}
     (hloc : loc.HasType td (.ind "CommentLocation"))
@@ -716,7 +618,6 @@ theorem CommentLocation.asThreadLocation.eq_threadLocOf {td : TypeDecls} {gs : G
       obtain rfl : l = l' := Eval.unique hbody hbody'
       exact hl'
 
-/-- A call to `CommentThread.addChild` on a node puts one more child on the front of it. -/
 theorem CommentThread.addChild.apply_of_node {td : TypeDecls} {gs : Globals}
     {ref child : Value} {children : List Value}
     (hnode : (nodeValue ref children).HasType td (.struct "CommentThread"))
@@ -729,42 +630,27 @@ theorem CommentThread.addChild.apply_of_node {td : TypeDecls} {gs : Globals}
         (.lcons (.varRef (by yields_lookup)) (.structGet (.varRef (by yields_lookup)) rfl))
         .nil)))
 
-/-- Two nodes of one ref with the same children are the same node, read backwards: what a node the
-pool binds a ref to says about the children under it. -/
 theorem nodeValue_children_inj {ref : Value} {ch ch' : List Value}
     (h : nodeValue ref ch = nodeValue ref ch') : ch = ch' := by
   simpa [nodeValue] using h
 
 /-! ## Linking the batch: `linkReplies`
 
-The second walk, and the one that does the work: a reply's ref is put on the children of the node its
-parent's server id resolves to, and a root comment's ref is put in the bucket of `locationRoots` its
-location keys.
+A reply's ref is added to its parent's children; a root's ref to the `locationRoots` bucket at its
+location.  Uses `parentsInBatch` (as `hparents`, via `serverCommentIds`) and that every registered
+server id has a node. -/
 
-`parentsInBatch` is spent here — through the `serverCommentIds` map `registerServerCommentIds`
-built, which is what the hypothesis `hparents` below is — and so is the invariant that every
-registered server id has a node, which is what rules out the second `unreachable`. -/
-
-/-- What `linkReplies` keeps true of the node pool: a node is the node of its own key, and every
-child under it is the ref of a comment of the batch whose parent resolves, through `fs`, to that
-key.
-
-This is the one invariant the whole statement rests on.  It gives
-`CommentThreads.WellFormed.rootMatchesKey` directly, `childrenRegistered` through the comment it
-names being one the batch registered, and the rank that witnesses `childEdgeWf` through that
-comment's parent having been created earlier. -/
+/-- The key invariant of `linkReplies`: a node is the node of its own key, and each child is the ref
+of a batch comment whose parent resolves through `fs` to that key.  Gives `rootMatchesKey`,
+`childrenRegistered`, and the rank for `childEdgeWf`. -/
 def NodesLinked (comments : List Value) (fs fn : Value → Option Value) : Prop :=
   ∀ ref node, fn ref = some node → ∃ ch, node = nodeValue ref ch ∧
     ∀ child ∈ ch, ∃ c ∈ comments, ∃ pid, c.field? "ref" = some child ∧
       c.field? "parent" = some (.option (some pid)) ∧ fs pid = some ref
 
-/-- The bucket of `locationRoots` a root comment is added to, which is the one place either
-recursion branches on what a map already holds: a location with no bucket yet gets a new one, and a
-location with one gets the ref on the front of it.
-
-Stated under every environment binding what the expression reads (`Env.Describes`) rather than under
-the environment the `let`s build, so that the map it produces is in hand before the derivation that
-produces it — which is what lets the induction below apply its hypothesis to the new state. -/
+/-- Adding a root to its `locationRoots` bucket: a new bucket, or the ref consed onto the old one.
+Stated under any environment satisfying `Env.Describes`, so the new map is known before the
+derivation and the induction hypothesis can be applied to it. -/
 private theorem linkReplies.eval_newRoots {td : TypeDecls} {gs : Globals}
     {nodes sids roots : KeyValues} {fr : Value → Option Value} {loc c ref : Value}
     (hd : Model.DeclaresTypes td)
@@ -834,11 +720,8 @@ private theorem linkReplies.eval_newRoots {td : TypeDecls} {gs : Globals}
         (.lcons (.structGet (.varRef (by yields_lookup [hcomment])) hrefField) (.varRef rfl))
         herase)
 
-/-- What one run of `linkReplies` over `rest` leaves of the pool.
-
-`childKeep` and `rootKeep` are what make this one induction rather than the separate ones `LgtmLean` needs: a
-child put on a node, or a ref put in a bucket, has to survive the comments after it, and here the
-fact that it does is proved at the same time as the fact that it was put there at all. -/
+/-- What `linkReplies` over `rest` leaves of the pool.  `childKeep` and `rootKeep` show additions
+survive later comments, within the same induction. -/
 private structure LinkedFrom (comments rest : List Value)
     (fs fn fr fn' fr' : Value → Option Value) : Prop where
   linked : NodesLinked comments fs fn'
@@ -855,8 +738,7 @@ private structure LinkedFrom (comments rest : List Value)
     ∃ refs, fr' loc = some (.list refs) ∧ ref ∈ refs
   childrenNodup : ∀ ref ch, fn' ref = some (nodeValue ref ch) → ch.Nodup
 
-/-- The children of every node are duplicate-free and include no ref of a comment still to be
-linked: what keeps a child from being put on a node twice. -/
+/-- Every node's children are duplicate-free and exclude refs still to be linked. -/
 private def ChildrenFresh (rest : List Value) (fn : Value → Option Value) : Prop :=
   ∀ ref ch, fn ref = some (nodeValue ref ch) →
     ch.Nodup ∧ ∀ child ∈ ch, ∀ c ∈ rest, c.field? "ref" = some child → False
@@ -866,9 +748,7 @@ private theorem ChildrenFresh.tail {c : Value} {rest : List Value} {fn : Value �
   fun ref ch hn => ⟨(h ref ch hn).1,
     fun child hch c' hc' => (h ref ch hn).2 child hch c' (List.mem_cons_of_mem _ hc')⟩
 
-/-- `ChildrenFresh`'s counterpart for `locationRoots`: the roots recorded are duplicate-free and
-include no ref of a comment still to be linked.  Read off the assoc list itself, since that is what
-`CommentThreads.WellFormed.rootsNodup` is about. -/
+/-- `ChildrenFresh` for `locationRoots`, stated on the assoc list as `rootsNodup` is. -/
 private def RootsFresh (rest : List Value) (roots : KeyValues) : Prop :=
   (KeyValues.listItems roots).Nodup ∧
     ∀ r ∈ KeyValues.listItems roots, ∀ c ∈ rest, c.field? "ref" = some r → False
@@ -877,8 +757,8 @@ private theorem RootsFresh.tail {c : Value} {rest : List Value} {roots : KeyValu
     (h : RootsFresh (c :: rest) roots) : RootsFresh rest roots :=
   ⟨h.1, fun r hr c' hc' => h.2 r hr c' (List.mem_cons_of_mem _ hc')⟩
 
-/-- Putting a fresh `ref` on the front of the bucket at `loc` keeps the roots duplicate-free, and adds
-no root but `ref`: the erase drops the old bucket, and whatever else it drops only shrinks the list. -/
+/-- Consing a fresh `ref` onto the bucket at `loc` keeps the roots duplicate-free and adds only
+`ref`. -/
 private theorem listItems_put {roots rootsE : KeyValues} {loc ref : Value} {existing : List Value}
     (herase : KeyValues.erase? roots loc = some rootsE)
     (hold : existing = [] ∨ KeyValues.lookup? roots loc = some (some (.list existing)))
@@ -1150,13 +1030,10 @@ private theorem linkReplies.apply_exists {td : TypeDecls} {gs : Globals}
 
 /-! ## Reading a map at a key nothing says is a key
 
-Every clause of `CommentThreads.WellFormed` quantifies over the `Value`s a pool could be read at, not
-only over the well-typed ones, where everything above is stated of a key of the key type.  What
-closes the gap is that a `CommentRef` is *rigid*: `Value.beq?` answers `true` against it only for the
-value itself, so a read that found something was at a key the map holds — and the map holds
-`CommentRef`s. -/
+`CommentThreads.WellFormed` quantifies over all keys, not just well-typed ones.  A `CommentRef` is
+*rigid* (`Value.beq?` is `true` against it only for itself), so a successful read was at a key the
+map holds. -/
 
-/-- An extraction that left nothing behind was from the one-field list holding what it found. -/
 theorem FieldValues.extract?_eq_some_nil {f : FieldName} {fbs : FieldValues} {b : Value}
     (h : FieldValues.extract? f fbs = some (b, [])) : fbs = [(f, b)] := by
   cases fbs with
@@ -1174,13 +1051,8 @@ theorem FieldValues.extract?_eq_some_nil {f : FieldName} {fbs : FieldValues} {b 
       | none => rw [hrec] at h; simp at h
       | some p => rw [hrec] at h; simp at h
 
-/-- A `true` comparison against a struct value of one `string` field identifies the value it was
-compared with.
-
-`Value.KeyTy` is the same answer between two values *of the key type*; this asks nothing of the
-second value, which is what the clauses of `CommentThreads.WellFormed` need.  It holds because such
-a value has one shape all the way down: the comparison matching its one field by name, and the
-fields left over being none, is the other value being it. -/
+/-- A `true` comparison against a value of a single-`string`-field struct identifies the other value.
+Unlike `Value.KeyTy`, asks nothing of the other value's type. -/
 theorem Value.eq_of_beq?_struct_string {name : String} {f : FieldName} {s : String} {b : Value}
     (h : Value.beq? (.struct name [(f, .string s)]) b = some true) :
     b = .struct name [(f, .string s)] := by
@@ -1212,20 +1084,17 @@ theorem Value.eq_of_beq?_struct_string {name : String} {f : FieldName} {s : Stri
     · simp at h
   | _ => simp [Value.beq?] at h
 
-/-- So a `CommentRef` is rigid. -/
 theorem CommentRef.eq_of_beq? {td : TypeDecls} (hd : Model.DeclaresTypes td) (a b : Value)
     (ha : a.HasType td (.struct "CommentRef")) (h : Value.beq? a b = some true) : a = b := by
   obtain ⟨s, rfl⟩ := Value.eq_struct_string_of_hasType hd.commentRef rfl ha
   exact (Value.eq_of_beq?_struct_string h).symm
 
-/-- And so is a `ServerId`. -/
 theorem ServerId.eq_of_beq? {td : TypeDecls} (hd : Model.DeclaresTypes td) (a b : Value)
     (ha : a.HasType td (.struct "ServerId")) (h : Value.beq? a b = some true) : a = b := by
   obtain ⟨s, rfl⟩ := Value.eq_struct_string_of_hasType hd.serverId rfl ha
   exact (Value.eq_of_beq?_struct_string h).symm
 
-/-- A lookup that found something was at a key of the key type, provided the key type is rigid: the
-comparison that answered `true` was against a key the map holds. -/
+/-- With a rigid key type, a successful lookup was at a key of that type. -/
 theorem KeyValues.keyHasType_of_lookup? {td : TypeDecls} {kt : Ty} {kvs : KeyValues}
     (hrigid : ∀ a b, a.HasType td kt → Value.beq? a b = some true → a = b)
     (hkeys : ∀ p ∈ kvs, p.1.HasType td kt) {k v : Value}
@@ -1242,8 +1111,6 @@ theorem KeyValues.keyHasType_of_lookup? {td : TypeDecls} {kt : Ty} {kvs : KeyVal
     · exact ih (fun q hq => hkeys q (List.mem_cons_of_mem _ hq)) hl
     · simp at hl
 
-/-- A node read out of a written-out pool was read at a `CommentRef`, and so at the key the map
-models. -/
 theorem node?_threadsValue_eq {td : TypeDecls} {nodes sids roots : KeyValues}
     {fn : Value → Option Value} (hd : Model.DeclaresTypes td)
     (hn : KeyValues.Models td (.struct "CommentRef") (.struct "CommentThread") nodes fn)
@@ -1260,17 +1127,12 @@ theorem node?_threadsValue_eq {td : TypeDecls} {nodes sids roots : KeyValues}
 
 /-! ## The rank that makes the child links well founded
 
-`CommentThreads.WellFormed.childEdgeWf` is the clause the shallow model's `hAllCommentTreeNodesAreLive`
-reachability development pays for, and it is paid for here the same way: by `parentsCreatedBefore`.
-A child link runs from a comment's parent to the comment, and the parent was created strictly
-earlier, so "how much later than the batch's last comment this node's comment was created" decreases
-along every link.
+By `parentsCreatedBefore`, a parent is strictly older than its child, so "latest batch timestamp
+minus this node's timestamp" decreases along every child link.  The rank is total (as
+`CommentThreads.wellFounded_childEdge_of_rank` needs); `refsDistinguish` makes its junk cases
+unreachable. -/
 
-Total, as `refLe` (Properties/Sorted.lean) is and for the same reason —
-`CommentThreads.wellFounded_childEdge_of_rank` needs a function — and `refsDistinguish` is what makes
-the junk answers unreachable where it is spent. -/
-
-/-- The timestamp a comment records, and `0` where it records none. -/
+/-- A comment's timestamp, or `0`. -/
 def CommentBatch.timestamp (c : Value) : Int :=
   match c.field? "createdTimestamp" with
   | some (.int i) => i
@@ -1317,9 +1179,7 @@ theorem CommentBatch.refTimestamp_eq {comments : List Value} {c ref : Value} (hc
         (by simpa using List.find?_some hfind) href
     rfl
 
-/-- The rank: how much later than the batch's last comment the comment at this node was created.
-A node whose `value` names no comment of the batch ranks at the bound, which is a case no registered
-node is in. -/
+/-- The rank.  A node naming no batch comment ranks at the bound; no registered node does. -/
 noncomputable def CommentBatch.nodeRank (comments : List Value) (node : Value) : Nat :=
   match node.field? "value" with
   | some ref => (CommentBatch.timeBound comments - CommentBatch.refTimestamp comments ref).toNat
@@ -1330,8 +1190,7 @@ theorem CommentBatch.nodeRank_nodeValue {comments : List Value} {ref : Value}
     CommentBatch.nodeRank comments (nodeValue ref children) =
       (CommentBatch.timeBound comments - CommentBatch.refTimestamp comments ref).toNat := rfl
 
-/-- The thread location a well-typed comment's own location names is a `ThreadLocation`: what a read
-of `locationRoots` at it needs, since a map read is only answered at a key of the key type. -/
+/-- Needed to read `locationRoots` at the comment's thread location. -/
 theorem Comment.hasType_threadLoc {td : TypeDecls} {gs : Globals}
     (hDeclares : Model.Declares td gs) {c loc : Value}
     (hc : c.HasType td (.struct "Comment")) (h : Comment.threadLoc? c = some loc) :
@@ -1345,11 +1204,8 @@ theorem Comment.hasType_threadLoc {td : TypeDecls} {gs : Globals}
 
 /-! ## Every comment is in a thread
 
-`hasNode` says a comment has a node; this says the node is part of a *tree* — reachable from a thread
-root by following child links, which is `CommentThread.HasRef` (Properties/Sorted.lean).  It is the
-counterpart of the shallow model's `hAllCommentTreeNodesAreLive`, and it is proved the way that one
-is: by induction on how much later than the batch's earliest comment a comment was created, a reply's
-parent being earlier and so already reachable. -/
+Every comment's node is reachable from a thread root (`CommentThread.HasRef`).  Proved by strong
+induction on timestamp: a reply's parent is older, so already reachable. -/
 
 /-- A timestamp no comment of the batch is earlier than. -/
 def CommentBatch.timeFloor (comments : List Value) : Int :=
@@ -1367,11 +1223,8 @@ theorem CommentBatch.timeFloor_le_timestamp {comments : List Value} {c : Value}
       simp only [CommentBatch.timeFloor, List.foldr_cons] at this ⊢
       omega
 
-/-- A ref one child link below a ref of a thread is itself a ref of that thread.
-
-An induction over `CommentThread.HasRef`: at a child the new link goes below the old one, and at the
-root the node *is* the node of the ref it names — which is what `hreg` is for, every node the pool
-holds being the node of its own key (`hshape`). -/
+/-- A ref one child link below a ref of a thread is also in that thread.  `hreg`/`hshape` identify a
+node with the node of its own key. -/
 theorem CommentThread.hasRef_of_child {threads : Value}
     (hshape : ∀ ref node, CommentThreads.node? threads ref = some node →
       ∃ ch, node = nodeValue ref ch)
@@ -1394,10 +1247,8 @@ theorem CommentThread.hasRef_of_child {threads : Value}
   | @child thread childRef childNode r childRefs hchildField hmem hchildNode hrest ih =>
     exact .child hchildField hmem hchildNode (ih ⟨childRef, hchildNode⟩ hnode)
 
-/-- Every comment of the batch is a comment of the thread rooted at one of the thread roots.
-
-Stated of any pool with the facts the assembly gives it, so that the strong induction is written
-once and the final theorem spends it as one step. -/
+/-- Every batch comment is in the thread of some recorded root.  Stated for any pool with the
+assembly's facts. -/
 private theorem reachable_of_assembled {td : TypeDecls} {comments : List Value} {threads : Value}
     (hd : Model.DeclaresTypes td) (hBatch : CommentBatch.WellFormed td comments)
     (hshape : ∀ ref node, CommentThreads.node? threads ref = some node →
@@ -1451,23 +1302,11 @@ private theorem reachable_of_assembled {td : TypeDecls} {comments : List Value} 
 
 /-! ## The theorem
 
-`assembleCommentTrees` is the first walk and then the second, started at the empty pool; everything they answer for is already proved of the walks, and
-what is left here is to start them — the empty pool models the empty map — and to read the clauses of
-`CommentThreads.WellFormed` off `NodesLinked`. -/
+Both walks from the empty pool; what remains is reading `CommentThreads.WellFormed` off
+`NodesLinked`. -/
 
-/-- What `assembleCommentTrees` answers with, said of the pool it answers with: it is well formed,
-every comment of the batch has a node in it, every reply is a child of the node of the comment its
-`parent` names, every child in it is such a reply, and every root comment is a thread root at its
-location.
-
-`replyIsChild` and `childIsReply` are the two directions of "the pool respects the structure the
-batch implies": no parent link the batch records is missing from the pool, and no child in the pool
-is one the batch does not record.  `hasNode` and `reachableFromRoot` are the two readings of "every
-comment of the batch is in the result": it has a node, and that node is part of a tree.
-
-The location in `rootAtLocation` is `Comment.threadLoc?`, the `ThreadLocation` the comment's own
-location names; `CommentLocation.asThreadLocation.eq_threadLocOf` is what reads that off a call to
-the declaration the body actually makes. -/
+/-- `threads` is what `assembleCommentTrees` builds from `comments`.  `replyIsChild` and
+`childIsReply` say the pool's child links are exactly the batch's parent links. -/
 structure CommentThreads.AssembledFrom (td : TypeDecls) (comments : List Value) (threads : Value) :
     Prop where
   wellFormed : CommentThreads.WellFormed td threads
@@ -1488,25 +1327,14 @@ structure CommentThreads.AssembledFrom (td : TypeDecls) (comments : List Value) 
   rootAtLocation : ∀ c ∈ comments, ∀ ref loc, c.field? "ref" = some ref →
     c.field? "parent" = some (.option none) → Comment.threadLoc? c = some loc →
     ∃ refs, CommentThreads.rootsAt? threads loc = some (.list refs) ∧ ref ∈ refs
-  /-- And every comment of the batch is in a thread: a comment of the tree rooted at one of the
-  thread roots `locationRoots` records.  `hasNode` says a comment has a node; this says the node is
-  part of a tree. -/
+  /-- Every batch comment is in the tree of some recorded root. -/
   reachableFromRoot : ∀ c ∈ comments, ∀ ref, c.field? "ref" = some ref →
     ∃ loc refs root node, CommentThreads.rootsAt? threads loc = some (.list refs) ∧ root ∈ refs ∧
       CommentThreads.node? threads root = some node ∧ CommentThread.HasRef threads node ref
-  /-- Every node is the node of a comment of the batch. -/
   nodeIsComment : ∀ ref node, CommentThreads.node? threads ref = some node →
     ∃ c ∈ comments, c.field? "ref" = some ref
-  /-- Every root the pool records has a node. -/
   rootsRegistered : CommentThreads.RootsRegistered threads
 
-/-- A call to `assembleCommentTrees` on a batch the checks accept has a value, and the value is a
-pool assembled from that batch.
-
-That the call has a value at all is what the `unreachable`s cost: `Eval` has no rule for the
-form, so this is where `backendIds` and `parentsInBatch` are spent.  `refsDistinguish` and
-`parentsCreatedBefore` are spent on `CommentThreads.WellFormed.childEdgeWf` alone, through the rank
-above. -/
 theorem assembleCommentTrees.apply_exists {td : TypeDecls} {gs : Globals}
     (hDeclares : Model.Declares td gs) {comments : List Value}
     (hBatch : CommentBatch.WellFormed td comments) :
@@ -1729,11 +1557,7 @@ theorem assembleCommentTrees.apply_exists {td : TypeDecls} {gs : Globals}
     · obtain ⟨ch, hnode⟩ := hhasNode c hc r hcr
       exact ⟨_, hnode⟩
 
-/-! ## The model's own tables
-
-`Model.Declares` above is a condition on the tables, and `modelProgram` meets it in every clause
-by `rfl`.  So this is the theorem read as a fact about the model rather than about any table that
-happens to declare the right things, and it is what says that hypothesis is not vacuous. -/
+/-! ## The model's own tables [ref:model_declares] -/
 
 theorem assembleCommentTrees.apply_exists_modelProgram {comments : List Value}
     (hBatch : CommentBatch.WellFormed modelProgram.typeDecls comments) :
@@ -1745,9 +1569,7 @@ theorem assembleCommentTrees.apply_exists_modelProgram {comments : List Value}
 
 /-! ## A batch the checks accept
 
-`CommentBatch.WellFormed` is several conditions at once, and a theorem whose hypothesis cannot be met
-proves nothing.  This is one batch that meets it — a top-level comment and a reply to it — so the
-theorem above says something about at least this call. -/
+Shows `CommentBatch.WellFormed` is satisfiable: a top-level comment and a reply. -/
 
 private def testRef (id : String) : Value := .struct "CommentRef" [("id", .string id)]
 
@@ -1833,8 +1655,7 @@ private theorem testBatch_wellFormed :
         simp [testComment, testServerId, Value.field?, List.lookup_cons] at hb
   · simp [testBatch, testComment, testRef]
 
-/-- So the assembly of that batch has a value, and the pool it answers with records its one reply as
-a child of its one root. -/
+/-- Assembling that batch succeeds and records the reply as a child of the root. -/
 private example : ∃ threads, modelProgram.Apply "assembleCommentTrees" [.list testBatch] threads ∧
     CommentThreads.AssembledFrom modelProgram.typeDecls testBatch threads :=
   assembleCommentTrees.apply_exists_modelProgram testBatch_wellFormed

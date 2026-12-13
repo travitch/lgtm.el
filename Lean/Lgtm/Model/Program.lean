@@ -12,43 +12,25 @@ public import Lgtm.Model.Repositories.Operations
 
 /-! # The model as one program
 
-The model is written across modules, one subject to a module, but the type checker and the
-relational semantics are both stated about a `Program`: one table of types and one table of globals
-that every body is checked and run against.  `modelProgram` is that `Program` — the model's
-declarations, all of them, collected into the artifact the rest of the language is about.
-
-This is not where anything is checked; `Lgtm.Model.Tests` is.  Collecting the declarations
-and running the checker over them are separate so that a caller wanting the model as a `Program` —
-to evaluate a call, to state a theorem about a declaration under the globals it is really checked
-against — does not import a module of tests to get it.
+`modelProgram` collects the declarations of every model module into one `Program`.  It is checked
+in `Lgtm.Model.Tests`, kept separate so users of the program need not import the tests.
 
 ## Adding a module
 
-A new `Lgtm/Model/Foo.lean` joins the model in two steps:
+1. In `Foo.lean`, list its declarations as `Model.Foo.structDecls`, `Model.Foo.inductiveDecls` and
+   `Model.Foo.funcDecls` (omitting empty ones).
+2. Here, `public import` it and append its lists below.
 
-1. In `Foo.lean`, list what it declares as `Model.Foo.structDecls`, `Model.Foo.inductiveDecls` and
-   `Model.Foo.funcDecls`, leaving out the lists for kinds it declares none of.
-2. Here, `public import` it and append its lists to the fields below.
+`Model.Tests` and `Model.WellTyped` need no change.  Add a struct to `Model.DeclaresTypes` if a
+well-formedness predicate reads it, and a declaration to `Model.Declares` if a theorem calls it.
 
-Nothing in `Model.Tests`, which checks `modelProgram`, and nothing in `Model.WellTyped`, whose
-theorem runs that same check: both are about whatever this is, and neither names a declaration.  A
-new struct that a well-formedness predicate is stated about does belong in `Model.DeclaresTypes`,
-and a new declaration that a theorem about a call names belongs in `Model.Declares` below — those
-are the one place a name is written down twice.
-
-Appending rather than keying by name is deliberate.  `Program` is a list per kind and the tables are
-derived from it by `Program.globals` and friends; whether two modules declared the same name twice
-is then a condition on the program, which is what `Model.Tests` decides rather than something this
-assembly could quietly resolve. -/
+Lists are appended rather than keyed by name, so duplicate names are reported by `Model.Tests`
+rather than silently resolved. -/
 
 @[expose] public section
 
-/-- Every declaration of the model, under the tables they are all checked and run against.
-
-The order is the order the modules are imported in and, within a module, the order its lists are
-written in.  Order means nothing to the type checker — every body is checked against all of the
-globals, its own and those declared after it alike — but extraction preserves it, so it is the
-declaration order of the model and worth keeping stable. -/
+/-- Every declaration of the model.  Order is irrelevant to type checking but extraction preserves
+it, so keep it stable. -/
 def modelProgram : Program where
   structDecls := List.flatten [
     Model.Basic.structDecls,
@@ -69,27 +51,15 @@ def modelProgram : Program where
     Model.Repositories.funcDecls,
     Model.Interface.Helpers.funcDecls]
 
-/-- The tables a theorem about a call into the model is read against: the model's structs under the
-model's names, and the model's declarations under theirs.
+/-- `td` and `gs` hold the model's declarations under their own names.  [tag:model_declares]
 
-`Model.DeclaresTypes` is the first half, extended here rather than restated because the two are
-wanted in different places.  A lemma reading a field type calls nothing and takes the parent
-(`CommentManager.hasType_get?` and the lemmas beside it); a theorem about a call needs both, since a
-body calls another declaration by *mentioning its name* and a `varRef` resolves through the globals
-table the body is run under (`FuncDecl.apply_of_eval_app`) — nothing ties the name a body writes to
-the `FuncDecl` this module collected, and a table holding something else under
-`"CommentManager.get"` runs a different program.  So the clauses below are the other half of what it
-means for a table to be the model's, and this is the one hypothesis that says it.
+Theorems about calls take this because a body calls another declaration by name, and a `varRef`
+resolves through whatever globals table it runs under (`FuncDecl.apply_of_eval_app`); nothing else
+ties that name to the model's `FuncDecl`.  `Model.declares_modelProgram` discharges it for the
+model's own tables.
 
-Bundled because unbundled it is a line per name in every signature.  The cost
-is that a theorem taking this asks for every name in it, including those its own proof never calls;
-it comes to nothing where the tables are the model's, which is where they are really wanted, and
-`Model.declares_modelProgram` discharges every clause at once.  A theorem that wants to be read
-against an arbitrary table can still take the single lookup it needs — the clauses are projections,
-so `hDeclares.get` is what it is passed, and `hDeclares.toDeclaresTypes` is what a lemma asking for
-the parent gets.
-
-Clauses arrive as the theorems that read a struct or call a name arrive. -/
+Bundled to keep signatures short, at the cost of asking for names a proof may not use.  Clauses are
+added as theorems need them. -/
 structure Model.Declares (td : TypeDecls) (gs : Globals) : Prop extends Model.DeclaresTypes td where
   get : gs.lookup "CommentManager.get" = some CommentManager.get
   asAlist : gs.lookup "CommentThreads.asAlist" = some CommentThreads.asAlist
@@ -163,8 +133,6 @@ structure Model.Declares (td : TypeDecls) (gs : Globals) : Prop extends Model.De
   assignCommitsToRepositoryHistories : gs.lookup "assignCommitsToRepositoryHistories" =
     some assignCommitsToRepositoryHistories
 
-/-- Prove the relationship between Lean-level declarations and
-the names they are referenced by in the model. -/
 theorem Model.declares_modelProgram :
     Model.Declares modelProgram.typeDecls modelProgram.globals :=
   ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,

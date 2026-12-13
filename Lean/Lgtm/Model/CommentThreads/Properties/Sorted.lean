@@ -11,28 +11,19 @@ meta import Lgtm.Lang.Guarantee
 
 /-! # The order `CommentThreads.toThreadsOrdered` returns threads in
 
-What the shallow model proves of `toThreadsOrdered` by unfolding it, proved here of the calls the
-relational semantics says it has: each location's group of threads occurs as a contiguous run of the
-result, and within a run the threads are in timestamp order.
+Each location's threads form a contiguous run of the result, in timestamp order.  Also: calls to
+`linearize` and `linearizeWithDepth` on a registered node have a value and never go wrong.
 
-Every hypothesis the shallow version did not need is one the deep embedding has to say out loud.
-`gs` must declare the names these bodies call, since a `varRef` resolves through the globals table
-and nothing says that table is the model's — that is `Model.Declares`, one hypothesis holding both
-the struct declarations these proofs read and the lookups they would otherwise list name by name.  And the invariants the shallow
-`CommentThreads`
-carried as fields of the structure become `CommentManager.WellFormed` and
-`CommentThreads.WellFormed`, which is the whole of what makes a thread node's `value` resolve back
-to the comment whose timestamp ordered it. -/
+Theorems take `Model.Declares` [ref:model_declares] and the `WellFormed` invariants, which let a
+thread node's `value` resolve back to the comment whose timestamp ordered it. -/
 
 @[expose] public section
 
 /-! ## Sortedness
 
-`listIsSortedPredicate` is the shallow model's own predicate, over the `Int`s the DSL's timestamps
-are rather than over an arbitrary `Ord`: `Value.cmp?` answers for `int`s with Lean's own `≤` (see
-`Value.le?_int`), so that is where the order a sort produced is read. -/
+Stated over `Int`s, since `Value.cmp?` on `int`s is Lean's `≤` (`Value.le?_int`). -/
 
-/-- The values are in nondecreasing order: each one is at most everything after it. -/
+/-- Each value is at most everything after it. -/
 def listIsSortedPredicate (values : List Int) : Prop :=
   match values with
   | [] => True
@@ -44,22 +35,17 @@ theorem listIsSortedPredicate_iff_pairwise (l : List Int) :
   | nil => simp [listIsSortedPredicate]
   | cons a l ih => simp [listIsSortedPredicate, ih]
 
-/-- The `Int` a key carries, and a junk answer where it carries none.
-
-Total, because `List.map_mergeSort` needs a function; what the keys really are is `int`s, which is
-what `CommentManager.timestampIsInt` supplies, so the junk answer is never reached. -/
+/-- The `Int` a key carries, or junk.  Total because `List.map_mergeSort` needs a function; the junk
+is unreachable since keys are `int`s (`CommentManager.timestampIsInt`). -/
 private def keyInt (p : Value × Value) : Int :=
   match p.2 with
   | .int i => i
   | _ => 0
 
-/-- The keys a key-sort put in order are in order, given they are all `int`s.
+/-- A key-sort over `int` keys leaves the keys sorted.
 
-`Value.sortByKey` compares with `Value.le?`, which is neither transitive nor total over values at
-large — two values of types with no ordering between them are a pair it has no answer for — so the
-comparison is carried over to the `Int`s the keys hold, where both hold.  `List.map_mergeSort` is
-the carrying over: the two comparisons agree on the pairs this sort asks about, which is all a sort
-depends on. -/
+`Value.le?` is neither transitive nor total over all values, so the comparison is transferred to
+the keys' `Int`s via `List.map_mergeSort`. -/
 private theorem pairwise_keyInt_sortByKey {vks : List (Value × Value)}
     (hint : ∀ p ∈ vks, ∃ i : Int, p.2 = .int i) :
     ((Value.sortByKey vks).map keyInt).Pairwise (· ≤ ·) := by
@@ -75,17 +61,10 @@ private theorem pairwise_keyInt_sortByKey {vks : List (Value × Value)}
     (fun a b => by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega) (vks.map keyInt)
   simpa using this
 
-/-! ## Helpers over lists
+/-! ## Helpers over lists -/
 
-The facts about lists this development needs that the library states the other way round. -/
-
-/-- A list with an element the predicate accepts splits at the *first* such element: everything
-before it is turned down, and it is accepted.
-
-What `Eval.listFindIndex_some_intro` asks for, which is the search's short circuit read as a fact about
-the list — `pre ++ w :: post` with `pre` all turned down is the whole of what makes `pre.length` the
-index found.  Classical, since nothing is assumed decidable: the split exists, and which element it
-is at is not computed here. -/
+/-- A list splits at the first element the predicate accepts, as `Eval.listFindIndex_some_intro`
+asks.  Classical, since the predicate is not assumed decidable. -/
 theorem exists_first_of_mem {α : Type} {l : List α} (P : α → Prop) {x : α} (hx : x ∈ l)
     (hP : P x) : ∃ pre w post, l = pre ++ w :: post ∧ (∀ u ∈ pre, ¬P u) ∧ P w := by
   classical
@@ -108,9 +87,8 @@ private theorem infix_flatten_of_mem {α : Type} {l : List α} {ls : List (List 
   obtain ⟨s, t, rfl⟩ := List.append_of_mem h
   exact ⟨s.flatten, t.flatten, by simp⟩
 
-/-- An element of either of two lists of the same length is half of one of the pairs their zip
-carries: the converse of `List.of_mem_zip`, which is what reads a premise stated over a zip — as
-every `Eval` rule that calls a function per element states its own — at one particular element. -/
+/-- Converse of `List.of_mem_zip` for equal-length lists; reads a per-element `Eval` premise stated
+over a zip at one element. -/
 theorem exists_mem_zip_of_mem_left {α β : Type} {as : List α} {bs : List β}
     (hlen : as.length = bs.length) {a : α} (ha : a ∈ as) : ∃ b, (a, b) ∈ as.zip bs := by
   obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp ha
@@ -125,11 +103,8 @@ theorem exists_mem_zip_of_mem_right {α β : Type} {as : List α} {bs : List β}
   exact ⟨as[i], List.mem_zip_of_getElem? (List.getElem?_eq_getElem hi')
     (List.getElem?_eq_getElem hi)⟩
 
-/-- A pointwise existential over a list is a list of witnesses: the converse of what every `Eval`
-rule that calls a function per element demands, which is a premise over a zip rather than one
-answer per element.  Building the zip's second half is what a forward proof needs and an inversion
-proof never does — inverting one of those rules is handed the zip already, where constructing a
-derivation of one has to produce it from one witness per element of the list being walked. -/
+/-- Turns a pointwise existential into a list of witnesses zipped with the input, the form of the
+per-element premise of `Eval` rules.  Needed when constructing derivations. -/
 theorem exists_zip_of_forall_exists {α β : Type} {l : List α} {P : α → β → Prop}
     (h : ∀ x ∈ l, ∃ y, P x y) : ∃ ys, l.length = ys.length ∧ ∀ p ∈ l.zip ys, P p.1 p.2 := by
   induction l with
@@ -145,24 +120,12 @@ theorem exists_zip_of_forall_exists {α β : Type} {l : List α} {P : α → β 
 
 /-! ## Comparing two comment refs
 
-What `==` answers when the two sides are `CommentRef`s, which is the one comparison the
-declarations below actually run and the one place a theorem here reads a declaration to the bottom
-rather than reading a field off a value.
+`Value.beq?` is partial, and comparability of a type does not in general imply it answers (see
+`Progress.lean`).  For `CommentRef` it does, since its only field is a `string`. -/
 
-`Value.beq?` is partial, and `Ty.comparable` — the type checker's side of it — is not enough to say
-it answers: nothing in this development derives totality of the comparison from comparability of the
-type, and `Progress.lean`'s module docstring says why it is still open in general.  What makes it
-answerable *here* is that `CommentRef`'s whole content is one `string` field, so a value typed as
-one has exactly one shape and the comparison is a finite computation with no appeal to
-`TypeDecls.budget`. -/
-
-/-- A value typed as a `CommentRef` is one field holding one string.
-
-Canonical forms taken all the way down, where `Value.eq_struct_of_hasType` stops at the struct: the
-names clause of `Value.HasType` is a permutation of the declaration's names, so a `CommentRef`
-value carries the declaration's one field and no second binding of it, and the typing clause then
-says what that field holds.  Ruling out a second binding is what keeps `Value.beq?` from giving up
-on a pair of well-typed values. -/
+/-- A value typed as a `CommentRef` is one field holding one string.  Unlike
+`Value.eq_struct_of_hasType`, this also rules out a duplicate binding, which would make
+`Value.beq?` fail. -/
 private theorem CommentRef.eq_of_hasType {td : TypeDecls} {v : Value}
     (hd : td.ss.lookup "CommentRef" = some CommentRef)
     (hv : v.HasType td (.struct "CommentRef")) :
@@ -177,12 +140,7 @@ private theorem CommentRef.eq_of_hasType {td : TypeDecls} {v : Value}
   obtain ⟨s, rfl⟩ := Value.hasType_string_iff.mp (htys "id" .string w rfl rfl)
   exact ⟨s, rfl⟩
 
-/-- So comparing two of them has an answer, and the answer is whether they are the same value.
-
-Each use is read off this one statement: the answer exists at all, which is what rules out
-`Stuck.equalsIncomparable`; it is `true` at a ref compared with itself, which is what makes a search
-find the selected ref; and it is `false` at a ref that is not it, which is what makes the search
-pass over the refs before it. -/
+/-- Comparing two `CommentRef`s answers, and the answer is whether they are equal. -/
 theorem CommentRef.beq?_eq_some {td : TypeDecls} {a b : Value}
     (hd : td.ss.lookup "CommentRef" = some CommentRef)
     (ha : a.HasType td (.struct "CommentRef")) (hb : b.HasType td (.struct "CommentRef")) :
@@ -194,10 +152,8 @@ theorem CommentRef.beq?_eq_some {td : TypeDecls} {a b : Value}
 
 /-! ## Every location's threads
 
-`asAlist` reads each location's root comments out of the manager, hands the list to
-`sortThreadLists`, and sorts what comes back by location.  The sort by location rearranges and
-nothing else, so every group in the result is one of those `sortThreadLists` answers — which is what
-makes the sortedness within a group a fact about `sortThreadLists` alone. -/
+`asAlist` passes each location's root comments to `sortThreadLists`, then sorts the results by
+location.  That sort only permutes, so every group is a `sortThreadLists` result. -/
 
 theorem CommentThreads.asAlist.sortThreadLists_apply_of_mem {td : TypeDecls} {gs : Globals}
     {threads manager : Value} {groups : List Value}
@@ -269,7 +225,7 @@ theorem CommentThreads.asAlist.sortThreadLists_apply_of_mem {td : TypeDecls} {gs
     obtain rfl : tvs = [locv, .list cs] := Eval.Yields.eq_of_args htev htlen
       (.cons (.varRef (by simp [lgtm_env])) (.cons (.varRef (by simp [lgtm_env])) .nil))
     exact ⟨locv, cs, htvs, hmanagerComments⟩
-  -- Putting the two together: the group, the location it is at, and the comments it came from.
+  -- The group, its location, and the comments it came from.
   intro group hgroup
   obtain ⟨entry, hpair⟩ :=
     exists_mem_zip_of_mem_right hslen (Value.mem_sortWith.mp hgroup)
@@ -289,12 +245,9 @@ theorem CommentThreads.asAlist.sortThreadLists_apply_of_mem {td : TypeDecls} {gs
 
 /-! ## One location's threads
 
-`sortThreadLists` is where the order comes from: it sorts a location's root comments by timestamp
-and then replaces each comment by the thread node its ref resolves to.  So the threads it hands back
-are in the order the comments' timestamps put them in, which is what this says — the timestamps
-being the ones `manager` records, which is where both well-formedness hypotheses are spent: the one
-on `threads` is what gets from a node back to the ref it is bound to, and the one on `manager` is
-what gets from that ref back to the comment the key was read off. -/
+`sortThreadLists` sorts a location's root comments by timestamp, then replaces each by its thread
+node.  Well-formedness of `threads` maps a node back to its ref, and of `manager` maps the ref back
+to the comment whose timestamp was the key. -/
 
 theorem CommentThreads.asAlist.sortThreadLists.isSortedByTimestamp {td : TypeDecls} {gs : Globals}
     {threads manager loc : Value} {roots : List Value} {result : Value}
@@ -389,8 +342,7 @@ theorem CommentThreads.asAlist.sortThreadLists.isSortedByTimestamp {td : TypeDec
   simp [CommentManager.rootTimestamp?, hThreadsWF.rootMatchesKey ref thread hnoderef, hget, hi',
     keyInt]
 
-/-- Every group `asAlist` produces is a location's threads in timestamp order: the two halves above
-put together, one for where a group comes from and one for the order it is in. -/
+/-- Every group `asAlist` produces is a location's threads in timestamp order. -/
 theorem CommentThreads.asAlist.threadLocationsSortedByTimestamp {td : TypeDecls} {gs : Globals}
     {threads manager : Value} {groups : List Value}
     (hDeclares : Model.Declares td gs)
@@ -412,10 +364,8 @@ theorem CommentThreads.asAlist.threadLocationsSortedByTimestamp {td : TypeDecls}
 
 /-! ## The whole list
 
-`toThreadsOrdered` runs the groups together, so each group's list of threads is a contiguous run of
-the result and keeps the order `sortThreadLists` gave it.  This is the statement the shallow model
-proves by unfolding `asAlist`; here the `asAlist` the flatten ran over is what the existential hands
-back. -/
+`toThreadsOrdered` concatenates the groups, so each group is a contiguous, sorted run of the
+result. -/
 
 theorem CommentThreads.toThreadsOrdered.groupsAreSorted {td : TypeDecls} {gs : Globals}
     {threads manager : Value} {ordered : List Value}
@@ -459,10 +409,7 @@ theorem CommentThreads.toThreadsOrdered.groupsAreSorted {td : TypeDecls} {gs : G
 
 /-! ## The model's own table
 
-`Model.Declares` above is a condition on the tables, and `modelProgram` meets it by `rfl` in
-every clause: the model declares each of those names under its own name.  So this is the
-theorem read as a fact about the model rather than about any table that happens to declare the right
-things, and it is what says that hypothesis is not vacuous. -/
+The theorem above instantiated at `modelProgram` [ref:model_declares]. -/
 
 theorem CommentThreads.toThreadsOrdered.groupsAreSorted_modelProgram {threads manager : Value}
     {ordered : List Value}
@@ -483,9 +430,8 @@ theorem CommentThreads.toThreadsOrdered.groupsAreSorted_modelProgram {threads ma
   exact CommentThreads.toThreadsOrdered.groupsAreSorted Model.declares_modelProgram
     hThreadsWF hManagerWF happly
 
-/-- One call to `linearize` taken apart exactly: the list it returns is the comment the manager has
-under the ref the node names, followed by one run per child in the order some sort put the
-children in, each run the answer to a call on that child's node. -/
+/-- Inversion of a `linearize` call: the node's comment, then one run per child (in some sorted
+order), each the result of the recursive call. -/
 theorem CommentThread.linearize.apply_inv_shape {td : TypeDecls} {gs : Globals}
     {threads manager thread : Value} {comments : List Value}
     (hDeclares : Model.Declares td gs)
@@ -571,12 +517,7 @@ theorem CommentThread.linearize.apply_inv_shape {td : TypeDecls} {gs : Globals}
             (.cons (.varRef (by simp [lgtm_env, CommentThread.linearize])) .nil)))
       exact ⟨node, hnode, hrapply⟩
 
-/-- One call to `linearize` taken apart: the list it returns holds the comment the manager has
-under the ref the node names, and one run per child, each the answer to a call on that child's
-node.
-
-The children are reached through the sort, which rearranges and nothing else —
-`Value.mem_sortWith` is the step — so nothing here is said about the order the runs come in. -/
+/-- Like the above, but forgetting the order of the runs (via `Value.mem_sortWith`). -/
 theorem CommentThread.linearize.apply_inv {td : TypeDecls} {gs : Globals}
     {threads manager thread : Value} {comments : List Value}
     (hDeclares : Model.Declares td gs)
@@ -598,26 +539,19 @@ theorem CommentThread.linearize.apply_inv {td : TypeDecls} {gs : Globals}
 
 /-! ## Existence: a call to `linearize` on a registered, well-founded thread pool returns
 
-Everything above inverts an `Eval` that is assumed to exist; what follows builds one.  The shallow
-model's `linearizeRecWithFuel` is total by a fuel parameter, whatever `commentTreeNodes` holds;
-`linearize` instead asks `CommentThreads.WellFormed` for the facts fuel stands in for —
-`childrenRegistered`, so the recursion never meets a dangling ref, and
-`childEdgeWf`, so it never meets a cycle — and this is where that trade is cashed in. -/
+Builds an `Eval` derivation.  Termination relies on `childrenRegistered` (no dangling refs) and
+`childEdgeWf` (no cycles). -/
 
-/-- The order `linearize`'s sort puts two child refs in: the manager's timestamp order, with a
-junk `false` answer on a ref the manager does not cover.
-
-Total, because `Eval.listSortBy_intro` needs a `Value → Value → Bool`; what two refs' created timestamps
-really are is `Int`s as long as the manager covers both, which is what `CommentThreads.NodesCovered`
-supplies at every pair this sort asks about, so the junk answer is never reached. -/
+/-- The comparison `linearize`'s sort uses: timestamp order, with junk `false` for uncovered refs.
+Total because `Eval.listSortBy_intro` needs a `Value → Value → Bool`; `NodesCovered` makes the junk
+unreachable. -/
 private def refLe (manager a b : Value) : Bool :=
   match (CommentManager.get? manager a).bind (fun c => c.field? "createdTimestamp"),
       (CommentManager.get? manager b).bind (fun c => c.field? "createdTimestamp") with
   | some (.int i), some (.int j) => decide (i ≤ j)
   | _, _ => false
 
-/-- `refLe` read off the timestamps directly, once both refs are known to resolve to comments with
-`int` timestamps: the match in its definition is then forced down its one live branch. -/
+/-- `refLe` on refs whose comments have `int` timestamps. -/
 private theorem refLe_eq_decide {manager a b ca cb : Value} {i j : Int}
     (ha : CommentManager.get? manager a = some ca)
     (hi : ca.field? "createdTimestamp" = some (.int i))
@@ -626,11 +560,8 @@ private theorem refLe_eq_decide {manager a b ca cb : Value} {i j : Int}
     refLe manager a b = decide (i ≤ j) := by
   simp [refLe, ha, hb, hi, hj]
 
-/-- A call to `expectComment` — the closure `linearize` lets over the manager it was called
-with — at a ref the manager covers.  Every site that calls it (the head of the list, each pair the
-sort compares, and nowhere else) differs only in the caller's own environment and in the expression
-that produced `ref`, which is what `callerEnv` and `argE` abstract over; the closure itself, and so
-the body this runs, is the same wherever it is called from. -/
+/-- A call to `linearize`'s `expectComment` closure at a ref the manager covers.  `callerEnv` and
+`argE` abstract over the call sites. -/
 private theorem CommentThread.linearize.apply_expectComment {td : TypeDecls} {gs : Globals}
     {threads manager thread : Value} {callerEnv : Env} {argE : Expression} {ref ca : Value}
     (hGet : gs.lookup "CommentManager.get" = some CommentManager.get)
@@ -652,14 +583,7 @@ private theorem CommentThread.linearize.apply_expectComment {td : TypeDecls} {gs
       (CommentManager.get.apply_of_get? hManager hrefHasType hcGet))
     (.varRef (by yields_lookup))
 
-/-- `comparisonFunction`'s body, evaluated at two refs the manager covers: two calls to
-`expectComment`, built by `apply_expectComment`, two `structGet`s reading their timestamps, and
-`Eval.Yields.le` over the two `Int`s — whose answer is `refLe manager a b`, by `refLe_eq_decide`,
-which is the fact the caller (the sort's comparison premise) actually wants.
-
-Nothing is asked of the two comments beyond the timestamps they carry: the reads are
-`Value.field?` of whatever the calls returned, so the canonical form of a `Comment` value costs
-nothing here. -/
+/-- `comparisonFunction`'s body at two covered refs evaluates to `refLe manager a b`. -/
 private theorem CommentThread.linearize.apply_comparisonFunction_body {td : TypeDecls}
     {gs : Globals} {threads manager thread : Value} {a b ca cb : Value} {i j : Int} {env1 : Env}
     (hGet : gs.lookup "CommentManager.get" = some CommentManager.get)
@@ -690,15 +614,8 @@ private theorem CommentThread.linearize.apply_comparisonFunction_body {td : Type
       (.varRef (by yields_lookup))) hcbj)
     (by simp)
 
-/-- A node the pool holds is held in its `commentTreeNodes` map under the ref it is registered
-under, as the two premises `Eval.hashmapGet_intro` asks for: the map it ran in, and the answer
-`KeyValues.lookup?` gave.
-
-`CommentThreads.node?` is one `Value.lookupField?`, which collapses a missing field, a key no answer
-could be given about and a key the map does not bind into one `none`; this is that read taken back
-apart.  Where `CommentThreads.hasType_node?` spends the same lookup on the node's *type*, this
-spends it on the lookup itself — which is what a proof building a get needs and what no inversion
-proof here has needed, every one of them being handed the `KeyValues` by the `Eval` it inverts. -/
+/-- Splits `CommentThreads.node?` into the two premises `Eval.hashmapGet_intro` asks for: the map,
+and `KeyValues.lookup?`'s answer. -/
 private theorem CommentThreads.lookup?_of_node? {threads ref node : Value} {kvs : KeyValues}
     (hfield : threads.field? "commentTreeNodes" = some (.hashmap kvs))
     (h : CommentThreads.node? threads ref = some node) :
@@ -706,20 +623,9 @@ private theorem CommentThreads.lookup?_of_node? {threads ref node : Value} {kvs 
   simp only [CommentThreads.node?, Value.lookupField?, hfield] at h
   simpa [Option.join_eq_some_iff] using h
 
-/-- The body of the flat mapping `linearize` runs over its children, at a child ref the pool has a
-node for: the node is read out of `commentTreeNodes` — which is where `childrenRegistered` is spent,
-the `none` branch being an `unreachable` and so having no value at all — and what the body returns
-is what the recursive call on that node returned.
-
-Abstracted over the environment the way `apply_expectComment` is, so that the caller need not write
-out the `let`s this sits under, and over `Env.Describes` rather than over one hypothesis per
-name: the names it reads, the one it resolves through the globals, and the globals themselves
-are the whole of what it asks, which is one bundle and one `constructor` at the call site.
-
-The bindings are asked for at `env.bindings` rather than at `Env.lookup` — which is `Env.Describes`'
-own choice and the reason it has an `unshadowed` clause: the recursive call resolves *its own* name
-through the globals, so saying that the arguments are local bindings rather than globals of
-those names is part of what makes the call the one `hLinearize` names. -/
+/-- The per-child body of `linearize`'s flat map, at a registered child ref, returns the recursive
+call's result.  The environment is abstracted by `Env.Describes`, whose `unshadowed` clause ensures
+the recursive call resolves `linearize` through the globals. -/
 private theorem CommentThread.linearize.eval_childBody {td : TypeDecls} {gs : Globals}
     {manager node r : Value} {cs : List Value} {env : Env} {thfvs : FieldValues} {kvs : KeyValues}
     (hLinearize : gs.lookup "CommentThread.linearize" = some CommentThread.linearize)
@@ -750,21 +656,11 @@ private theorem CommentThread.linearize.eval_childBody {td : TypeDecls} {gs : Gl
       (.cons (.varRef (by yields_lookup)) .nil)))
     (by simpa [hEnv.globals] using happly)
 
-/-- A call to `linearize` on a node the pool holds has a value.  The shallow model buys this with
-a fuel parameter; here the hypotheses are the invariants that buy it.
+/-- A call to `linearize` on a registered node has a value.
 
-`childEdgeWf` is the recursion's measure, so being *registered* is what has to carry through the
-induction — `CommentThreads.ChildEdge` relates a node to the node of one of its children and
-requires the parent registered, which is why the induction hypothesis is stated of a node the pool
-holds rather than of any node at all.  `childrenRegistered` is what keeps it carrying: a child ref
-of a registered node is registered, so the `unreachable` on the `none` branch of
-`threads.commentTreeNodes[childRef]` is never the branch taken.
-
-The remaining hypotheses pay for the other `unreachable` and for the sort.  `NodesCovered` says a
-registered node names a comment the manager holds, which is what `expectComment` needs at the head
-of the list and at each pair the sort compares; `CommentManager.WellFormed` is what gives those
-comments `int` timestamps (`CommentManager.timestampIsInt`), which is what `refLe` compares and so
-what makes `Eval.listSortBy_intro` have a `cmp` to be held to at every pair of children. -/
+By induction on `childEdgeWf`, over registered nodes; `childrenRegistered` keeps children
+registered, avoiding the `unreachable` on a missing child.  `NodesCovered` keeps `expectComment` off
+its `unreachable`, and `CommentManager.WellFormed` gives `int` timestamps for `refLe`. -/
 @[lgtm_result]
 theorem CommentThread.linearize.apply_exists {td : TypeDecls} {gs : Globals}
     {threads manager thread ref : Value}
@@ -774,8 +670,7 @@ theorem CommentThread.linearize.apply_exists {td : TypeDecls} {gs : Globals}
     (hCovered : CommentThreads.NodesCovered manager threads)
     (hNode : CommentThreads.node? threads ref = some thread) :
     ∃ cs, CommentThread.linearize.Apply td gs [threads, manager, thread] (.list cs) := by
-  -- The pool and the map its nodes are read out of, as *values*: this body reads them rather than
-  -- being handed them by an `Eval` to invert.
+  -- Destructure the pool and its node map.
   obtain ⟨thfvs, rfl⟩ := Value.eq_struct_of_hasType hThreadsWF.hasType
   obtain ⟨mv, hmfield, hmty⟩ :=
     Value.hasType_field hThreadsWF.hasType hDeclares.commentThreads
@@ -816,9 +711,8 @@ theorem CommentThread.linearize.apply_exists {td : TypeDecls} {gs : Globals}
     obtain ⟨c, hc⟩ := hCovered r node hnode
     obtain ⟨i, hi⟩ := CommentManager.timestampIsInt hDeclares.toDeclaresTypes hManagerWF hc
     exact ⟨c, i, hc, hi⟩
-  -- One list per child, each the answer to the recursive call on that child's node.  Stated under
-  -- every environment that binds what the body reads, so the list is in hand before the `let`s the
-  -- body sits under are built and `exists_zip_of_forall_exists` can collect them.
+  -- One list per child from the recursive call, chosen before the environment is built so that
+  -- `exists_zip_of_forall_exists` can collect them.
   have hchild : ∀ r ∈ childRefs, ∃ cs, ∀ env : Env,
       Env.Describes env gs
         [("threads", .struct "CommentThreads" thfvs), ("manager", manager), ("childRef", r)]
@@ -895,25 +789,9 @@ theorem CommentThread.linearize_hasAllThreadComments_modelProgram
 
 /-! ## Going wrong
 
-`Stuck` read along a body, which is the other half of progress — and it is a corollary of the
-half above rather than a second proof of it.  `Eval.not_stuck` (Lang/Progress.lean) says that an
-expression with a value is not stuck, so `CommentThread.linearize.apply_exists` already answers for
-every form this body and the bodies it calls into reach: the induction on `childEdgeWf`, the
-invariants it spends and the places it spends them are written once, above.
+Corollaries of the existence results via `Eval.not_stuck`. -/
 
-Proving it directly would read that proof a second time for failure — one lemma per declaration
-(`CommentManager.get`, `expectComment`, `comparisonFunction`, the body of the flat mapping over the
-children) refuting each rule of `Stuck` in turn, with an inversion principle at every field read and
-every call to the closure, because a mismatch rule speaks of the value a subexpression produced
-rather than of a derivation.  Determinism (`Eval.unique`) is what makes that unnecessary: the
-value a `Stuck` derivation's premise produced *is* the one the construction produced. -/
-
-/-- A call to `linearize` on a node the pool holds never goes wrong.
-
-`CommentThread.linearize.apply_exists` through `Eval.not_stuck`: the call has a value, and an
-expression with a value does not reach a form no rule of `Eval` can fire on.
-
-So this asks for exactly what the construction proof asks for and nothing more. -/
+/-- A call to `linearize` on a registered node never goes wrong. -/
 @[lgtm_progress]
 theorem CommentThread.linearize.not_stuck_body {td : TypeDecls} {gs : Globals}
     {threads manager thread ref : Value}
@@ -931,8 +809,7 @@ theorem CommentThread.linearize.not_stuck_body {td : TypeDecls} {gs : Globals}
 
 /-! ## `linearizeWithDepth`
 
-The same construction as `linearize`'s, with the depth carried through the induction: the body is
-`linearize`'s with each comment paired with the depth, and the recursive call made one deeper. -/
+As for `linearize`, with the depth carried through the induction. -/
 
 /-- `CommentThread.linearize.apply_expectComment` for `linearizeWithDepth`'s closure. -/
 private theorem CommentThread.linearizeWithDepth.apply_expectComment {td : TypeDecls}
@@ -989,8 +866,7 @@ private theorem CommentThread.linearizeWithDepth.apply_comparisonFunction_body {
       (.varRef (by yields_lookup))) hcbj)
     (by simp)
 
-/-- `CommentThread.linearize.eval_childBody` for `linearizeWithDepth`, whose recursive call is made
-at one more than the depth it was called at. -/
+/-- `CommentThread.linearize.eval_childBody` for `linearizeWithDepth`, recursing at depth + 1. -/
 private theorem CommentThread.linearizeWithDepth.eval_childBody {td : TypeDecls} {gs : Globals}
     {manager node r : Value} {d : Int} {cs : List Value} {env : Env} {thfvs : FieldValues}
     {kvs : KeyValues}
@@ -1027,8 +903,7 @@ private theorem CommentThread.linearizeWithDepth.eval_childBody {td : TypeDecls}
         (.cons (.varRef (by yields_lookup)) .nil))))
     (by simpa [hEnv.globals] using happly)
 
-/-- A call to `linearizeWithDepth` on a node the pool holds, at any depth, has a value: the
-hypotheses are `CommentThread.linearize.apply_exists`'s. -/
+/-- `CommentThread.linearize.apply_exists` for `linearizeWithDepth`, at any depth. -/
 @[lgtm_result]
 theorem CommentThread.linearizeWithDepth.apply_exists {td : TypeDecls} {gs : Globals}
     {threads manager depth thread ref : Value}
@@ -1133,7 +1008,7 @@ theorem CommentThread.linearizeWithDepth.apply_exists {td : TypeDecls} {gs : Glo
     ⟨.cons "childRef" (hchildTy p.1 (Value.mem_sortWith.mp (List.of_mem_zip hp).1)) .nil,
       hvev p hp _ (by constructor <;> yields_lookup [CommentThread.linearizeWithDepth])⟩
 
-/-- A call to `linearizeWithDepth` on a node the pool holds never goes wrong. -/
+/-- A call to `linearizeWithDepth` on a registered node never goes wrong. -/
 @[lgtm_progress]
 theorem CommentThread.linearizeWithDepth.not_stuck_body {td : TypeDecls} {gs : Globals}
     {threads manager depth thread ref : Value}

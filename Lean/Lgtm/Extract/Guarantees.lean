@@ -5,15 +5,15 @@ public meta import Lgtm.Lang.Guarantee
 
 /-! # Guarantees as extractor input
 
-`lgtm_guarantees%` is the guarantee theorems recorded by `@[lgtm_progress]`, `@[lgtm_result]` and `@[lgtm_well_formed]` in
-everything the module using it imports, as a `Guarantees` literal, so `extractProgram` stays pure
-and no `.olean` is read at run time.  `modelGuarantees` is in `Extract.ModelGuarantees`. -/
+`lgtm_guarantees%` elaborates to a `Guarantees` literal of the theorems tagged `@[lgtm_progress]`,
+`@[lgtm_result]` and `@[lgtm_well_formed]` in the current imports.  This keeps `extractProgram` pure
+and avoids reading `.olean`s at run time. -/
 
 @[expose] public section
 
 namespace Extract
 
-/-- One guarantee theorem: its name and its hypotheses, pretty-printed. -/
+/-- A guarantee theorem's name and pretty-printed hypotheses. -/
 structure GuaranteeThm where
   name : String
   hypotheses : List String
@@ -52,7 +52,6 @@ meta def guaranteesExpr (es : List GuaranteeEntry) : MetaM Expr := do
   mkListLit (mkApp2 (mkConst ``Prod [.zero, .zero]) (mkConst ``String)
     (mkConst ``GuaranteeInfo)) pairs
 
-/-- The guarantees recorded in everything imported. -/
 syntax (name := lgtmGuarantees) "lgtm_guarantees%" : term
 
 open Lean Elab Term in

@@ -106,8 +106,8 @@ end
 
 /-! ## Values as literal expressions
 
-What a generated function returns is written as an expression with no free variables, so the
-closure it lives in captures nothing and `Value.hasTypeB` can check it exactly. -/
+Generated function results are closed expressions, so their closures capture nothing and
+`Value.hasTypeB` can check them exactly. -/
 
 partial def _root_.Value.toLit (td : TypeDecls) : Ty → Value → Except String Expression
   | .bool, .bool b => .ok (.boolLit b)

@@ -14,8 +14,7 @@ meta import Lgtm.Lang.Guarantee
 
 /-! # Progress and typing for `cancelCommentCreation`
 
-The body is a struct update of its argument followed by an `ok`: nothing it evaluates can fail on a
-`State`, so progress needs only that the argument is one. -/
+The body is a struct update and an `ok`, so progress needs only that the argument is a `State`. -/
 
 @[expose] public section
 
@@ -101,9 +100,8 @@ theorem cancelCommentCreation.preserves_wellFormed {td : TypeDecls} {gs : Global
 
 /-! # Progress and typing for `completeCommentWithContent`
 
-The body calls the server through a closure the configuration carries, so progress is relative to
-that closure not going wrong (`Value.CallNotStuck`).  Otherwise it needs the thread pools a comment
-can be added to to be well formed: `CommentThreads.addComment` is what reads them. -/
+Progress is relative to the configuration's server closure not going wrong (`Value.CallNotStuck`),
+and needs the pools `CommentThreads.addComment` reads to be well formed. -/
 
 /-- The configuration's `createReviewCommentFunction` never goes wrong on a file manager and a
 `Comment`. -/
@@ -112,9 +110,9 @@ def State.CreateCommentNotStuck (td : TypeDecls) (state : Value) : Prop :=
     ∀ fm c, fm.HasType td (.struct "ModifiedFileManager") → c.HasType td (.struct "Comment") →
       Value.CallNotStuck td f [fm, c]
 
-/-- `completeCommentWithContent` never goes wrong on a `State` and a `string`, given that its thread
-pools are well formed and the server call does not go wrong.  It may still have no value, since
-`createReviewCommentFunction` may diverge; `apply_exists` is where it is assumed not to. -/
+/-- `completeCommentWithContent` never goes wrong on a `State` and a `string`, given well-formed
+thread pools and a server call that does not go wrong.  It may still diverge with the server call;
+`apply_exists` assumes it does not. -/
 theorem completeCommentWithContent.not_stuck {td : TypeDecls} {gs : Globals}
     {state content : Value}
     (hDeclares : Model.Declares td gs)
@@ -892,11 +890,10 @@ theorem completeCommentWithContent.records_comment {td : TypeDecls} {gs : Global
 
 /-! # Progress and typing for `addRemoteComments`
 
-The body fetches the batch through a closure the configuration carries, so progress is relative to
-that closure answering (`State.GetRemoteConversationsReturns`).  The rest needs only a `State`: every
-check the body makes on the batch is one the evaluation can answer, and a batch that passes them is
-one the `unreachable`s in `applyBaseThreads` and `applyCurrentThreads` are never reached on.
-`Globals.WellTyped` is spent on typing the predicate the file batch check hands `allEntries`. -/
+Progress is relative to the configuration's fetch closure answering
+(`State.GetRemoteConversationsReturns`); otherwise it needs only a `State`.  A batch passing the
+body's checks never reaches the `unreachable`s in `applyBaseThreads` and `applyCurrentThreads`.
+`Globals.WellTyped` types the predicate passed to `allEntries`. -/
 
 /-- `addRemoteComments` checks against the model's tables. -/
 theorem addRemoteComments.wellTyped :
@@ -953,12 +950,9 @@ theorem addRemoteComments.preserves_wellFormed {td : TypeDecls} {gs : Globals}
 
 /-! # Progress and typing for the selection operations
 
-`selectNextThread` and `selectPreviousThread` read the pool for the given version of the active file
-through `toThreadsOrdered`, so they need its roots registered and its nodes covered by the manager
-(`State.WellFormed.filePoolsCovered`).  `selectNextComment` and `selectPreviousComment` linearize the
-selected thread, so they also need the selection to be in its pool
-(`State.WellFormed.selectionsValid`).  The `unreachable` on a missing active file is ruled out by
-`State.WellFormed.activeFileTracked`. -/
+The thread operations call `toThreadsOrdered`, which needs `filePoolsCovered`
+[ref:file_pools_covered].  The comment operations linearize the selected thread, which also needs
+`selectionsValid`.  `activeFileTracked` rules out the `unreachable` on a missing active file. -/
 
 /-- `selectNextThread` checks against the model's tables. -/
 theorem selectNextThread.wellTyped :

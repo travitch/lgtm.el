@@ -35,7 +35,6 @@ def itemMarker (line : String) : Option String :=
     if !digits.isEmpty && rest.take 2 == ['.', ' '] then some (String.ofList digits ++ ". ")
     else none
 
-/-- Split Markdown text into blocks. -/
 def parseDoc (doc : String) : List DocBlock := Id.run do
   let mut out : Array DocBlock := #[]
   let mut cur : Option DocBlock := none
@@ -84,10 +83,10 @@ def escapeDocChar : Char → String
   | '\\' => "\\=\\"
   | c => c.toString
 
-/-- Inline Markdown to docstring text.  A code span becomes `x', or `X` when it is just a
-parameter's name, or `g' when it names a global (`names` maps IR names to elisp names); text
-already quoted elisp-style (`x') is kept; a parameter named as a word is upper-cased (`params` maps
-IR names to their upper-cased elisp names).  An apostrophe inside a word needs no escape. -/
+/-- Inline Markdown to docstring text.  A code span becomes `x'; one naming a parameter becomes its
+upper-cased name (from `params`) and one naming a global its elisp name (from `names`).  Elisp-style
+`x' is kept, parameters named as words are upper-cased, and apostrophes inside words are not
+escaped. -/
 def docInline (params : List (String × String)) (s : String)
     (names : List (String × String) := []) : String := Id.run do
   let cs := s.toList.toArray
@@ -127,8 +126,8 @@ def docInline (params : List (String × String)) (s : String)
       i := i + 1
   return flush out word
 
-/-- Greedy word wrap of `text` to `docWidth`, the first line prefixed by `first` and the rest by
-`rest`.  A line that cannot be made to fit is an error. -/
+/-- Greedy word wrap to `docWidth`, prefixing the first line with `first` and the rest with `rest`.
+Fails if a line cannot fit. -/
 def wrapText (first rest text : String) : Except String (List String) := do
   let words := (text.splitOn " ").filter (!·.isEmpty)
   let mut lines : Array String := #[]
@@ -149,8 +148,8 @@ def wrapText (first rest text : String) : Except String (List String) := do
       throw s!"docstring line is over {docWidth} columns: {l}"
   return lines.toList
 
-/-- Split prose at the end of its first sentence: the first `.` followed by a space or the end,
-outside code spans.  The sentence always ends in a period. -/
+/-- Split prose after its first sentence (the first `.` outside code spans followed by a space or
+the end), which is made to end in a period. -/
 def firstSentence (text : String) : String × String := Id.run do
   let cs := text.toList.toArray
   let mut inSpan := false
@@ -178,10 +177,9 @@ def renderBlock (params names : List (String × String)) : DocBlock → Except S
 def DocBlock.sep : DocBlock → Bool
   | .prose s _ | .item s _ _ | .code s _ => s
 
-/-- An elisp docstring from Markdown `doc`.  `fallback` is the first line used when `doc` does not
-start with prose; `params` maps parameter IR names to their upper-cased elisp names and `names`
-global IR names to their elisp names; `extra` are further Markdown texts appended at the end, each
-after a blank line. -/
+/-- An elisp docstring from Markdown `doc`.  `fallback` is the first line when `doc` does not start
+with prose; `params` and `names` are as in `docInline`; each of `extra` is appended as a further
+paragraph. -/
 def formatDocstring (fallback : String) (params : List (String × String)) (doc : String)
     (extra : List String := []) (names : List (String × String) := []) : Except String String := do
   let withSep : DocBlock → DocBlock
@@ -225,9 +223,8 @@ def boxedOptionNote : String :=
   "An option whose value could itself be nil (a bool, a list, an option or an opaque value) is boxed: \
   nil for none and (list V) for a value V.  Other options are nil or the value itself."
 
-/-- The guarantee paragraph of a function with progress theorems `progress` and
-result theorems `result`, each a name with its hypotheses.  `dropped` says whether `unreachable`
-branches were dropped. -/
+/-- The guarantee paragraph, from the progress and result theorems' names and hypotheses.
+`dropped` says whether `unreachable` branches were dropped. -/
 def guaranteeNote (progress result : List (String × List String)) (dropped : Bool) : String :=
   let names := (progress ++ result).map (·.1)
   let names := names.foldl (fun acc n => if acc.contains n then acc else acc ++ [n]) []
@@ -247,8 +244,7 @@ def guaranteeNote (progress result : List (String × List String)) (dropped : Bo
       "\n".intercalate (hyps.map ("- " ++ ·)) ++ "\n\nThere, td and gs are the model's types and \
       functions, and any other variable that is not a parameter stands for some value.  " ++ outside
 
-/-- The docstring of the `defun` for `d`.  `params` are the elisp names of its parameters,
-`names` maps global IR names to elisp names and `guarantee` is the guarantee paragraph, if any. -/
+/-- The docstring of `d`'s `defun`, given its parameters' elisp names. -/
 def funcDocstring (d : FuncDecl) (params : List String) (names : List (String × String) := [])
     (guarantee : Option String := none) : Except String String :=
   let ps := (d.parameters.map (·.1)).zip (params.map fun p => (p.dropWhile (· == '_')).toString.toUpper)

@@ -6,24 +6,18 @@ import Lgtm.Extract.Test.Templates
 
 /-! # `lake test`: property tests of the extracted elisp
 
-Extracts, in error mode (`unreachableAsError`), the per-form test program and the model (with
-every function a root, `allRoots`, so internal functions are tested too), and checks both under
-`emacs -Q --batch` against `Program.interpCall`:
-* per-form templates (`Extract/Test/Templates.lean`);
-* hashmap order: random puts and re-puts, then `toList`;
-* every model function on random arguments: a value must be returned (under `eqAt`), an
-  `unreachable` must be signalled as `lgtm-unreachable`, and stuck or out-of-fuel cases are
-  discarded and counted;
-* the model extracted in the default mode, which drops `unreachable` branches, on the same
-  arguments, keeping only the cases with a value.
+Checks extracted elisp under `emacs -Q --batch` against `Program.interpCall`:
+* in error mode, the per-form templates (`Extract/Test/Templates.lean`), including hashmap order;
+* in error mode with `allRoots`, every model function on random arguments: values must match under
+  `eqAt`, `unreachable` must signal `lgtm-unreachable`, and stuck or out-of-fuel cases are discarded
+  and counted;
+* in the default mode [ref:unreachable_branch_dropping], with `allRoots` and no guarantee checks,
+  the model on the same arguments, value cases only.
 
-The default-mode checks run on an all-roots extraction with the guarantee checks off, so that branch
-dropping is tested on every function.  `lake exe extract`'s default-mode extraction (public roots)
-must pass the guarantee checks (`checkGuarantees`) and is byte-compiled; if it fails them, that is
-reported and the run fails.
+The real `lake exe extract` output must also pass `checkGuarantees` and byte-compile.
 
-Each extraction is byte-compiled with `byte-compile-error-on-warn` and its compiled form is what is
-tested; every local it binds is checked not to be `special-variable-p`.
+Every extraction is byte-compiled with `byte-compile-error-on-warn` and the compiled code is tested;
+no local it binds may be `special-variable-p`.
 
 Environment: `LGTM_TEST_SEED` (default 20261127), `LGTM_TEST_CASES` (cases per function, default
 50) and `EMACS` (default `emacs`).  Files are left in `.lake/build/elisp-test/`. -/
@@ -56,7 +50,7 @@ def patternNames (a : String) : List String :=
       ((w.drop 1).toString.takeWhile (· != ']')).toString
   else []
 
-/-- Every symbol a `let`, `let*`, `lambda`, `defun` or `pcase` pattern in `s` binds. -/
+/-- Every symbol bound by a `let`, `let*`, `lambda`, `defun` or `pcase` pattern in `s`. -/
 partial def collectLocals (s : SExpr) : List String :=
   let atoms (x : SExpr) := (sexprElems x).filterMap fun | .atom a => some a | _ => none
   let binds (x : SExpr) := (sexprElems x).filterMap fun | .list (.atom a :: _) => some a | _ => none
@@ -99,8 +93,7 @@ where
     if ps.length != args.length then throw s!"{irName}: wrong number of arguments"
     return .list (.atom elName :: (← (ps.zip args).mapM fun (t, a) => a.toElisp td true t))
 
-/-- `cases` checks of the function `d` of `p`, with arguments from `args`.  With `valuesOnly`, only
-the cases with a value are checked. -/
+/-- `cases` checks of `d` with arguments from `args`; with `valuesOnly`, only value cases. -/
 def checksFor (p : Program) (property : String) (cases : Nat) (d : FuncDecl)
     (args : Gen (List Value)) (valuesOnly : Bool := false) : Gen (List SExpr × Tally) := do
   let td := p.typeDecls
@@ -120,12 +113,10 @@ def checksFor (p : Program) (property : String) (cases : Nat) (d : FuncDecl)
     if let some chk := chk then out := out.push chk
   return (out.toList, tally)
 
-/-- How model arguments are drawn: few distinct strings, so refs and server ids collide and lookups
-find what they look for. -/
+/-- Few distinct strings, so refs and ids collide and lookups succeed. -/
 def modelCfg : ValCfg := { strings := ["", "c0", "c1", "s0"], maxLen := 2, depth := 3 }
 
-/-- Types whose values are shared between a case's arguments, so that refs, ids, files and threads
-in one argument are found in another. -/
+/-- Types whose values are shared across a case's arguments, so refs in one are found in another. -/
 def modelPooled : List Ty :=
   [.struct "CommentRef", .struct "ServerId", .struct "ModifiedFileRef", .struct "CommentThread"]
 
@@ -133,9 +124,9 @@ def refId? : Option Value → Option String
   | some (.struct _ [("id", .string s)]) => some s
   | _ => none
 
-/-- Keep only the children of each `CommentThread` whose ids come after its own (and after its key,
-in a map): threads are then acyclic, so `CommentThread.linearize` ends (a cycle would only be
-discarded as out of fuel, after an exponential number of steps). -/
+/-- Keep only the children of each `CommentThread` whose ids exceed its own (and its key, in a map).
+Threads are then acyclic, so `CommentThread.linearize` terminates instead of running out of fuel
+after exponentially many steps. -/
 partial def acyclicThreads (key : Option String := none) : Value → Value
   | .struct "CommentThread" fvs =>
     let own := refId? (fvs.lookup "value")
@@ -212,7 +203,7 @@ def main : IO UInt32 := do
   let seed ← envNat "LGTM_TEST_SEED" defaultSeed
   let cases ← envNat "LGTM_TEST_CASES" defaultCases
   IO.println s!"LGTM_TEST_SEED={seed} LGTM_TEST_CASES={cases}"
-  -- Lake does not track `include_str`, so an edited prelude may not have been rebuilt in.
+  -- [ref:prelude_stale_include_str]
   if (← IO.FS.readFile preludeSource) != Extract.prelude then
     IO.eprintln s!"the embedded prelude is older than {preludeSource}; remove \
       .lake/build/lib/lean/Lgtm/Extract/Program.trace and rebuild"
@@ -231,7 +222,6 @@ def main : IO UInt32 := do
     return (rs.flatMap (·.1), rs.map (·.2))
 
   -- The model, in error mode.
-  -- Every function is a root, so internal ones are tested too.
   let modelForms ← ofExcept "extracting the model"
     (extractProgram { opts with allRoots := true } modelGuarantees modelProgram)
   let modelFile := testDir / "lgtm-core-lean.el"
@@ -242,9 +232,8 @@ def main : IO UInt32 := do
       checksFor modelProgram "model" cases d (modelArgs d)
     return (rs.flatMap (·.1), rs.map (·.2))
 
-  -- The model in the default mode, on the same arguments (same seed), values only.
-  -- `lake exe extract`'s extraction is only byte-compiled; the one tested has every function as a
-  -- root and no guarantee checks (most functions are neither public nor reachable from one).
+  -- The model in the default mode, on the same arguments (same seed).  `lake exe extract`'s
+  -- extraction is only byte-compiled.
   let defaultDir := testDir / "default"
   IO.FS.createDirAll defaultDir
   let extractFile := defaultDir / "lgtm-core-lean.el"

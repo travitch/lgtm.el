@@ -5,16 +5,13 @@ public import Lgtm.Extract.Expr
 
 /-! # The call graph
 
-Functions are emitted callee-first.  Strongly connected components (mutual recursion) are found
-with Tarjan's algorithm and then ordered so that each comes after everything it calls, ties and
-members going in program order. -/
+Functions are emitted callee-first (`topoOrder`). -/
 
 @[expose] public section
 
 namespace Extract
 
-/-- The globals `e` refers to, called or used as a value, in order of first occurrence.
-`globals` are the names of the program's functions; `locals` are bound and shadow them. -/
+/-- The `globals` that `e` refers to, in order of first occurrence; `locals` shadow them. -/
 partial def callees (globals : List String) (locals : List String) (e : Expression) :
     List String :=
   (go locals e).foldl (fun acc g => if acc.contains g then acc else acc ++ [g]) []
@@ -71,7 +68,6 @@ def reachableFrom (p : Program) (roots : List String) : List String := Id.run do
       todo := ((g.lookup f).getD []) ++ todo
   return (g.map (·.1)).filter seen.contains
 
-/-- `p` with only the functions in `names`. -/
 def _root_.Program.restrictTo (p : Program) (names : List String) : Program :=
   { p with funcDecls := p.funcDecls.filter (names.contains ·.name) }
 
@@ -82,7 +78,7 @@ structure TarjanState where
   stack : List Nat := []
   sccs : List (List Nat) := []
 
-/-- Tarjan's strongly connected components of the graph on `0..n-1` with successors `succ`. -/
+/-- Tarjan's algorithm on the graph over `0..n-1`. -/
 partial def tarjan (n : Nat) (succ : Nat → List Nat) : List (List Nat) :=
   let rec visit (v : Nat) : StateM TarjanState Unit := do
     let s ← get
@@ -111,9 +107,8 @@ partial def tarjan (n : Nat) (succ : Nat → List Nat) : List (List Nat) :=
       if ((← get).indices.lookup v).isNone then visit v
   (run.run {}).2.sccs
 
-/-- The functions of `p` in the order they are emitted: grouped into strongly connected
-components, each after every component it calls, ties broken by program order and the members of
-a component in program order. -/
+/-- The functions of `p` in emission order, grouped into strongly connected components.  Each
+component comes after those it calls; ties and members go in program order. -/
 def topoOrder (p : Program) : List (List String) := Id.run do
   let g := callGraph p
   let names := g.map (·.1)

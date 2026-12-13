@@ -6,16 +6,12 @@ public import Lgtm.Lang.TypeCheck.TypeDecls
 
 /-! # Primitive signatures
 
-What the type checker needs of a primitive: its surface name and its type scheme.  A scheme is a list
-of parameter types and a result type over type variables, with constraints on the variables; the
-operands' types are matched against the parameters left to right, which fixes the variables, and
-the result is the result type with them substituted.
+A primitive's surface name and type scheme.  Operand types are matched against the parameters left
+to right, fixing the type variables, which are then substituted into the result.
 
-This sits before `Value` because `Expression.inferE` uses it.  The semantics of a primitive is
-`PrimSpec` (Lang/Prim.lean). -/
+Separate from `PrimSpec` (Lang/Prim.lean) because `Expression.inferE` needs it before `Value`. -/
 
-/-- A type with type variables: `Ty` with `var`.  Kept apart from `Ty` so that a `Ty` is always
-ground. -/
+/-- `Ty` with type variables, kept separate so `Ty` is always ground. -/
 public inductive PTy where
   | var : Nat → PTy
   | bool
@@ -32,14 +28,13 @@ public inductive PTy where
   | ind : String → PTy
   deriving Repr, Inhabited
 
-/-- What the type variables stand for, as far as matching has fixed them. -/
+/-- Bindings for the type variables fixed so far. -/
 public abbrev TySubst := List (Nat × Ty)
 
-/-- The type `n` stands for, `bool` where nothing fixed it (a well-formed scheme's result mentions
-only variables an operand or a type argument fixes). -/
+/-- Defaults to `bool` for unbound variables, which a well-formed scheme's result never mentions. -/
 @[expose] public def TySubst.get (σ : TySubst) (n : Nat) : Ty := (σ.lookup n).getD .bool
 
-/-- `σ'` fixes every variable `σ` does, the same way. -/
+/-- `σ'` agrees with every binding of `σ`. -/
 @[expose] public def TySubst.Extends (σ σ' : TySubst) : Prop :=
   ∀ n t, σ.lookup n = some t → σ'.lookup n = some t
 
@@ -74,8 +69,8 @@ end
   | p :: ps => by simp [PTy.substList, PTy.substList_eq_map (ps := ps)]
 
 mutual
-/-- Match a pattern against a ground type, extending `σ` with the variables it fixes; `none` where
-the shapes differ or a variable would be fixed twice, differently. -/
+/-- One-way matching of a pattern against a ground type, extending `σ`.  Fails on shape mismatch or
+a conflicting binding. -/
 @[expose] public def PTy.unify : PTy → Ty → TySubst → Option TySubst
   | .var n, t, σ =>
     match σ.lookup n with
@@ -112,8 +107,7 @@ the shapes differ or a variable would be fixed twice, differently. -/
   | _, _, _ => none
 end
 
-/-- What a successful match says: it only adds to `σ`, and the pattern is the type under anything
-extending what it answered with. -/
+/-- The match only extends `σ`, and `p` instantiates to `t` under any extension of `σ'`. -/
 @[expose] public def PTy.Fits (p : PTy) (t : Ty) (σ σ' : TySubst) : Prop :=
   σ.Extends σ' ∧ ∀ σ'', σ'.Extends σ'' → p.subst σ'' = t
 
@@ -209,12 +203,12 @@ public theorem PTy.unifyList_sound : ∀ (ps : List PTy) (ts : List Ty) (σ σ' 
   | [], _ :: _, _, _, h | _ :: _, [], _, _, h => by simp [PTy.unifyList] at h
 end
 
-/-- The name a scheme's message gives type variable `n`. -/
+/-- Display name for type variable `n` in error messages. -/
 public def PTy.varName (n : Nat) : String :=
   if n < 26 then "'" ++ (Char.ofNat (97 + n)).toString else s!"'t{n}"
 
 mutual
-/-- `p` written out with the variables `σ` fixes replaced, as `Ty.renderWith` writes a type. -/
+/-- Like `Ty.renderWith`, substituting the variables `σ` binds. -/
 public def PTy.renderWith (σ : TySubst) (parens : Bool) : PTy → String
   | .var n =>
     match σ.lookup n with
@@ -240,11 +234,11 @@ public def PTy.renderGroup (σ : TySubst) : List PTy → String
   | t :: ts => s!"{PTy.renderWith σ false t}, {PTy.renderGroup σ ts}"
 end
 
-/-- A condition on what a type variable may stand for. -/
+/-- A constraint on a type variable. -/
 public inductive Constraint where
-  /-- Its values have an ordering (`Ty.orderable`). -/
+  /-- `Ty.orderable` -/
   | orderable : Nat → Constraint
-  /-- Its values can be compared for equality (`Ty.comparable`). -/
+  /-- `Ty.comparable` -/
   | comparable : Nat → Constraint
   deriving Repr
 
@@ -252,9 +246,8 @@ public inductive Constraint where
   | .orderable n => Ty.orderable (σ.get n)
   | .comparable n => Ty.comparable td (σ.get n)
 
-/-- A primitive's type: its parameters and result over type variables, the constraints on those, and
-which variables a `prim`'s type arguments give, in order.  A variable of the result has to be fixed
-by a parameter or a type argument. -/
+/-- A primitive's type.  `explicit` lists the variables given by a `prim`'s type arguments, in
+order.  Every variable of `result` must be fixed by a parameter or a type argument. -/
 public structure Scheme where
   explicit : List Nat := []
   params : List PTy
@@ -262,11 +255,10 @@ public structure Scheme where
   constraints : List Constraint := []
   deriving Repr
 
-/-- `σ` meets every constraint of `s`. -/
 @[expose] public def Scheme.Holds (s : Scheme) (td : TypeDecls) (σ : TySubst) : Prop :=
   ∀ c ∈ s.constraints, c.check td σ = true
 
-/-- Match the operand types `ts` against the parameters `ps`, the first being operand `i + 1`. -/
+/-- `i` is the 0-based index of the first operand, for error messages. -/
 @[expose] public def Scheme.matchOperands (name : String) :
     Nat → List PTy → List Ty → TySubst → Except String TySubst
   | _, [], [], σ => .ok σ
@@ -278,13 +270,12 @@ public structure Scheme where
         expected"
   | _, _, _, _ => .error s!"`{name}` is given the wrong number of operands"
 
-/-- The variables `s` fixes from type arguments and operand types, as matching leaves them. -/
 @[expose] public def Scheme.solve (name : String) (s : Scheme) (tys ts : List Ty) :
     Except String TySubst :=
   Scheme.matchOperands name 0 s.params ts (s.explicit.zip tys)
 
 mutual
-/-- One more than the largest type variable `p` mentions, `0` where it mentions none. -/
+/-- One more than the largest type variable in `p`, or `0`. -/
 public def PTy.varBound : PTy → Nat
   | .var n => n + 1
   | .bool | .int | .string | .struct _ | .ind _ => 0
@@ -297,19 +288,15 @@ public def PTy.varBoundList : List PTy → Nat
   | p :: ps => max p.varBound (PTy.varBoundList ps)
 end
 
-/-- How many type variables `s` has, counting from `0`. -/
 public def Scheme.varCount (s : Scheme) : Nat :=
   max (PTy.varBoundList (s.result :: s.params)) (s.explicit.foldl (fun n v => max n (v + 1)) 0)
 
-/-- What each type variable of `s` stands for at type arguments `tys` and operand types `ts`, in
-order: the instantiation a backend reads a primitive's types from. -/
+/-- Each type variable's instantiation, in order.  Used by backends. -/
 public def Scheme.instantiate (name : String) (s : Scheme) (tys ts : List Ty) :
     Except String (List Ty) := do
   let σ ← s.solve name tys ts
   return (List.range s.varCount).map σ.get
 
-/-- The type a primitive called `name` with scheme `s` has at type arguments `tys` and operand types
-`ts`, or why it has none. -/
 @[expose] public def Scheme.apply (td : TypeDecls) (name : String) (s : Scheme) (tys ts : List Ty) :
     Except String Ty :=
   if tys.length != s.explicit.length then
@@ -344,8 +331,6 @@ public theorem Scheme.matchOperands_sound {name : String} :
     · cases h
   | _, [], _ :: _, _, _, h | _, _ :: _, [], _, _, h => by simp [Scheme.matchOperands] at h
 
-/-- What a type a scheme answers with is: the result under a substitution that makes the parameters
-the operand types and meets the constraints. -/
 public theorem Scheme.apply_sound {td : TypeDecls} {name : String} {s : Scheme} {tys ts : List Ty}
     {t : Ty} (h : s.apply td name tys ts = .ok t) :
     ∃ σ, ts = s.params.map (·.subst σ) ∧ s.Holds td σ ∧ t = s.result.subst σ := by
@@ -365,14 +350,12 @@ public theorem Scheme.apply_sound {td : TypeDecls} {name : String} {s : Scheme} 
     simpa using this
   · simp_all
 
-/-- A primitive as the type checker sees it: the name it is written and reported under, its type,
-and what it does. -/
+/-- A primitive as the type checker sees it.  `doc` is user-facing documentation. -/
 public structure PrimSig where
   name : String
   scheme : Scheme
   doc : String
 
-/-- The signature of each builtin. -/
 @[expose] public def Builtin.sig : Builtin → PrimSig
   | .listReverse => {
       name := "List.reverse"
@@ -546,30 +529,27 @@ of it if there is none), or nothing where that is empty, `.` or `..`.  See `Stri
       scheme := { params := [.int, .int], result := .int }
       doc := "Return the maximum of two integer inputs" }
 
-/-- Every builtin, which is what a surface name is looked up among. -/
+/-- Every builtin; surface names are resolved against this list. -/
 @[expose] public def Builtin.all : List Builtin :=
   [.listReverse, .listLength, .listMap, .listSortBy, .listFilter, .listFlatMap, .listFindIndex,
     .listSortOn, .listFoldl, .listIndex, .arrayIndex, .arrayToList, .arrayFromList, .hashmapEmpty,
     .hashmapPut, .hashmapGet, .hashmapMap, .hashmapToList, .stringLength, .filePathFileName, .intMin,
     .intMax]
 
-/-- The builtin written `name`, if any. -/
 public def Builtin.ofName? (name : String) : Option Builtin :=
   Builtin.all.find? (·.sig.name == name)
 
-/-- The name a primitive is written and reported under. -/
 public def PrimRef.name : PrimRef → String
   | .builtin b => b.sig.name
   | .extern n => n
 
-/-- The signature a primitive resolves to: a builtin's own, and nothing for an extern yet. -/
+/-- Externs have no signature yet. -/
 @[expose] public def PrimRef.sig? : PrimRef → Option PrimSig
   | .builtin b => some b.sig
   | .extern _ => none
 
-/-! Applying a builtin's scheme to concrete operand types is a computation `simp` can carry out, so a
-`simp` over `Expression.infer_prim_eq_some` settles a builtin's type the way the per-form inversion
-lemmas settle a form's (with `List.lookup`, which the substitutions are read through). -/
+/-! Makes `simp` (with `Expression.infer_prim_eq_some` and `List.lookup`) compute a builtin's type
+from concrete operand types. -/
 
 attribute [simp] PrimRef.sig? Builtin.sig Scheme.apply Scheme.matchOperands PTy.unify Constraint.check
   PTy.unifyList PTy.subst TySubst.get

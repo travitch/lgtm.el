@@ -2,14 +2,12 @@ module
 
 public import Lgtm.Lang.Eval.Unique
 
-/-! # The builtins, one by one
+/-! # Per-builtin evaluation lemmas
 
-`Eval.EPrim` read at each builtin: what a derivation of one is built from, and what one taken apart
-hands back, stated over the operands and the calls rather than over a trace and a replay.  These are
-the rules the builtins had as forms of their own, recovered from the generic one through each
-implementation's replay (`Builtin.replays_*`, Lang/Prim.lean). -/
+Intro and inversion lemmas for `Eval.EPrim` at each builtin, stated over operands and calls instead
+of a trace and replay, via `Builtin.replays_*` (Lang/Prim.lean). -/
 
-/-- A builtin's `EPrim`, with the calls given one fact apiece. -/
+/-- `EPrim` at a builtin, with each call's two premises paired. -/
 public theorem Eval.prim_builtin {td : TypeDecls} {env : Env} {b : Builtin} {tys : List Ty}
     {args : List Expression} {vs : List Value} {tr : List CallRec} {v : Value}
     (hlen : args.length = vs.length) (hargs : ∀ p ∈ args.zip vs, Eval td env p.1 p.2)
@@ -18,7 +16,6 @@ public theorem Eval.prim_builtin {td : TypeDecls} {env : Env} {b : Builtin} {tys
     (hrep : (b.spec.impl vs).Replays tr v) : Eval td env (.prim (.builtin b) tys args) v :=
   .EPrim _ _ _ rfl hlen hargs (fun c hc => (hcalls c hc).1) (fun c hc => (hcalls c hc).2) hrep
 
-/-- And a builtin's `EPrim` taken apart. -/
 public theorem Eval.prim_builtin_inv {td : TypeDecls} {env : Env} {b : Builtin} {tys : List Ty}
     {args : List Expression} {v : Value} (h : Eval td env (.prim (.builtin b) tys args) v) :
     ∃ vs tr, args.length = vs.length ∧ (∀ p ∈ args.zip vs, Eval td env p.1 p.2) ∧
@@ -54,16 +51,13 @@ private theorem Eval.zip_two {td : TypeDecls} {env : Env} {e f : Expression} {a 
   · exact he
   · exact hf
 
-/-! ## `List.reverse` and `List.length`
-
-A rule each whose result is read off the list and nothing else, so neither makes a call. -/
+/-! ## `List.reverse` and `List.length` -/
 
 public theorem Eval.listReverse_intro {td : TypeDecls} {env : Env} {e : Expression}
     {vs : List Value} (he : Eval td env e (.list vs)) :
     Eval td env (.prim (.builtin .listReverse) [] [e]) (.list vs.reverse) :=
   Eval.prim_builtin rfl (Eval.zip_one he) (by simp) (Builtin.replays_reverseImpl.mpr ⟨_, rfl, rfl, rfl⟩)
 
-/-- A reversal inverted: the list its operand produced, reversed. -/
 @[grind →] public theorem Eval.listReverse_inv {td : TypeDecls} {env : Env} {e : Expression}
     {v : Value} (h : Eval td env (.prim (.builtin .listReverse) [] [e]) v) :
     ∃ vs, Eval td env e (.list vs) ∧ v = .list vs.reverse := by
@@ -79,9 +73,6 @@ public theorem Eval.listLength_intro {td : TypeDecls} {env : Env} {e : Expressio
     Eval td env (.prim (.builtin .listLength) [] [e]) (.int (vs.length : Int)) :=
   Eval.prim_builtin rfl (Eval.zip_one he) (by simp) (Builtin.replays_lengthImpl.mpr ⟨_, rfl, rfl, rfl⟩)
 
-/-- A length inverted: the list its operand produced, and how many elements it had.  The cast to the
-`Int` a `Value.int` holds is the implementation's own, so what this hands back is the `Nat` the list
-has and the equation it stands in. -/
 @[grind →] public theorem Eval.listLength_inv {td : TypeDecls} {env : Env} {e : Expression}
     {v : Value} (h : Eval td env (.prim (.builtin .listLength) [] [e]) v) :
     ∃ vs, Eval td env e (.list vs) ∧ v = .int (vs.length : Int) := by
@@ -92,11 +83,7 @@ has and the equation it stands in. -/
   subst hvs
   exact ⟨vs, ha, rfl⟩
 
-/-! ## `List.map`
-
-One call per element, in order: the element is the one argument, `ArgsHaveType` holds it to the
-closure's parameter, and the body is evaluated in the environment the closure captured.  The result
-is as long as the list, which is what the lengths agreeing says. -/
+/-! ## `List.map` -/
 
 public theorem Eval.listMap_intro {td : TypeDecls} {env : Env} {e f : Expression}
     {vs vs' : List Value} {cb : Bindings} {cg : Globals} {ps : Context} {body : Expression}
@@ -123,7 +110,7 @@ public theorem Eval.listMap_intro {td : TypeDecls} {env : Env} {e f : Expression
   exact ⟨vs, vs', cb, cg, ps, body, ha, hb, hlen', fun p hp =>
     (hcalls _ (List.mem_map_of_mem hp)).2, rfl⟩
 
-/-- A mapping's calls, with their `ArgsHaveType` premises kept. -/
+/-- The `ArgsHaveType` premises `Eval.listMap_inv` drops [ref:inv_drops_args_have_type]. -/
 public theorem Eval.listMap_inv_args {td : TypeDecls} {env : Env} {e f : Expression}
     {v : Value} (h : Eval td env (.prim (.builtin .listMap) [] [e, f]) v) :
     ∃ vs vs' : List Value, ∃ cb cg ps body, Eval td env e (.list vs) ∧
@@ -139,10 +126,8 @@ public theorem Eval.listMap_inv_args {td : TypeDecls} {env : Env} {e f : Express
 
 /-! ## `List.sortBy`
 
-A call per ordered pair of elements, all of them made before anything is sorted.  `cmp` is a Lean
-function held to the DSL one at every pair drawn from the list, which is all `mergeSort` ever asks
-about — so a sort taken apart hands back *some* such function, enough for every fact about which
-elements the result holds and for nothing about their order beyond what the calls answered. -/
+The comparison is called on every ordered pair of elements before sorting.  Inversion yields *some*
+Lean `cmp` agreeing with those calls, which determines the result. -/
 
 public theorem Eval.listSortBy_intro {td : TypeDecls} {env : Env} {e f : Expression}
     {vs : List Value} {cmp : Value → Value → Bool} {cb : Bindings} {cg : Globals} {ps : Context}
@@ -158,8 +143,6 @@ public theorem Eval.listSortBy_intro {td : TypeDecls} {env : Env} {e f : Express
   obtain ⟨b, hb, rfl⟩ := List.mem_map.mp hc
   exact ⟨hat a ha b hb, hev a ha b hb⟩
 
-/-- A sort by a comparison taken apart, with the comparison's answers: the closure, and a `cmp` it
-answered at every pair of elements. -/
 public theorem Eval.listSortBy_inv_calls {td : TypeDecls} {env : Env} {e f : Expression}
     {v : Value} (h : Eval td env (.prim (.builtin .listSortBy) [] [e, f]) v) :
     ∃ vs cmp cb cg ps body, Eval td env e (.list vs) ∧ Eval td env f (.closure cb cg ps body) ∧
@@ -171,8 +154,7 @@ public theorem Eval.listSortBy_inv_calls {td : TypeDecls} {env : Env} {e f : Exp
   obtain ⟨vs, cb, cg, ps, body, rows, hws, rfl, hpairs⟩ := Builtin.replays_sortByImpl hrep
   simp only [List.cons.injEq, and_true] at hws
   obtain ⟨rfl, rfl⟩ := hws
-  -- The call at a pair of positions evaluated the body at the values there, so equal values at two
-  -- pairs of positions are one call, and the table is a function of the values.
+  -- By `Eval.unique`, the answer table depends only on the values, not their positions.
   have hcall : ∀ i j (hi : i < vs.length) (hj : j < vs.length),
       ArgsHaveType td ps [vs[i], vs[j]] ∧ Eval td (Env.extend ⟨cb, cg⟩ ps [vs[i], vs[j]]) body
         (.bool (Value.tableAt rows i j)) := by
@@ -194,9 +176,7 @@ public theorem Eval.listSortBy_inv_calls {td : TypeDecls} {env : Env} {e f : Exp
   rw [← hcmp i j hi hj]
   exact hcall i j hi hj
 
-/-- Sorting by a comparison rearranges and nothing else, which is all this says: the `cmp` is
-existential, so what is left is that the value is *some* stable sort of the elements.  A proof that
-needs the order works from `Eval.listSortBy_inv_calls`, which has the comparison's answers. -/
+/-- Forgets the comparison's answers; use `Eval.listSortBy_inv_calls` to reason about order. -/
 @[grind →] public theorem Eval.listSortBy_inv {td : TypeDecls} {env : Env} {e f : Expression}
     {v : Value} (h : Eval td env (.prim (.builtin .listSortBy) [] [e, f]) v) :
     ∃ vs cmp, Eval td env e (.list vs) ∧ v = .list (Value.sortWith cmp vs) :=
@@ -218,9 +198,7 @@ private theorem Eval.zip_three {td : TypeDecls} {env : Env} {e f g : Expression}
   · exact hf
   · exact hg
 
-/-! ## The builtins that make no call
-
-Each is its operands' values and a function of them, as the forms they replace were. -/
+/-! ## Builtins that make no calls -/
 
 public theorem Eval.stringLength_intro {td : TypeDecls} {env : Env} {e : Expression} {s : String}
     (he : Eval td env e (.string s)) :
@@ -228,7 +206,6 @@ public theorem Eval.stringLength_intro {td : TypeDecls} {env : Env} {e : Express
   Eval.prim_builtin rfl (Eval.zip_one he) (by simp)
     (Builtin.replays_stringLengthImpl.mpr ⟨_, rfl, rfl, rfl⟩)
 
-/-- A string length inverted: the string its operand produced, and its length. -/
 @[grind →] public theorem Eval.stringLength_inv {td : TypeDecls} {env : Env} {e : Expression}
     {v : Value} (h : Eval td env (.prim (.builtin .stringLength) [] [e]) v) :
     ∃ s : String, Eval td env e (.string s) ∧ v = .int (s.length : Int) := by
@@ -245,7 +222,6 @@ public theorem Eval.filePathFileName_intro {td : TypeDecls} {env : Env} {e : Exp
   Eval.prim_builtin rfl (Eval.zip_one he) (by simp)
     (Builtin.replays_filePathFileNameImpl.mpr ⟨_, rfl, rfl, rfl⟩)
 
-/-- A file name inverted: the string its operand produced, and its file name. -/
 @[grind →] public theorem Eval.filePathFileName_inv {td : TypeDecls} {env : Env} {e : Expression}
     {v : Value} (h : Eval td env (.prim (.builtin .filePathFileName) [] [e]) v) :
     ∃ s : String, Eval td env e (.string s) ∧ v = .option (s.posixFileName.map .string) := by
@@ -345,7 +321,6 @@ public theorem Eval.listIndex_intro {td : TypeDecls} {env : Env} {l i : Expressi
   Eval.prim_builtin rfl (Eval.zip_two hl hi) (by simp)
     (Builtin.replays_listIndexImpl.mpr ⟨_, _, rfl, rfl, rfl⟩)
 
-/-- An index inverted: the list, the position, and the option `Value.index?` made of the two. -/
 @[grind →] public theorem Eval.listIndex_inv {td : TypeDecls} {env : Env} {l i : Expression}
     {v : Value} (h : Eval td env (.prim (.builtin .listIndex) [] [l, i]) v) :
     ∃ vs n, Eval td env l (.list vs) ∧ Eval td env i (.int n) ∧
@@ -363,7 +338,6 @@ public theorem Eval.arrayIndex_intro {td : TypeDecls} {env : Env} {a i : Express
   Eval.prim_builtin rfl (Eval.zip_two ha hi) (by simp)
     (Builtin.replays_arrayIndexImpl.mpr ⟨_, _, rfl, rfl, rfl⟩)
 
-/-- An array index inverted: the array, the position, and what `Value.arrayIndex?` read there. -/
 @[grind →] public theorem Eval.arrayIndex_inv {td : TypeDecls} {env : Env} {a i : Expression}
     {v : Value} (h : Eval td env (.prim (.builtin .arrayIndex) [] [a, i]) v) :
     ∃ vs n, Eval td env a (.array vs) ∧ Eval td env i (.int n) ∧
@@ -377,9 +351,8 @@ public theorem Eval.arrayIndex_intro {td : TypeDecls} {env : Env} {a i : Express
 
 /-! ## Hashmaps
 
-The empty map takes its two types as type arguments and no operand.  A put and a get compare keys
-along the map, and a key it cannot be compared with leaves them stuck, which is the `KeyValues`
-premise each carries. -/
+Put and get are stuck on a key incomparable with the map's keys, hence their `KeyValues.erase?` /
+`KeyValues.lookup?` premises. -/
 
 public theorem Eval.hashmapEmpty_intro {td : TypeDecls} {env : Env} {kt vt : Ty} :
     Eval td env (.prim (.builtin .hashmapEmpty) [kt, vt] []) (.hashmap []) :=
@@ -398,7 +371,6 @@ public theorem Eval.hashmapPut_intro {td : TypeDecls} {env : Env} {m k v : Expre
   Eval.prim_builtin rfl (Eval.zip_three hm hk hv) (by simp)
     (Builtin.replays_hashmapPutImpl.mpr ⟨_, _, _, _, rfl, herase, rfl, rfl⟩)
 
-/-- A put inverted: the map, the key, the value, and the erase the new binding went in front of. -/
 @[grind →] public theorem Eval.hashmapPut_inv {td : TypeDecls} {env : Env} {m k v : Expression}
     {w : Value} (h : Eval td env (.prim (.builtin .hashmapPut) [] [m, k, v]) w) :
     ∃ kvs vk vv kvs', Eval td env m (.hashmap kvs) ∧ Eval td env k vk ∧ Eval td env v vv ∧
@@ -417,7 +389,6 @@ public theorem Eval.hashmapGet_intro {td : TypeDecls} {env : Env} {m k : Express
   Eval.prim_builtin rfl (Eval.zip_two hm hk) (by simp)
     (Builtin.replays_hashmapGetImpl.mpr ⟨_, _, _, rfl, hlookup, rfl, rfl⟩)
 
-/-- A get inverted, at the option it answered with: the map, the key, and the lookup. -/
 @[grind →] public theorem Eval.hashmapGet_inv {td : TypeDecls} {env : Env} {m k : Expression}
     {o : Option Value} (h : Eval td env (.prim (.builtin .hashmapGet) [] [m, k]) (.option o)) :
     ∃ kvs vk, Eval td env m (.hashmap kvs) ∧ Eval td env k vk ∧
@@ -442,8 +413,7 @@ private theorem List.zip_keys {kvs kvs' : List (Value × Value)}
       simp only [List.map_cons, List.cons.injEq] at h
       simp [ih h.2, h.1]
 
-/-- A mapping over a hashmap: one call per binding, with the key and the value, binding the key to
-what it answered.  The keys are the map's own, which is what the first premise over `kvs'` says. -/
+/-- One call per binding with key and value; `hkeys` says the keys are unchanged. -/
 public theorem Eval.hashmapMap_intro {td : TypeDecls} {env : Env} {m f : Expression}
     {kvs kvs' : KeyValues} {cb : Bindings} {cg : Globals} {ps : Context} {body : Expression}
     (hm : Eval td env m (.hashmap kvs)) (hf : Eval td env f (.closure cb cg ps body))
@@ -461,11 +431,7 @@ public theorem Eval.hashmapMap_intro {td : TypeDecls} {env : Env} {m f : Express
   obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hq
   exact ⟨hat p hp, hev p hp⟩
 
-/-! ## The list operations that call a function
-
-A filter and a search hold their predicate to a `bool` at each element they ask about, a flat
-mapping its function to a list, a sort by a key reads one key per element, and a fold threads its
-accumulator through one call per element. -/
+/-! ## List operations that call a function -/
 
 private theorem List.eq_map_of_forall_zip {α β : Type} {f : α → β} :
     ∀ {xs : List α} {ys : List β}, xs.length = ys.length → (∀ q ∈ xs.zip ys, q.2 = f q.1) →
@@ -518,9 +484,7 @@ public theorem Eval.listFilter_intro {td : TypeDecls} {env : Env} {e f : Express
   rw [hq2]
   exact ⟨hat _ hu, hev _ hu⟩
 
-/-- A filter inverted: the list, the predicate's answer at every element, and the value as the
-filtering of the one by the other.  `p` is *some* Lean predicate agreeing with the DSL one on the
-elements of the list. -/
+/-- `p` is some Lean predicate agreeing with the DSL one on the list's elements. -/
 @[grind →] public theorem Eval.listFilter_inv {td : TypeDecls} {env : Env} {e f : Expression}
     {v : Value} (h : Eval td env (.prim (.builtin .listFilter) [] [e, f]) v) :
     ∃ vs p cb cg ps body, Eval td env e (.list vs) ∧ Eval td env f (.closure cb cg ps body) ∧
@@ -534,7 +498,6 @@ elements of the list. -/
   obtain ⟨rfl, rfl⟩ := hws
   have hev : ∀ q ∈ vs.zip bs, Eval td (Env.extend ⟨cb, cg⟩ ps [q.1]) body (.bool q.2) :=
     fun q hq => (hcalls _ (List.mem_map_of_mem hq)).2
-  -- What the body answered at an element, read off the one evaluation it has there.
   let p : Value → Bool := fun u => decide (Eval td (Env.extend ⟨cb, cg⟩ ps [u]) body (.bool true))
   have hp : ∀ q ∈ vs.zip bs, q.2 = p q.1 := by
     rintro ⟨u, b⟩ hq
@@ -576,8 +539,7 @@ public theorem Eval.listFlatMap_intro {td : TypeDecls} {env : Env} {e f : Expres
   exact ⟨vs, vss, cb, cg, ps, body, ha, hb, hlen', fun p hp =>
     (hcalls _ (List.mem_map_of_mem hp)).2, rfl⟩
 
-/-- A search that found something: every element before `w` answered `false`, and `w` answered
-`true`.  The elements after it are never handed to the predicate. -/
+/-- Short-circuits: elements after `w` are never passed to the predicate. -/
 public theorem Eval.listFindIndex_some_intro {td : TypeDecls} {env : Env} {e f : Expression}
     {pre post : List Value} {w : Value} {cb : Bindings} {cg : Globals} {ps : Context}
     {body : Expression} (he : Eval td env e (.list (pre ++ w :: post)))
@@ -597,7 +559,6 @@ public theorem Eval.listFindIndex_some_intro {td : TypeDecls} {env : Env} {e f :
     subst hc
     exact ⟨hatw, hw⟩
 
-/-- And a search that found nothing, having asked about every element. -/
 public theorem Eval.listFindIndex_none_intro {td : TypeDecls} {env : Env} {e f : Expression}
     {vs : List Value} {cb : Bindings} {cg : Globals} {ps : Context} {body : Expression}
     (he : Eval td env e (.list vs)) (hf : Eval td env f (.closure cb cg ps body))
@@ -609,8 +570,6 @@ public theorem Eval.listFindIndex_none_intro {td : TypeDecls} {env : Env} {e f :
   obtain ⟨u, hu, rfl⟩ := List.mem_map.mp hc
   exact ⟨hat u hu, hall u hu⟩
 
-/-- A search inverted: an index, with every element before it turned down and the one at it
-accepted, or the empty option with every element turned down.  `post` is never asked about. -/
 @[grind →] public theorem Eval.listFindIndex_inv {td : TypeDecls} {env : Env} {e f : Expression}
     {v : Value} (h : Eval td env (.prim (.builtin .listFindIndex) [] [e, f]) v) :
     ∃ vs cb cg ps body, Eval td env e (.list vs) ∧ Eval td env f (.closure cb cg ps body) ∧
@@ -645,8 +604,7 @@ public theorem Eval.listSortOn_intro {td : TypeDecls} {env : Env} {e f : Express
   obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hc
   exact ⟨hat p hp, hev p hp⟩
 
-/-- The keys are what the order is read off, so they are what this hands back beside the elements.
-The comparability of the keys is dropped with the `ArgsHaveType` premises. -/
+/-- Drops key comparability along with `ArgsHaveType`; see `Eval.listSortOn_inv_cmp`. -/
 @[grind →] public theorem Eval.listSortOn_inv {td : TypeDecls} {env : Env} {e f : Expression}
     {v : Value} (h : Eval td env (.prim (.builtin .listSortOn) [] [e, f]) v) :
     ∃ vs ks cb cg ps body, Eval td env e (.list vs) ∧ Eval td env f (.closure cb cg ps body) ∧
@@ -661,8 +619,8 @@ The comparability of the keys is dropped with the `ArgsHaveType` premises. -/
   exact ⟨vs, ks, cb, cg, ps, body, ha, hb, hlen', fun p hp =>
     (hcalls _ (List.mem_map_of_mem hp)).2, rfl⟩
 
-/-- A left fold: `accs` are the accumulators after each step, and `List.foldSteps` pairs each call's
-arguments with what it answered. -/
+/-- `accs` are the accumulators after each step; `List.foldSteps` pairs each call's arguments with
+its result. -/
 public theorem Eval.listFoldl_intro {td : TypeDecls} {env : Env} {e i f : Expression}
     {vs accs : List Value} {a v : Value} {cb : Bindings} {cg : Globals} {ps : Context}
     {body : Expression} (he : Eval td env e (.list vs)) (hi : Eval td env i a)
@@ -678,8 +636,6 @@ public theorem Eval.listFoldl_intro {td : TypeDecls} {env : Env} {e i f : Expres
   obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hc
   exact ⟨hat p hp, hev p hp⟩
 
-/-- A fold inverted: the list, the initial accumulator, the closure, and the run of calls ending at
-the value. -/
 @[grind →] public theorem Eval.listFoldl_inv {td : TypeDecls} {env : Env} {e i f : Expression}
     {v : Value} (h : Eval td env (.prim (.builtin .listFoldl) [] [e, i, f]) v) :
     ∃ vs a accs cb cg ps body, Eval td env e (.list vs) ∧ Eval td env i a ∧
@@ -724,8 +680,6 @@ private theorem List.zip_keyed {kvs : List (Value × Value)} :
     | nil => simp at hlen
     | cons w ws => simp [ih (by simpa using hlen)]
 
-/-- A mapping over a hashmap inverted: the map, the closure, the bindings it produced with the keys
-kept, and each call's arguments fitting and its body answering. -/
 public theorem Eval.hashmapMap_inv {td : TypeDecls} {env : Env} {m f : Expression} {v : Value}
     (h : Eval td env (.prim (.builtin .hashmapMap) [] [m, f]) v) :
     ∃ kvs kvs' cb cg ps body, Eval td env m (.hashmap kvs) ∧

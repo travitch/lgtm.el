@@ -8,9 +8,7 @@ public import Lgtm.Model.CommentManager.Operations
 
 /-! # Reading a comment out of the manager
 
-`CommentManager.get` is one `hashmapGet` over one field, which is exactly what
-`CommentManager.get?` is: the declaration and the predicate the invariants are stated over agree,
-and this is where they are held against each other. -/
+Relates the `CommentManager.get` declaration to `CommentManager.get?`, which the invariants use. -/
 
 @[expose] public section
 
@@ -27,16 +25,8 @@ theorem CommentManager.get.eq_get? {td : TypeDecls} {gs : Globals} {manager ref 
   subst hlk
   simp [CommentManager.get?, Value.lookupField?, Value.field?, hf, hlookup]
 
-/-- The dual of `CommentManager.get.eq_get?`: a comment the manager holds under `ref` is what a call
-to `CommentManager.get` on `ref` evaluates to.  Where that lemma drops the `ArgsHaveType` premise as
-every inversion principle here does, this one has to produce it — a call it builds rather than takes
-apart needs its arguments to fit — which is the one way this needs more than `get?`'s equation: a
-typing fact about `manager` and about `ref` themselves, had wherever this is used from the thread
-and manager invariants already in hand.
-
-No extra comparability side condition appears: `CommentManager.get?` is `Value.lookupField?`, which
-is `(KeyValues.lookup? kvs k).join`, so `get? manager ref = some c` already forces
-`KeyValues.lookup? kvs k = some (some c)` — exactly what `Eval.hashmapGet_intro`'s third premise wants. -/
+/-- Converse of `CommentManager.get.eq_get?`.  Building the call needs the arguments' types, so
+unlike the inversion lemma this takes typing hypotheses. -/
 theorem CommentManager.get.apply_of_get? {td : TypeDecls} {gs : Globals} {manager ref c : Value}
     (hmanager : manager.HasType td (.struct "CommentManager"))
     (href : ref.HasType td (.struct "CommentRef"))

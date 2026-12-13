@@ -4,32 +4,26 @@ public import Lgtm.Lang.Eval
 
 /-! # A concrete interpreter
 
-`Expression.interp` runs an expression the way `Eval` relates it to a value, one case per rule and
-with the premises in the rule's order.  It is total: every recursive evaluation spends one unit of
-fuel, so the fuel bounds the depth of the evaluation.  `Lang/Interp/Sound.lean` proves that a value
-it answers with is one `Eval` relates the expression to. -/
+`Expression.run` has one case per `Eval` rule, evaluating premises in the rule's order
+[tag:interp_premise_order].  Fuel bounds recursion depth.  Soundness is in Lang/Interp/Sound.lean. -/
 
-/-- What running an expression came to. -/
 public inductive Outcome where
   | value (v : Value)
-  /-- No rule of `Eval` applies: a premise's value had the wrong shape, or a partial operation had no
-  answer. -/
+  /-- No `Eval` rule applies. -/
   | stuck
-  /-- An `unreachable` was reached, with its message. -/
   | unreachable (why : String)
   | outOfFuel
   deriving Inhabited
 
 /-! ## Checking a value against a type
 
-`Value.hasTypeB` is what the interpreter checks `ArgsHaveType` premises with.  It is sound
-(`Value.hasTypeB_sound`) but not complete for closures: the type of each captured binding is
-synthesized by `Value.typeOf?`, which gives up on values with no single type to read off (an empty
-list, an empty option, an `except`).  A closure capturing nothing is checked exactly. -/
+Used for `ArgsHaveType` premises.  Sound (`Value.hasTypeB_sound`) but incomplete for closures:
+captured bindings are typed by `Value.typeOf?`, which fails on values without a unique type (empty
+list, `none`, `except`).  Closures capturing nothing are checked exactly. -/
 
 mutual
 
-/-- Whether `v` has type `t`.  `true` implies `Value.HasType td v t`. -/
+/-- `true` implies `Value.HasType td v t`. -/
 @[expose] public def Value.hasTypeB (td : TypeDecls) : Value → Ty → Bool
   | .bool _, .bool => true
   | .int _, .int => true
@@ -64,24 +58,21 @@ mutual
       | none => false
   | _, _ => false
 
-/-- Every element of `vs` has type `t`. -/
 @[expose] public def Value.hasTypeAllB (td : TypeDecls) : List Value → Ty → Bool
   | [], _ => true
   | v :: vs, t => Value.hasTypeB td v t && Value.hasTypeAllB td vs t
 
-/-- `vs` and `ts` are the same length and each value has the type at its position. -/
 @[expose] public def Value.hasTypeZipB (td : TypeDecls) : List Value → List Ty → Bool
   | [], [] => true
   | v :: vs, t :: ts => Value.hasTypeB td v t && Value.hasTypeZipB td vs ts
   | _, _ => false
 
-/-- Every key has type `kt` and every value type `vt`. -/
 @[expose] public def Value.hasTypeKVB (td : TypeDecls) : List (Value × Value) → Ty → Ty → Bool
   | [], _, _ => true
   | (k, v) :: kvs, kt, vt =>
     Value.hasTypeB td k kt && Value.hasTypeB td v vt && Value.hasTypeKVB td kvs kt vt
 
-/-- Every field the declaration lists holds a value of its declared type. -/
+/-- Fields not in the declaration are ignored. -/
 @[expose] public def Value.hasTypeFieldsB (td : TypeDecls) :
     List (String × Value) → List (FieldName × Ty) → Bool
   | [], _ => true
@@ -90,7 +81,7 @@ mutual
       | some t => Value.hasTypeB td v t
       | none => true) && Value.hasTypeFieldsB td fvs fts
 
-/-- A type `v` has, where one can be read off it. -/
+/-- A type of `v`, if one can be synthesized. -/
 @[expose] public def Value.typeOf? (td : TypeDecls) : Value → Option Ty
   | .bool _ => some .bool
   | .int _ => some .int
@@ -136,7 +127,6 @@ mutual
     | some t, some ts => some (t :: ts)
     | _, _ => none
 
-/-- A context typing every binding of `cb`, where `Value.typeOf?` answers for each. -/
 @[expose] public def Value.typeOfBindings? (td : TypeDecls) : List (String × Value) → Option Context
   | [] => some []
   | (x, v) :: cb =>
@@ -146,7 +136,6 @@ mutual
 
 end
 
-/-- The checker for `ArgsHaveType`. -/
 @[expose] public def ArgsHaveType.check (td : TypeDecls) : Context → List Value → Bool
   | [], [] => true
   | (_, t) :: ps, v :: vs => Value.hasTypeB td v t && ArgsHaveType.check td ps vs
@@ -154,7 +143,6 @@ end
 
 /-! ## The interpreter -/
 
-/-- Why an evaluation produced no value. -/
 public inductive Interp.Abort where
   | stuck
   | unreachable (why : String)
@@ -165,7 +153,7 @@ public abbrev Interp.M := Except Interp.Abort
 
 namespace Interp
 
-/-- `List.mapM`, written out so that its lemmas are easy to state. -/
+/-- `List.mapM`, written out for easier lemmas. -/
 @[expose] public def mapM {α β : Type} (f : α → M β) : List α → M (List β)
   | [] => pure []
   | a :: as => do
@@ -181,12 +169,11 @@ namespace Interp
     let cs ← mapSnd f ps
     pure ((p.1, c) :: cs)
 
-/-- Call a closure: check the arguments against its parameters, then run its body with `ev`. -/
 @[expose] public def call (ev : Env → Expression → M Value) (td : TypeDecls) (cb : Bindings)
     (cg : Globals) (ps : Context) (body : Expression) (args : List Value) : M Value :=
   if ArgsHaveType.check td ps args then ev (Env.extend ⟨cb, cg⟩ ps args) body else throw .stuck
 
-/-- Run a primitive's implementation, answering each call it makes with `h`. -/
+/-- Run a primitive's implementation, answering its calls with `h`. -/
 @[expose] public def runProg {α : Type} (h : Value → List Value → M Value) : Prog α → M α
   | .ret a => pure a
   | .stuck => throw .stuck
@@ -197,7 +184,7 @@ namespace Interp
 end Interp
 
 open Interp in
-/-- Run `e` under `env`, spending one unit of fuel per evaluation step. -/
+/-- See [ref:interp_premise_order]. -/
 @[expose] public def Expression.run : Nat → TypeDecls → Env → Expression → M Value
   | 0, _, _, _ => throw .outOfFuel
   | fuel + 1, td, env, e =>
@@ -320,25 +307,23 @@ open Interp in
         | .closure cb cg ps body => call ev td cb cg ps body xs
         | _ => throw .stuck) (s.impl vs)
 
-/-- An `Interp.M` result as an `Outcome`. -/
 @[expose] public def Outcome.ofM : Interp.M Value → Outcome
   | .ok v => .value v
   | .error .stuck => .stuck
   | .error (.unreachable why) => .unreachable why
   | .error .outOfFuel => .outOfFuel
 
-/-- Evaluate `e` under `env` with at most `fuel` nested evaluation steps. -/
 @[expose] public def Expression.interp (fuel : Nat) (td : TypeDecls) (env : Env) (e : Expression) :
     Outcome :=
   .ofM (e.run fuel td env)
 
-/-- Call `d` with `args` among the globals `gs`, as `FuncDecl.Apply` does. -/
+/-- Mirrors `FuncDecl.Apply`. -/
 @[expose] public def FuncDecl.interpCall (fuel : Nat) (d : FuncDecl) (td : TypeDecls) (gs : Globals)
     (args : List Value) : Outcome :=
   if ArgsHaveType.check td d.parameters args then d.body.interp fuel td (d.callEnv gs args)
   else .stuck
 
-/-- Call the declaration `p` gives the name `name`, as `Program.Apply` does. -/
+/-- Mirrors `Program.Apply`. -/
 @[expose] public def Program.interpCall (fuel : Nat) (p : Program) (name : String)
     (args : List Value) : Outcome :=
   match p.lookup name with

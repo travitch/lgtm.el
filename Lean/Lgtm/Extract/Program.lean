@@ -12,7 +12,8 @@ public import Lgtm.Extract.Expr
 
 namespace Extract
 
-/-- The runtime support every extracted file starts with. -/
+/-- The runtime support every extracted file starts with.  Lake does not track `include_str`, so
+executables compare this with `prelude.el` to catch a stale build. [tag:prelude_stale_include_str] -/
 def prelude : String := include_str "prelude.el"
 
 /-- The names the prelude defines with a top-level form starting `opener` (e.g. `"(defun "`). -/
@@ -28,7 +29,7 @@ def _root_.StructDecl.elispName (sd : StructDecl) : String := globalName sd.isPu
 def _root_.InductiveDecl.elispName (d : InductiveDecl) : String := globalName d.isPublic d.name
 def _root_.FuncDecl.elispName (d : FuncDecl) : String := globalName d.isPublic d.name
 
-/-- Every function the file defines, each with what defines it, for the injectivity check. -/
+/-- Every function the file defines, each with a description for injectivity errors. -/
 def functionNamespace (p : Program) : List (String × String) :=
   (preludeNames "(defun ").map (fun n => (s!"prelude function {n}", n)) ++
   p.structDecls.flatMap (fun sd =>
@@ -82,7 +83,6 @@ def guaranteeParagraph (opts : ExtractOptions) (g : Guarantees) (d : FuncDecl) :
     some (guaranteeNote (thms i.progress) (thms i.result) (!opts.unreachableAsError))
   else none
 
-/-- The `defun` for `d`. -/
 def funcForm (opts : ExtractOptions) (g : Guarantees) (td : TypeDecls) (gs : Globals)
     (scope : Scope) (d : FuncDecl) : Except String SExpr := do
   let xs := d.parameters.map (·.1)
@@ -98,13 +98,10 @@ def funcForm (opts : ExtractOptions) (g : Guarantees) (td : TypeDecls) (gs : Glo
 
 /-- The forms of the extracted file for `p`.
 
-Fails on a program that does not type check, on two names with the same elisp name, on a
-docstring that cannot be laid out and, in the default mode, which drops `unreachable` branches, on
-a violation of the guarantee checks (`checkGuarantees`).  Error mode skips those
-checks: it translates `unreachable` as a signal.
+Fails if `p` does not type check, two names share an elisp name, a docstring cannot be laid out,
+or (in the default mode [ref:unreachable_branch_dropping]) `checkGuarantees` fails.
 
-Only the functions reachable from the roots (`extractionRoots`, or all with `allRoots`) are
-extracted and checked; every type is. -/
+Only functions reachable from the roots are extracted and checked; every type is. -/
 def extractProgram (opts : ExtractOptions) (g : Guarantees) (p : Program) :
     Except String (List SExpr) := do
   p.check
@@ -144,7 +141,6 @@ def extractProgram (opts : ExtractOptions) (g : Guarantees) (p : Program) :
     [.list [.atom "provide", quoted featureName],
      .raw s!";;; {fileName} ends here"]
 
-/-- Extract `p` and write the file to `path`. -/
 def writeExtraction (opts : ExtractOptions) (g : Guarantees) (p : Program) (path : System.FilePath) :
     IO Unit := do
   match extractProgram opts g p with

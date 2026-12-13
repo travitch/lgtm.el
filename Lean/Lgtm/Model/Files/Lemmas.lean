@@ -30,8 +30,7 @@ theorem FileVersion.eq_of_hasType {td : TypeDecls} {v : Value}
         have e2 : (c == "Current") = false := by simpa using h2
         simp [FileVersion, List.lookup, e1, e2] at hc
 
-/-- `ModifiedFileRef` values always compare, which is what reading and writing the file manager's
-map at one needs. -/
+/-- `ModifiedFileRef` values are comparable, as file manager map keys must be. -/
 theorem Model.DeclaresTypes.comparableModifiedFileRef {td : TypeDecls}
     (hd : Model.DeclaresTypes td) : Value.Comparable td (.struct "ModifiedFileRef") := by
   have hgit : Value.Comparable td (.struct "GitRevision") :=

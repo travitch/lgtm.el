@@ -6,10 +6,9 @@ module
 
 namespace Extract
 
-/-- Kebab-case an IR name: `.` and non-leading `_` become `-`, and a `-` goes before an uppercase
-letter that follows a lowercase letter or digit, or that ends an uppercase run followed by a
-lowercase letter (`URLParser` → `url-parser`, `getURL` → `get-url`).  Other characters pass
-through. -/
+/-- Kebab-case an IR name: `.` and non-leading `_` become `-`, and a `-` precedes an uppercase
+letter after a lowercase letter or digit, or ending an uppercase run before a lowercase letter
+(`URLParser` → `url-parser`, `getURL` → `get-url`). -/
 def kebab (s : String) : String := Id.run do
   let a := s.toList.toArray
   let mut out : Array Char := #[]
@@ -27,43 +26,39 @@ def kebab (s : String) : String := Id.run do
       out := out.push c
   return String.ofList out.toList
 
-/-- The elisp name of a top-level declaration: `lgtm-` for the public API, `lgtm--` otherwise. -/
+/-- `lgtm-` prefix for the public API, `lgtm--` otherwise. -/
 def globalName (isPublic : Bool) (irName : String) : String :=
   (if isPublic then "lgtm-" else "lgtm--") ++ kebab irName
 
-/-- The positional constructor of a struct whose elisp name is `structName`; extracted code uses it. -/
+/-- The positional constructor, used by extracted code. -/
 def structCtorName (structName : String) : String :=
   structName ++ "--create"
 
-/-- The keyword constructor of a struct whose elisp name is `structName`, for hand-written callers. -/
+/-- The keyword constructor, for hand-written callers. -/
 def structKeywordCtorName (structName : String) : String :=
   "make-" ++ structName
 
-/-- The accessor of `field` of a struct whose elisp name is `structName`. -/
 def structAccessorName (structName field : String) : String :=
   structName ++ "-" ++ kebab field
 
-/-- The tag symbol of constructor `ctor` of an inductive whose elisp name is `typeName`. -/
 def ctorTagName (typeName ctor : String) : String :=
   typeName ++ "-" ++ kebab ctor
 
-/-- Whether a kebab-cased local would be special in elisp or could clash with a global or a
-temporary: `t`, `nil`, a keyword, a `_` (unused-variable) name, or one in the `lgtm-` namespace. -/
+/-- Whether a kebab-cased local is special in elisp (`t`, `nil`, a keyword), could clash with an
+unused-binder name (`_`) or could clash with a global or temporary (`lgtm-`). -/
 def reservedLocal (k : String) : Bool :=
   k == "t" || k == "nil" || k.startsWith ":" || k.startsWith "_" || k.startsWith "lgtm-"
 
-/-- The elisp name of a local variable.  Reserved names get a `*` prefix, which no kebab-cased Lean
-identifier starts with. -/
+/-- Reserved names get a `*` prefix, which no kebab-cased Lean identifier has. -/
 def localName (s : String) : String :=
   let k := kebab s
   if reservedLocal k then "*" ++ k else k
 
-/-- The `n`th fresh temporary; locals never start with `lgtm-`, so these cannot clash with them. -/
+/-- Cannot clash with a local, as no `localName` starts with `lgtm-`. -/
 def tempName (n : Nat) : String :=
   s!"lgtm--t{n}"
 
-/-- Fail if two different IR names in `pairs` (IR name, elisp name) map to the same elisp name,
-reporting the first such pair. -/
+/-- Fail on the first two distinct IR names in `pairs` (IR name, elisp name) sharing an elisp name. -/
 def checkInjective (what : String) (pairs : List (String × String)) : Except String Unit := do
   let mut seen : List (String × String) := []
   for (ir, el) in pairs do

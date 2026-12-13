@@ -4,25 +4,13 @@ public import Lgtm.Lang.Eval
 
 /-! # Determinism
 
-`Eval` is a relation, and nothing said so far rules out one expression having two values.  Several
-things in this development are shaped by that: `Progress.lean`'s `Stuck.not_*` family asks its
-callers for hypotheses over *every* value a subexpression can produce, because the value a `Stuck`
-premise produced need not be the one the caller has in hand.
+`Eval.unique` is what lets `Eval.not_stuck` [ref:not_stuck_of_eval] refute mismatch rules, and what
+`Eval.Yields.forall_eval` uses to discharge `∀ v` hypotheses [ref:stuck_lemma_forall_hyps]. -/
 
-`Eval.unique` is what closes that gap, and `Eval.not_stuck` is what it buys: a declaration's
-progress proof becomes a corollary of the proof that it has a value, rather than the same induction
-written a second time for failure. -/
+/-- Shared by the rules with a `List.zip` premise [ref:zip_premise_lengths].
 
-/-- Two value lists that are pointwise determined by the same expression list are equal.
-
-This is the helper the rules with a `List.zip` premise share — `EApp`, `EIndNew`, `ETupleNew`,
-and `EPrim` all evaluate one subexpression per element and pin the lengths separately, because
-`List.zip` stops at the shorter list.
-
-`h` is stated over the two zips at once rather than over a relation the two lists are pointwise in,
-so that nothing here has to be told what that relation is: a caller spends the induction hypothesis
-of its own premise at `p` and the other derivation's premise at `q`, and `p.1 = q.1` is what says
-the two speak of one position. -/
+[tag:zip_unique_no_relation] `h` relates the two zips directly rather than taking a pointwise
+relation: the element also occurs in the environment, so unification cannot infer that relation. -/
 public theorem List.eq_of_zip_unique {α β : Type} {xs : List α} {vs ws : List β}
     (hv : xs.length = vs.length) (hw : xs.length = ws.length)
     (h : ∀ p ∈ xs.zip vs, ∀ q ∈ xs.zip ws, p.1 = q.1 → p.2 = q.2) : vs = ws := by
@@ -42,10 +30,8 @@ public theorem List.eq_of_zip_unique {α β : Type} {xs : List α} {vs ws : List
           fun p hp q hq hpq =>
             h p (by simp [List.zip_cons_cons, hp]) q (by simp [List.zip_cons_cons, hq]) hpq)
 
-/-- The same where the lists carry a key beside each value, which is the shape the keyed rules
-take: `EStructNew` and `EStructUpdate` pin the keys with a `List.map Prod.fst`
-equation rather than the lengths, and evaluate one subexpression per value.  So the keys come from
-`hkeys` and the values from `h`, and between them they settle the whole list. -/
+/-- `List.eq_of_zip_unique` for keyed lists (`EStructNew`, `EStructUpdate`), whose keys are pinned
+by `hkeys`. -/
 public theorem List.eq_of_zip_snd_unique {α κ β : Type} {xs : List α} {vs ws : List (κ × β)}
     (hv : xs.length = vs.length) (hkeys : vs.map Prod.fst = ws.map Prod.fst)
     (h : ∀ p ∈ xs.zip vs, ∀ q ∈ xs.zip ws, p.1 = q.1 → p.2.2 = q.2.2) : vs = ws := by
@@ -70,11 +56,7 @@ public theorem List.eq_of_zip_snd_unique {α κ β : Type} {xs : List α} {vs ws
           fun p hp q hq hpq =>
             h p (by simp [List.zip_cons_cons, hp]) q (by simp [List.zip_cons_cons, hq]) hpq)
 
-/-- An element of a list as long as another is paired with one of that other's elements.
-
-Which is what reads a premise stated over a zip — one evaluation per element — back as a fact about
-*one* element, the way `Stuck`'s rules for the list forms name the single element whose call went
-wrong.  `Eval.not_stuck` spends this at every such rule. -/
+/-- Used by `Eval.not_stuck` to read a zip premise at the single element a `Stuck` rule names. -/
 public theorem List.exists_mem_zip_left {α β : Type} {xs : List α} {ys : List β} {x : α}
     (hlen : xs.length = ys.length) (hx : x ∈ xs) : ∃ y, (x, y) ∈ xs.zip ys := by
   induction xs generalizing ys with
@@ -90,14 +72,8 @@ public theorem List.exists_mem_zip_left {α β : Type} {xs : List α} {ys : List
 
 /-! ### Lists of a known length
 
-`List.length_eq_one_iff` is Lean core's; the ones beside it are not, and they are what a proof reading
-the arguments of a concrete call wants — `FuncDecl.apply_of_eval_app` hands back a list whose length
-is all that is known of it, and a body passing two or three arguments is the common case.  Core has
-`List.eq_getElem_of_length_eq_two`, which answers the same question as an equation between indexed
-reads rather than as the existential a `rcases` would leave; these are the existential form.
-
-Stated as `iff`s, the way core's one-element version is, so that either direction is to hand: the
-forward one destructures and the backward one is how a caller discharges a length premise. -/
+Analogues of core's `List.length_eq_one_iff`, for destructuring the argument list
+`FuncDecl.apply_of_eval_app` returns. -/
 
 public theorem List.length_eq_two_iff {α : Type} {l : List α} :
     l.length = 2 ↔ ∃ a b, l = [a, b] := by
@@ -107,21 +83,7 @@ public theorem List.length_eq_three_iff {α : Type} {l : List α} :
     l.length = 3 ↔ ∃ a b c, l = [a, b, c] := by
   rcases l with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | _⟩⟩⟩ <;> simp_all
 
-/-- `Eval` is deterministic: an expression has at most one value under one environment.
-
-This is what makes the refutation half of a progress proof a corollary of the construction half
-rather than a mirror of it — see `Eval.not_stuck`, whose mismatch cases are exactly the places that
-need the value a `Stuck` premise produced identified with the one the derivation at hand produced.
-
-The proof is an induction on one derivation and an inversion on the other, and the expression
-settles which rule the other derivation used — so most cases are the subderivations' induction
-hypotheses and nothing else.  Some cost more:
-
-* the rules with a `List.zip` premise go through `List.eq_of_zip_unique` and
-  `List.eq_of_zip_snd_unique`, which is that premise's induction hypothesis spent once rather than
-  once per rule;
-* `EPrim` goes through `Prog.Replays.unique`: a replay is settled by what its calls answered, and
-  two calls of one closure with the same arguments answered the same. -/
+/-- Determinism.  `EPrim` goes through `Prog.Replays.unique`: equal calls give equal answers. -/
 public theorem Eval.unique {td : TypeDecls} {env : Env} {e : Expression} {v w : Value}
     (h₁ : Eval td env e v) (h₂ : Eval td env e w) : v = w := by
   induction h₁ generalizing w with
@@ -310,8 +272,6 @@ public theorem Eval.unique {td : TypeDecls} {env : Env} {e : Expression} {v w : 
       obtain rfl :=
         List.eq_of_zip_unique hlen hlen'
           fun p hp q hq hpq => ihargs p hp (by rw [hpq]; exact hargs' q hq)
-      -- The replay is determined by the calls' answers, and a call of one closure with the same
-      -- arguments evaluates one body in one environment.
       refine (hrep.unique hrep' fun c hc c' hc' hfn hcargs => ?_).1
       obtain ⟨h₁, h₂, h₃, h₄⟩ := Value.closure.inj hfn
       apply ihcalls c hc

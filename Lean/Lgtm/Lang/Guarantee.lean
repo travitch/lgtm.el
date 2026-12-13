@@ -6,37 +6,29 @@ import Lgtm.Lang.Progress
 
 /-! # Guarantee annotations
 
-`@[lgtm_progress]` and `@[lgtm_result]` mark theorems as the guarantees of a model function, for
-the extractor's `unreachable` checks (`@[lgtm_well_formed]`, below, for its well-formedness check).  The theorem's conclusion is a conjunction, one conjunct of
-which is
-* `¬Stuck td (FuncDecl.callEnv F gs args) (FuncDecl.body F)` for `@[lgtm_progress]`;
-* `∃ v, FuncDecl.Apply F td gs args w` for `@[lgtm_result]`, where `w` may be any term (it is `v`
-  itself, or e.g. `.list cs`), possibly among further conjuncts under the `∃`.
+Attributes recording a model function's guarantees for the extractor's checks.  The conclusion must
+have a conjunct of the form:
+* `@[lgtm_progress]`: `¬Stuck td (FuncDecl.callEnv F gs args) (FuncDecl.body F)`;
+* `@[lgtm_result]`: `∃ v, FuncDecl.Apply F td gs args w` (any `w`, e.g. `v` or `.list cs`, possibly
+  with further conjuncts under the `∃`);
+* `@[lgtm_well_formed]`: `State.WellFormed td s`, with a hypothesis `FuncDecl.Apply F td gs args r`
+  where the variable `s` occurs in `r` (e.g. `.except (.ok s)`).  This hypothesis is not recorded
+  as a precondition.
 
-`F` is the Lean constant an `lgtm` command declared and `args` a list of distinct bound variables of
-the theorem, one per parameter of `F`: the theorem holds for every argument, and its hypotheses are
-the preconditions.  One theorem may carry both attributes.
-
-`@[lgtm_well_formed]` marks a theorem that `F` keeps states well formed: one of its hypotheses is
-`FuncDecl.Apply F td gs args r` and one conjunct of its conclusion is `State.WellFormed td s`, for a
-bound variable `s` occurring in `r` (e.g. `r` is `s` or `.except (.ok s)`).  The `Apply` hypothesis
-is not recorded among the preconditions. -/
+`F` is an `lgtm`-declared constant and `args` a list of distinct quantified variables, one per
+parameter.  The theorem's other hypotheses are recorded as preconditions.  A theorem may carry
+several attributes. -/
 
 open Lean Meta
 
 public section
 
-/-- What a guarantee theorem says of its function. -/
 inductive GuaranteeRole where
-  /-- The body is not stuck. -/
   | progress
-  /-- The call has a value. -/
   | result
-  /-- A state the call returns is well formed. -/
   | wellFormed
   deriving Inhabited, BEq, Repr
 
-/-- One guarantee theorem, as the attribute recorded it. -/
 structure GuaranteeEntry where
   irName : String
   role : GuaranteeRole
@@ -51,11 +43,11 @@ initialize guaranteeExt : SimplePersistentEnvExtension GuaranteeEntry (List Guar
     addImportedFn := fun as => as.foldl (fun s a => s ++ a.toList) []
   }
 
-/-- Every guarantee recorded so far, imported ones first. -/
+/-- Imported entries first. -/
 def getGuaranteeEntries [Monad m] [MonadEnv m] : m (List GuaranteeEntry) := do
   return guaranteeExt.getState (← getEnv)
 
-/-- The conjuncts of `e`, `∧` taken apart all the way down. -/
+/-- Flattens nested `∧`. -/
 partial def conjuncts (e : Expr) : List Expr :=
   match e.consumeMData.and? with
   | some (a, b) => conjuncts a ++ conjuncts b
@@ -102,8 +94,8 @@ def findGuaranteeConjunct (role : GuaranteeRole) (concl : Expr) : MetaM (Option 
     | .wellFormed => pure ()
   return none
 
-/-- The hypothesis among `xs` that is `FuncDecl.Apply F td gs args r` with `r` holding a variable
-some conjunct of `concl` says is `State.WellFormed`, with its function and argument list. -/
+/-- Finds the hypothesis `FuncDecl.Apply F td gs args r` whose `r` contains a variable `concl`
+says is `State.WellFormed`; returns it with `F` and `args`. -/
 def findWellFormedApply (xs : Array Expr) (concl : Expr) : MetaM (Option (Expr × Expr × Expr)) := do
   let states := (conjuncts concl).filterMap fun c =>
     if c.isAppOfArity `State.WellFormed 2 then

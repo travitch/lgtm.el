@@ -4,40 +4,20 @@ public import Lgtm.Model.Basic
 
 /-! # Well-formedness of the model's values
 
-What a `CommentManager` and a `CommentThreads` value have to satisfy.  Each predicate's first clause
-is typing: `Value.HasType` says a value is a struct of the right name with a value of the right type
-under each field, and the clauses after it are what it cannot say — which *key* a comment is bound
-to, or which node a comment ref resolves to — facts that relate two fields of one value to each
-other and that every declaration reading a comment out of a manager depends on.
+Invariants of `CommentManager`, `CommentThreads` and `State` values.  Each predicate's first clause
+is typing (`Value.HasType`); the rest relate fields to each other, e.g. which key a comment is bound
+to, which typing cannot express.
 
-Having typing as a clause is what makes the field types of the model's structs available to the
-theorems below rather than something they would each have to assume: a type table these predicates
-can be read against is one that declares those structs, which is `Model.DeclaresTypes`.
-
-Extrinsic, in the style of `Value.HasType`: a predicate over the value rather than a field of it.  A
-`Value` is what `Eval` builds, and it carries no proofs, so an invariant about one is a hypothesis a
-theorem takes rather than something a constructor could have enforced.
-
-The clauses here are the ones the theorems proved so far spend, which is fewer than the shallow
-model's `CommentThreads` carries as fields: a clause nothing needs is a hypothesis every theorem
-would have to be handed and none would use, so the rest belong here as the theorems that need them
-arrive. -/
+`Value`s carry no proofs, so these are extrinsic predicates that theorems take as hypotheses.  Only
+clauses some theorem needs are included. -/
 
 @[expose] public section
 
-/-- The structure types a table has to declare for the predicates below to be read against it: the
-model's own declarations, under the model's own names.
+/-- `td` declares the model's types under their own names.
 
-A hypothesis on the table rather than `modelProgram.typeDecls` spelled out, which this module cannot
-mention — the model is assembled from modules including this one.  It is also the weaker statement:
-a theorem here reads the field types of `Comment` and friends, and any table agreeing with the model
-at those names serves.
-
-The types half of `Model.Declares`, which extends this with the declarations a *globals* table has
-to hold and is what a theorem about a call takes.  The two are separate because a clause naming a
-`FuncDecl` cannot be written here — the modules declaring them import this one — and because the
-lemmas below read struct declarations and call nothing, so this is all they can be asked for.
-`Model.declares_modelProgram` is where the model's own tables meet both. -/
+A hypothesis rather than `modelProgram.typeDecls`, which this module cannot import.  This is the
+types half of `Model.Declares` [ref:model_declares]; it is separate because the `FuncDecl`s are
+declared in modules importing this one, and lemmas that only read field types need no more. -/
 structure Model.DeclaresTypes (td : TypeDecls) : Prop where
   commentManager : td.ss.lookup "CommentManager" = some CommentManager
   comment : td.ss.lookup "Comment" = some Comment
@@ -60,27 +40,20 @@ structure Model.DeclaresTypes (td : TypeDecls) : Prop where
   modificationType : td.is.lookup "ModificationType" = some ModificationType
   fileRef : td.ss.lookup "FileRef" = some FileRef
 
-/-- The comment `manager` binds `ref` to: what a call to `CommentManager.get` answers with, read off
-the value. -/
+/-- The comment `manager` binds `ref` to; the value-level `CommentManager.get`. -/
 def CommentManager.get? (manager ref : Value) : Option Value :=
   manager.lookupField? "comments" ref
 
-/-- The thread node `threads` binds `ref` to: what `threads.commentTreeNodes[ref]` answers with,
-read off the value. -/
+/-- `threads.commentTreeNodes[ref]`. -/
 def CommentThreads.node? (threads ref : Value) : Option Value :=
   threads.lookupField? "commentTreeNodes" ref
 
-/-- The comment ref `threads` binds the server id `sid` to: what `threads.serverCommentIds[sid]`
-answers with, read off the value. -/
+/-- `threads.serverCommentIds[sid]`. -/
 def CommentThreads.serverRef? (threads sid : Value) : Option Value :=
   threads.lookupField? "serverCommentIds" sid
 
-/-- The timestamp `manager` records for the root comment of the thread node `thread`, where it
-records one: the node's `value` resolved to a comment and that comment's `createdTimestamp`.
-
-This is `(manager.get thread.value).createdTimestamp` from the shallow model, with every step it
-takes for granted made a `none`: the shallow `get` is total because a `Comment` has a `default`,
-where here a node naming a comment the manager does not contain has no timestamp at all. -/
+/-- `(manager.get thread.value).createdTimestamp`, or `none` if the node's comment is not in the
+manager or has no `int` timestamp. -/
 def CommentManager.rootTimestamp? (manager thread : Value) : Option Int :=
   match (thread.field? "value").bind (CommentManager.get? manager) with
   | some c =>
@@ -89,70 +62,54 @@ def CommentManager.rootTimestamp? (manager thread : Value) : Option Int :=
     | _ => none
   | none => none
 
-/-- Every comment in `cs` is one `manager` contains.
-
-What reading a list of comments out of a manager leaves a caller with, and what getting back from a
-thread node to the comment whose timestamp orders it needs: a comment the manager does not contain
-is one `CommentManager.rootTimestamp?` has no answer about. -/
+/-- Every comment in `cs` is in `manager`, so `CommentManager.rootTimestamp?` has an answer for
+it. -/
 def CommentManager.ContainsComments (manager : Value) (cs : List Value) : Prop :=
   ∀ c ∈ cs, ∃ ref, CommentManager.get? manager ref = some c
 
-/-- Every registered node names a comment the manager has: what `expectComment`'s `unreachable`
-branch assumes, and what a sort over the children needs in order to have a comparison for every
-pair it asks about. -/
+/-- Every registered node names a comment the manager has.  Keeps `expectComment` off its
+`unreachable` branch and gives sorting a timestamp for every node. -/
 def CommentThreads.NodesCovered (manager threads : Value) : Prop :=
   ∀ ref node, CommentThreads.node? threads ref = some node →
     ∃ c, CommentManager.get? manager ref = some c
 
-/-- What a `CommentManager` value has to be: well typed, and well formed besides.
-
-A `structure ... : Prop` rather than a conjunction, so each clause keeps its name and a proof reads
-one off by projection. -/
+/-- Invariants of a `CommentManager` value. -/
 structure CommentManager.WellFormed (td : TypeDecls) (manager : Value) : Prop where
-  /-- The value is a `CommentManager` under `td`.
-
-  A clause rather than a hypothesis beside this predicate because everything stated here is about a
-  comment read out of the manager, and typing is what says those comments are `Comment`s — see
-  `CommentManager.hasType_get?`, which is where the clause is spent. -/
+  /-- Gives the type of comments read out (`CommentManager.hasType_get?`). -/
   hasType : manager.HasType td (.struct "CommentManager")
-  /-- A comment is bound to its own ref, so a comment found in the manager says which key found it.
-  This is what lets a thread node's `value` be turned back into the comment it names. -/
+  /-- A comment is bound to its own ref, so a thread node's `value` leads back to its comment. -/
   refMatchesKey : ∀ ref c, CommentManager.get? manager ref = some c → c.field? "ref" = some ref
 
-/-- One descent of `linearize`: `child` is the node a child ref of the registered node `parent`
-resolves to.  Stated node-to-node, because a node is what the recursive call takes, and with the
-parent required to be registered so that a rank function witnessing well-foundedness only has to
-rank the nodes the pool actually holds. -/
+/-- One recursive step of `linearize`: `child` is the node of a child ref of the registered node
+`parent`.  Requiring `parent` to be registered means a rank function need only rank the pool's
+nodes. -/
 def CommentThreads.ChildEdge (threads child parent : Value) : Prop :=
   ∃ parentRef childRefs childRef,
     CommentThreads.node? threads parentRef = some parent ∧
     parent.field? "children" = some (.list childRefs) ∧ childRef ∈ childRefs ∧
     CommentThreads.node? threads childRef = some child
 
-/-- The elements of every list-valued binding of `kvs`, bucket after bucket in the map's order: the
-thread roots a `locationRoots` map holds. -/
+/-- The concatenated list-valued bindings of `kvs`, in map order: the thread roots of a
+`locationRoots` map. -/
 def KeyValues.listItems (kvs : KeyValues) : List Value :=
   kvs.flatMap fun p => match p.2 with
     | .list vs => vs
     | _ => []
 
-/-- What a `CommentThreads` value has to be: well typed, and a node bound to the ref of the comment
-it is the thread of. -/
+/-- Invariants of a `CommentThreads` value: the node pool is a well-founded forest keyed by each
+node's root comment ref. -/
 structure CommentThreads.WellFormed (td : TypeDecls) (threads : Value) : Prop where
-  /-- The value is a `CommentThreads` under `td` -/
   hasType : threads.HasType td (.struct "CommentThreads")
   rootMatchesKey : ∀ ref node,
     CommentThreads.node? threads ref = some node → node.field? "value" = some ref
-  /-- There are no dangling child refs.  All children of registered nodes are themselves
-  registered. -/
+  /-- No dangling child refs. -/
   childrenRegistered : ∀ ref node childRefs child,
     CommentThreads.node? threads ref = some node →
     node.field? "children" = some (.list childRefs) → child ∈ childRefs →
     ∃ childNode, CommentThreads.node? threads child = some childNode
-  /-- No cycle of child links: the measure the recursion descends on. -/
+  /-- No cycles: what `linearize`'s recursion descends on. -/
   childEdgeWf : WellFounded (CommentThreads.ChildEdge threads)
-  /-- No node lists a child twice.  Together with `uniqueParent`, what makes the pool a forest
-  rather than a DAG. -/
+  /-- No node lists a child twice.  With `uniqueParent`, makes the pool a forest, not a DAG. -/
   childrenNodup : ∀ ref node childRefs,
     CommentThreads.node? threads ref = some node →
     node.field? "children" = some (.list childRefs) → childRefs.Nodup
@@ -163,7 +120,7 @@ structure CommentThreads.WellFormed (td : TypeDecls) (threads : Value) : Prop wh
     CommentThreads.node? threads ref₂ = some node₂ →
     node₂.field? "children" = some (.list childRefs₂) → child ∈ childRefs₂ →
     ref₁ = ref₂
-  /-- No thread root is recorded twice, whether in one bucket or in two. -/
+  /-- No thread root is recorded twice, in one bucket or across two. -/
   rootsNodup : ∀ kvs, threads.field? "locationRoots" = some (.hashmap kvs) →
     (KeyValues.listItems kvs).Nodup
   /-- A registered server id resolves to a ref with a node. -/
@@ -175,9 +132,8 @@ def CommentThreads.RootsRegistered (threads : Value) : Prop :=
   ∀ kvs, threads.field? "locationRoots" = some (.hashmap kvs) →
     ∀ r ∈ KeyValues.listItems kvs, ∃ node, CommentThreads.node? threads r = some node
 
-/-- The thread pool of `state` that the comment `c` is added to: the top-level pool for a `TopLevel`
-comment, and otherwise the pool for its version in the state of its file.  `none` for a file the
-manager does not track. -/
+/-- The thread pool `c` is added to: the top-level pool, or its file's pool for its version.  `none`
+for an untracked file. -/
 def State.threadsFor? (state c : Value) : Option Value :=
   match c.field? "location" with
   | some (.ind "CommentLocation" "TopLevel" []) =>
@@ -206,15 +162,15 @@ inductive CommentThread.HasRef (threads : Value) : Value → Value → Prop wher
     CommentThread.HasRef threads thread ref
 
 /-- Both pools of every tracked file name only comments the manager holds, and every root they record
-has a node. -/
+has a node.  [tag:file_pools_covered] -/
 def State.FilePoolsCovered (state : Value) : Prop :=
   ∀ cm fm kvs, state.field? "commentManager" = some cm → state.field? "fileManager" = some fm →
     fm.field? "state" = some (.hashmap kvs) →
     ∀ p ∈ kvs, ∀ t, p.2.field? "baseThreads" = some t ∨ p.2.field? "currentThreads" = some t →
       CommentThreads.NodesCovered cm t ∧ CommentThreads.RootsRegistered t
 
-/-- The selection of every tracked file is in the pool for its version: its thread is a node the
-pool holds, and its comment is in that thread. -/
+/-- Every tracked file's selection is in the pool for its version: its thread is a node of the
+pool, and its comment is in that thread. -/
 def State.SelectionsValid (state : Value) : Prop :=
   ∀ fm kvs, state.field? "fileManager" = some fm → fm.field? "state" = some (.hashmap kvs) →
     ∀ p ∈ kvs, ∀ sel v t, p.2.field? "selectedComment" = some (.option (some sel)) →
@@ -224,24 +180,23 @@ def State.SelectionsValid (state : Value) : Prop :=
       ∃ thread ref rootRef, sel.field? "thread" = some thread ∧ sel.field? "comment" = some ref ∧
         CommentThreads.node? t rootRef = some thread ∧ CommentThread.HasRef t thread ref
 
-/-- What a `State` value has to be: well typed, with a well-formed comment manager and thread pools,
-and a comment being edited that can be added to its pool. -/
+/-- Invariants of a `State` value. -/
 structure State.WellFormed (td : TypeDecls) (state : Value) : Prop where
   hasType : state.HasType td (.struct "State")
   commentManager : ∀ cm, state.field? "commentManager" = some cm → CommentManager.WellFormed td cm
-  /-- The top-level thread pool is well formed. -/
   topLevel : ∀ cm t, state.field? "commentManager" = some cm →
     cm.field? "topLevelThreads" = some t → CommentThreads.WellFormed td t
   /-- Both thread pools of every tracked file are well formed. -/
   files : ∀ fm kvs, state.field? "fileManager" = some fm → fm.field? "state" = some (.hashmap kvs) →
     ∀ p ∈ kvs, ∀ t, p.2.field? "baseThreads" = some t ∨ p.2.field? "currentThreads" = some t →
       CommentThreads.WellFormed td t
-  /-- A reply being edited replies to a comment registered in its pool: what keeps
+  /-- A reply being edited replies to a comment registered in its pool; keeps
   `CommentThreads.addComment` off its `unreachable`s. -/
   parentRegistered : ∀ c t pid, state.field? "commentBeingEdited" = some (.option (some c)) →
     State.threadsFor? state c = some t → c.field? "parent" = some (.option (some pid)) →
     ∃ ref, CommentThreads.serverRef? t pid = some ref
-  /-- Adding a registered ref again would overwrite its node, or record it twice as a root. -/
+  /-- The edited comment's ref is not yet in its pool; adding it again would overwrite its node or
+  record it twice as a root. -/
   editedFresh : ∀ c t ref, state.field? "commentBeingEdited" = some (.option (some c)) →
     State.threadsFor? state c = some t → c.field? "ref" = some ref →
     CommentThreads.node? t ref = none ∧
@@ -251,37 +206,26 @@ structure State.WellFormed (td : TypeDecls) (state : Value) : Prop where
     state.field? "activeReviewedFile" = some (.option (some fileRef)) →
     state.field? "fileManager" = some fm → fm.field? "state" = some (.hashmap kvs) →
     ∃ fs, KeyValues.lookup? kvs fileRef = some (some fs)
-  /-- The file pools' nodes and roots resolve. -/
   filePoolsCovered : State.FilePoolsCovered state
-  /-- Every file's selection is in the pool for its version. -/
   selectionsValid : State.SelectionsValid state
   /-- Every root the top-level pool records has a node. -/
   topLevelRootsRegistered : ∀ cm t, state.field? "commentManager" = some cm →
     cm.field? "topLevelThreads" = some t → CommentThreads.RootsRegistered t
 
-/-- A rank function decreasing across every descent is enough to witness `childEdgeWf`: a construction
-proof has a rank in hand rather than a `WellFounded` already assembled. -/
+/-- Proves `childEdgeWf` from a rank function that decreases along every edge. -/
 theorem CommentThreads.wellFounded_childEdge_of_rank {threads : Value} (rank : Value → Nat)
     (h : ∀ child parent, CommentThreads.ChildEdge threads child parent → rank child < rank parent) :
     WellFounded (CommentThreads.ChildEdge threads) :=
   Subrelation.wf (fun {_ _} hxy => h _ _ hxy) (InvImage.wf rank Nat.lt_wfRel.wf)
 
-/-! ## What typing gives about what is read out
+/-! ## Types of values read out of a manager or pool -/
 
-The invariants above say which key a value was found under; these say what the value found is.  Each
-is one application of `Value.hasType_lookupField` to the typing clause and the declaration the
-table holds the struct to: `comments` and `commentTreeNodes` are hashmap fields, so whatever a
-lookup in one of them answers with is of that map's value type, which is all the type of a value
-read out of a manager or a thread pool can be known to be. -/
-
-/-- A comment read out of a well-formed manager is a `Comment`. -/
 theorem CommentManager.hasType_get? {td : TypeDecls} {manager : Value}
     (hd : Model.DeclaresTypes td)
     (hwf : CommentManager.WellFormed td manager) {ref c : Value}
     (h : CommentManager.get? manager ref = some c) : c.HasType td (.struct "Comment") :=
   Value.hasType_lookupField hwf.hasType hd.commentManager rfl h
 
-/-- A thread node read out of a well-formed thread pool is a `CommentThread`. -/
 theorem CommentThreads.hasType_node? {td : TypeDecls} {threads : Value}
     (hd : Model.DeclaresTypes td)
     (hwf : CommentThreads.WellFormed td threads) {ref node : Value}
@@ -289,11 +233,6 @@ theorem CommentThreads.hasType_node? {td : TypeDecls} {threads : Value}
     node.HasType td (.struct "CommentThread") :=
   Value.hasType_lookupField hwf.hasType hd.commentThreads rfl h
 
-/-- Every comment in the manager records its timestamp as an `int`.
-
-A consequence of the typing clause of `CommentManager.WellFormed`, so a caller of
-`CommentThreads.asAlist` need not be handed it separately.  `createdTimestamp` is an `int` field of
-`Comment`, and `CommentManager.hasType_get?` says the comment is one. -/
 theorem CommentManager.timestampIsInt {td : TypeDecls} {manager : Value}
     (hd : Model.DeclaresTypes td)
     (hwf : CommentManager.WellFormed td manager) {ref c : Value}

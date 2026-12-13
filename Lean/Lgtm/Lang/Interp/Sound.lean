@@ -4,10 +4,9 @@ public import Lgtm.Lang.Interp
 
 /-! # Soundness of the interpreter
 
-A value `Expression.interp` answers with is one `Eval` relates the expression to, and likewise for
-calls.  Together with `Eval.unique` this makes the interpreter *the* semantics wherever it answers. -/
+With `Eval.unique`, the interpreter's answers are exactly `Eval`'s wherever it answers. -/
 
-/-! ## The type checker -/
+/-! ## Value type checking -/
 
 mutual
 
@@ -635,7 +634,6 @@ public theorem Expression.run_sound :
         (fun c hc => (hcalls c hc).2) hrep
     · simp at h
 
-/-- A value the interpreter answers with is one `Eval` relates the expression to. -/
 public theorem Expression.interp_sound {fuel : Nat} {td : TypeDecls} {env : Env} {e : Expression}
     {v : Value} (h : e.interp fuel td env = .value v) : Eval td env e v := by
   simp only [Expression.interp, Outcome.ofM] at h

@@ -3,79 +3,41 @@ module
 public import Lgtm.Lang.Eval.Unique
 public import Lgtm.Lang.Eval.Builtins
 
-/-! # Constructing an evaluation, form by form
+/-! # Forward evaluation lemmas
 
-`Eval.unique` says an expression has at most one value, so "`e` evaluates to `v`" and "`e`
-evaluates to *exactly* `v`" are the same proposition.  `Eval.Yields` is that proposition read the
-second way, and the lemmas below are its composition rules: one per form the model's bodies use,
-each asking for the *facts* that form consumes,
-an environment lookup, a field read, the `= some _` answer a partial operation gave, rather than for
-derivations of its subexpressions.
+[tag:yields_purpose] `Eval.Yields` lemmas build derivations forwards, one per form, taking the facts
+a form consumes (lookups, field reads, `= some _` answers of partial operations) instead of
+subexpression derivations.  Compared with the raw constructors:
 
-This is the forward counterpart of the `Eval.*_inv` family (Eval.lean) and of `Stuck.not_*`
-(Progress.lean).  An inversion lemma takes a derivation apart and hands back existentials; a
-`Stuck.not_*` lemma refutes a form's failure rules; these *build*, which is what a proof that a
-declaration returns something does.  Written against the constructors directly that is expensive,
-for reasons each answered here:
+* each hypothesis carries its value, so intermediate values (e.g. `Eval.ELet`'s `v₁`) never need to
+  be supplied by hand;
+* `Eval.YieldsAll` / `Eval.YieldsFields` replace `List.zip` premises with `cons` lists;
+* `Eval.Yields.forall_eval` discharges `∀ v, Eval td env e v → P v` hypotheses
+  [ref:stuck_lemma_forall_hyps]. -/
 
-* a rule's conclusion does not determine the values its premises produced, so `Eval.ELet` has to be
-  given `v₁` by hand.  A `Yields` hypothesis carries its value, so composing forwards determines it:
-  nothing below is left for a caller to guess.
-* a rule with a `List.zip` premise asks for one evaluation per element of a list the caller has
-  just written out, which comes to the same `intro p hp; simp; rcases` at every call.
-  `Eval.YieldsAll` and `Eval.YieldsFields` are those premises as `cons` lists, so an argument list
-  is `.cons h₁ (.cons h₂ (.cons h₃ .nil))`.
-* the `Stuck.not_*` family asks for hypotheses of the shape `∀ v, Eval td env e v → P v`, which do
-  not assume `Eval` is deterministic.  `Eval.Yields.forall_eval` is what collapses those: the value
-  is the one in hand. -/
+/-- `e` evaluates under `env` to `v` (uniquely, by `Eval.unique`).
 
-/-- `Eval.Yields td env e v`: `e` evaluates under `env` to exactly `v`.
-
-`Eval.unique` is what makes "to `v`" and "to exactly `v`" the same proposition, so this is that
-relation and nothing more.  What the name carries is a reading rather than content:
-`Eval.Yields.forall_eval` is available of every hypothesis of this shape, and a lemma stated over
-`Yields` is one whose hypotheses *determine* the values its conclusion mentions, which is what lets
-the lemmas below compose forwards.
-
-A `def` rather than an `abbrev`, and exposed rather than opaque, so that it is both: the goals a
-progress proof starts from are `Eval`s — `FuncDecl.Apply.EApply` asks for one — and these lemmas
-unify with them through the definition, while a goal *left* by one of them keeps `Eval.Yields` as
-its head and so takes `.let_`, `.varRef`, `.structGet` by dot notation.  That is most of what a
-proof below this layer reads as.  An `abbrev` would unfold on sight and lose the dot notation; a
-structure bundling the derivation would cost a projection at every use. -/
+A `def` rather than an `abbrev` so that goals keep `Eval.Yields` as head and take dot notation
+(`.let_`, `.varRef`, ...); exposed so these lemmas still unify with plain `Eval` goals. -/
 @[expose] public def Eval.Yields (td : TypeDecls) (env : Env) (e : Expression) (v : Value) : Prop :=
   Eval td env e v
 
 namespace Eval.Yields
 
-/-- Any value this expression evaluates to is the one in hand.
-
-`Eval.unique` stated the way a caller spends it, which is what every hypothesis of the shape
-`∀ v, Eval td env e v → P v` wants: the `Stuck.not_*` family asks for those, and a proof that has a
-`Yields` for the subexpression discharges one by `fun u hu => hu ▸ ...` — the quantifier collapses
-to the single value. -/
 public theorem unique {td : TypeDecls} {env : Env} {e : Expression} {v w : Value}
     (h : Yields td env e v) (h' : Eval td env e w) : w = v :=
   Eval.unique h' h
 
-/-- The same as a function, which is the form a `∀ v, Eval td env e v → P v` hypothesis is proved
-by: `fun u hu => by rw [h.forall_eval u hu]; exact ...`. -/
+/-- Usage: `fun u hu => by rw [h.forall_eval u hu]; exact ...` [ref:stuck_lemma_forall_hyps]. -/
 public theorem forall_eval {td : TypeDecls} {env : Env} {e : Expression} {v : Value}
     (h : Yields td env e v) : ∀ u, Eval td env e u → u = v := fun _ hu => Eval.unique hu h
 
 /-! ## Argument and field lists
 
-The premises that run over a `List.zip` — `EApp`'s one evaluation per argument, `EStructNew`'s one
-per field — read as `cons` lists instead.  A body writes its argument lists out, so the list is
-concrete at every call site and a `cons` list is what a proof of such a premise amounts to; building
-one is `.cons h₁ (.cons h₂ .nil)` where the zip form is a `∀ p ∈ ...` to be introduced, simplified
-and split case by case.
+`cons`-list forms of the `List.zip` premises [ref:zip_premise_lengths], built as
+`.cons h₁ (.cons h₂ .nil)` for concrete argument lists; lengths come for free. -/
 
-The lengths come free: a `cons` list cannot pair an argument with nothing, where `List.zip` stops at
-the shorter list and the rules have to pin the lengths separately. -/
-
-/-- `YieldsAll td env es vs`: each expression in `es` evaluates to the value at its position in
-`vs`, and the two lists are as long as each other. -/
+/-- Pointwise `Yields` over equal-length lists. -/
 public inductive _root_.Eval.YieldsAll (td : TypeDecls) (env : Env) :
     List Expression → List Value → Prop where
   | nil : YieldsAll td env [] []
@@ -83,9 +45,7 @@ public inductive _root_.Eval.YieldsAll (td : TypeDecls) (env : Env) :
   cons {e : Expression} {v : Value} {es : List Expression} {vs : List Value} :
     Yields td env e v → YieldsAll td env es vs → YieldsAll td env (e :: es) (v :: vs)
 
-/-- `YieldsFields td env fes fvs`: each field expression evaluates to the value bound under the same
-name in `fvs`, the names being the same in the same order — which is what `EStructNew`'s
-`List.map Prod.fst` premise says. -/
+/-- Pointwise `Yields` over field lists with the same names in the same order. -/
 public inductive _root_.Eval.YieldsFields (td : TypeDecls) (env : Env) :
     List (FieldName × Expression) → FieldValues → Prop where
   | nil : YieldsFields td env [] []
@@ -105,7 +65,6 @@ public theorem length_eq {td : TypeDecls} {env : Env} {es : List Expression} {vs
   | nil => rfl
   | cons _ _ ih => simpa using ih
 
-/-- The `List.zip` premise the rules are stated with, read off the `cons` list. -/
 public theorem forall_zip {td : TypeDecls} {env : Env} {es : List Expression} {vs : List Value}
     (h : YieldsAll td env es vs) : ∀ p ∈ es.zip vs, Eval td env p.1 p.2 := by
   induction h with
@@ -144,10 +103,8 @@ namespace Eval.Yields
 
 /-! ## The forms
 
-One lemma per form, in the order `Eval`'s rules are given.  A form whose value depends on a partial
-operation takes that operation's `= some _` answer as a hypothesis — `Value.index? vs n = some w`,
-`KeyValues.lookup? kvs vk = some o`, `Value.beq? a b = some b'` — so the caller discharges it from
-the model's invariants, which is where that work goes anyway. -/
+Partial operations appear as `= some _` hypotheses (`Value.index?`, `KeyValues.lookup?`,
+`Value.beq?`, ...), discharged by the caller from the model's invariants. -/
 
 public theorem varRef {td : TypeDecls} {env : Env} {x : String} {v : Value}
     (hx : env.lookup x = some v) : Yields td env (.varRef x) v := Eval.EVarRef _ hx
@@ -161,11 +118,6 @@ public theorem intLit {td : TypeDecls} {env : Env} {i : Int} :
 public theorem stringLit {td : TypeDecls} {env : Env} {s : String} :
     Yields td env (.stringLit s) (.string s) := Eval.EStringLit _
 
-/-- A `let` evaluates what it binds and then its body with that value bound in front.
-
-The bound value comes from `he` rather than being an implicit for the caller to supply, which is
-what makes a chain of `let`s a chain of these: `Eval.ELet (v₁ := ...)` has to be told what its own
-first premise will produce. -/
 public theorem let_ {td : TypeDecls} {env : Env} {x : String} {e body : Expression} {w v : Value}
     (he : Yields td env e w)
     (hbody : Yields td ⟨(x, w) :: env.bindings, env.globals⟩ body v) :
@@ -176,42 +128,26 @@ public theorem structNew {td : TypeDecls} {env : Env} {name : String}
     (h : YieldsFields td env fes fvs) : Yields td env (.structNew name fes) (.struct name fvs) :=
   Eval.EStructNew _ _ h.map_fst_eq h.forall_zip
 
-/-- Reading a field off a value that carries it.
-
-The field read is `Value.field?` of the operand's value rather than a lookup in a struct's fields,
-which is what the model's own hypotheses are (`selection.field? "thread" = some thread`) and what
-keeps the struct's name and field list out of the statement: writing it the other way round leaves
-them as metavariables for the caller to supply by hand at every field read.  That a value
-`Value.field?` answers for is a struct value is `Value.isStruct_of_field?`. -/
+/-- Stated with `Value.field?`, matching the model's hypotheses, so the struct's name and fields
+are not left as metavariables. -/
 public theorem structGet {td : TypeDecls} {env : Env} {e : Expression} {v : Value} {f : FieldName}
     {w : Value} (he : Yields td env e v) (hf : v.field? f = some w) :
     Yields td env (.structGet e f) w := by
   obtain ⟨name, fvs, rfl⟩ := Value.isStruct_of_field? hf
   exact Eval.EStructGet _ _ he (by simpa [Value.field?] using hf)
 
-/-- Rebinding the fields an update names.
-
-`FieldValues.update` rebinds in place, so what comes out carries the operand's own fields in the
-operand's own order; a caller with both lists written out reads that off by computation. -/
 public theorem structUpdate {td : TypeDecls} {env : Env} {e : Expression} {name : String}
     {fvs : FieldValues} {fes : List (FieldName × Expression)} {us : FieldValues}
     (he : Yields td env e (.struct name fvs)) (h : YieldsFields td env fes us) :
     Yields td env (.structUpdate e fes) (.struct name (FieldValues.update fvs us)) :=
   Eval.EStructUpdate _ _ he h.map_fst_eq h.forall_zip
 
-/-- Applying a constructor, with one hypothesis per argument the way `structNew` takes one per
-field. -/
 public theorem indNew {td : TypeDecls} {env : Env} {name : String} {c : CtorName}
     {args : List Expression} {vs : List Value} (h : YieldsAll td env args vs) :
     Yields td env (.indNew name c args) (.ind name c vs) :=
   Eval.EIndNew _ _ _ h.length_eq h.forall_zip
 
-/-- A match on a value of an inductive type, at the alternative the constructor it carries resolves
-to.
-
-`halt` is the lookup that picks the alternative, which is `rfl` wherever the alternatives are
-written out; the alternatives this does not take are not mentioned, exactly as `optionMatch_some`
-does not mention the empty case. -/
+/-- `halt` is `rfl` for literal alternatives. -/
 public theorem indMatch {td : TypeDecls} {env : Env} {scrut : Expression}
     {alts : List (CtorName × List String × Expression)} {name : String} {c : CtorName}
     {vs : List Value} {xs : List String} {body : Expression} {v : Value}
@@ -238,8 +174,6 @@ public theorem max {td : TypeDecls} {env : Env} {e₁ e₂ : Expression} {n₁ n
     Yields td env (.prim (.builtin .intMax) [] [e₁, e₂]) (.int (Max.max n₁ n₂)) :=
   Eval.max_intro h₁ h₂
 
-/-- A comparison, with the answer `Value.beq?` gave as the hypothesis: that is the premise that
-makes a pair it has no answer for stuck, and the one thing a caller has to bring. -/
 public theorem equals {td : TypeDecls} {env : Env} {l r : Expression} {v₁ v₂ : Value} {b : Bool}
     (hl : Yields td env l v₁) (hr : Yields td env r v₂) (hb : Value.beq? v₁ v₂ = some b) :
     Yields td env (.equals l r) (.bool b) := Eval.EEquals _ _ hl hr hb
@@ -255,9 +189,8 @@ public theorem lcons {td : TypeDecls} {env : Env} {e₁ e₂ : Expression} {v : 
 public theorem lnil {td : TypeDecls} {env : Env} {ty : Ty} :
     Yields td env (.lnil ty) (.list []) := Eval.ENil _
 
-/-! A match on a list is two rules, as a match on an option is, and for the same reason: only the
-case that ran is mentioned.  Which of them a caller is building is decided by what its scrutinee came
-out holding, so neither is the `yields_step` default. -/
+/-! Neither `listMatch` lemma is a `yields_step` default: the scrutinee's value decides which
+applies. -/
 
 public theorem listMatch_nil {td : TypeDecls} {env : Env} {scrut nbody : Expression}
     {hd tl : String} {cbody : Expression} {v : Value}
@@ -272,11 +205,6 @@ public theorem listMatch_cons {td : TypeDecls} {env : Env} {scrut nbody : Expres
     Yields td env (.listMatch scrut nbody hd tl cbody) v :=
   Eval.EListMatchCons _ _ _ _ _ hscrut hbody
 
-/-- A match on an option that came out holding a value.
-
-Stated of any empty case, which covers the shape the model writes — an `unreachable` there, whose
-having no value is what a proof of this is spending its invariants on.  The empty case is never
-mentioned, exactly as in `EOptionMatchSome`. -/
 public theorem optionMatch_some {td : TypeDecls} {env : Env} {scrut nbody : Expression}
     {x : String} {sbody : Expression} {w v : Value}
     (hscrut : Yields td env scrut (.option (some w)))
@@ -289,10 +217,6 @@ public theorem optionMatch_none {td : TypeDecls} {env : Env} {scrut nbody : Expr
     (hbody : Yields td env nbody v) : Yields td env (.optionMatch scrut nbody x sbody) v :=
   Eval.EOptionMatchNone _ _ _ _ hscrut hbody
 
-/-! The except forms.  The two values are one rule apiece and their annotation goes nowhere, so each
-is its operand's `Yields` and nothing else; the match is two rules, and which of them a caller is
-building is decided by the half its scrutinee came out carrying. -/
-
 public theorem exceptOk {td : TypeDecls} {env : Env} {ty : Ty} {e : Expression} {v : Value}
     (he : Yields td env e v) : Yields td env (.exceptOk ty e) (.except (.ok v)) :=
   Eval.EOk _ _ he
@@ -301,9 +225,6 @@ public theorem exceptError {td : TypeDecls} {env : Env} {ty : Ty} {e : Expressio
     (he : Yields td env e v) : Yields td env (.exceptError ty e) (.except (.error v)) :=
   Eval.EError _ _ he
 
-/-- A match on an except that came out carrying an error, stated of any `ok` case: only one of the
-two is ever evaluated, so the case that did not run is not mentioned — exactly as in
-`EExceptMatchError`, and as `optionMatch_some` does not mention the empty case. -/
 public theorem exceptMatch_error {td : TypeDecls} {env : Env} {scrut : Expression} {x : String}
     {ebody : Expression} {y : String} {obody : Expression} {w v : Value}
     (hscrut : Yields td env scrut (.except (.error w)))
@@ -311,7 +232,6 @@ public theorem exceptMatch_error {td : TypeDecls} {env : Env} {scrut : Expressio
     Yields td env (.exceptMatch scrut x ebody y obody) v :=
   Eval.EExceptMatchError _ _ _ _ _ hscrut hbody
 
-/-- And one that came out carrying a value, which is the same lemma read at the other half. -/
 public theorem exceptMatch_ok {td : TypeDecls} {env : Env} {scrut : Expression} {x : String}
     {ebody : Expression} {y : String} {obody : Expression} {w v : Value}
     (hscrut : Yields td env scrut (.except (.ok w)))
@@ -340,12 +260,8 @@ public theorem filePathFileName {td : TypeDecls} {env : Env} {e : Expression} {s
       (.option (s.posixFileName.map .string)) :=
   Eval.filePathFileName_intro he
 
-/-- An index, with the element the position holds as the hypothesis rather than the option
-`Value.index?` answered with.
-
-Stated this way because what the caller does with the result is match on it: the value is
-`.option (some w)` where the rule leaves `.option (Value.index? vs n)`, so the in-range fact is
-spent here rather than by rewriting the goal of the match one form out. -/
+/-- Takes the in-range element `w` so the result is `.option (some w)`, ready for the enclosing
+`optionMatch`. -/
 public theorem listIndex {td : TypeDecls} {env : Env} {l i : Expression} {vs : List Value}
     {n : Int} {w : Value} (hl : Yields td env l (.list vs)) (hi : Yields td env i (.int n))
     (hw : Value.index? vs n = some w) :
@@ -373,9 +289,6 @@ public theorem hashmapEmpty {td : TypeDecls} {env : Env} {kt vt : Ty} :
     Yields td env (.prim (.builtin .hashmapEmpty) [kt, vt] []) (.hashmap []) :=
   Eval.hashmapEmpty_intro
 
-/-- A put, with the erase it rebinds over as the hypothesis: a key in the map that the new one
-cannot be compared with is what `KeyValues.erase?` has no answer for, and the one thing a caller has
-to bring. -/
 public theorem hashmapPut {td : TypeDecls} {env : Env} {m k v : Expression} {kvs kvs' : KeyValues}
     {vk vv : Value} (hm : Yields td env m (.hashmap kvs)) (hk : Yields td env k vk)
     (hv : Yields td env v vv) (herase : KeyValues.erase? kvs vk = some kvs') :
@@ -388,15 +301,11 @@ public theorem hashmapGet {td : TypeDecls} {env : Env} {m k : Expression} {kvs :
     Yields td env (.prim (.builtin .hashmapGet) [] [m, k]) (.option o) :=
   Eval.hashmapGet_intro hm hk hlookup
 
-/-! ### The forms that call a function
+/-! ### Forms that call a function
 
-One hypothesis per element — or per pair, for a sort by a comparison — with the `ArgsHaveType`
-clause and the `Yields` clause bundled into it, the way the `Stuck.not_*` family states them: a
-caller proves both from the same facts about the element, so splitting them in two would mean
-deriving those facts twice. -/
+Each call's `ArgsHaveType` and `Yields` are bundled in one hypothesis, as in `Stuck.not_*`, since
+both follow from the same facts about the element. -/
 
-/-- A filter, whose hypothesis is one call per element: `p` is the Lean predicate the result is
-filtered by, and what holds it to the DSL function is the call at every element of the list. -/
 public theorem listFilter {td : TypeDecls} {env : Env} {e f : Expression} {vs : List Value}
     {p : Value → Bool} {cb : Bindings} {cg : Globals} {ps : Context} {body : Expression}
     (he : Yields td env e (.list vs)) (hf : Yields td env f (.closure cb cg ps body))
@@ -414,8 +323,6 @@ public theorem listMap {td : TypeDecls} {env : Env} {e f : Expression} {vs vs' :
     Yields td env (.prim (.builtin .listMap) [] [e, f]) (.list vs') :=
   Eval.listMap_intro he hf hlen (fun p hp => (hcall p hp).1) (fun p hp => (hcall p hp).2)
 
-/-- A flat mapping: a mapping's hypotheses with each call producing a list, which is run together
-with the others. -/
 public theorem listFlatMap {td : TypeDecls} {env : Env} {e f : Expression} {vs : List Value}
     {vss : List (List Value)} {cb : Bindings} {cg : Globals} {ps : Context} {body : Expression}
     (he : Yields td env e (.list vs)) (hf : Yields td env f (.closure cb cg ps body))
@@ -425,11 +332,7 @@ public theorem listFlatMap {td : TypeDecls} {env : Env} {e f : Expression} {vs :
     Yields td env (.prim (.builtin .listFlatMap) [] [e, f]) (.list vss.flatten) :=
   Eval.listFlatMap_intro he hf hlen (fun p hp => (hcall p hp).1) (fun p hp => (hcall p hp).2)
 
-/-- A search that found something: the list split at the first element the predicate accepted, which
-is what makes the index `pre.length`.
-
-`post` is spoken for by nothing, which is the short circuit the rule carries: the elements after the
-match are never handed to the predicate. -/
+/-- Short-circuits: `post` is never passed to the predicate. -/
 public theorem listFindIndex_found {td : TypeDecls} {env : Env} {e f : Expression}
     {pre post : List Value} {w : Value} {cb : Bindings} {cg : Globals} {ps : Context}
     {body : Expression} (he : Yields td env e (.list (pre ++ w :: post)))
@@ -443,8 +346,6 @@ public theorem listFindIndex_found {td : TypeDecls} {env : Env} {e f : Expressio
   Eval.listFindIndex_some_intro he hf (fun u hu => (hpre u hu).1) (fun u hu => (hpre u hu).2) hat
     hw
 
-/-- And a search that found nothing, which is the one of the two that has to answer for every
-element. -/
 public theorem listFindIndex_notFound {td : TypeDecls} {env : Env} {e f : Expression}
     {vs : List Value} {cb : Bindings} {cg : Globals} {ps : Context} {body : Expression}
     (he : Yields td env e (.list vs)) (hf : Yields td env f (.closure cb cg ps body))
@@ -453,9 +354,6 @@ public theorem listFindIndex_notFound {td : TypeDecls} {env : Env} {e f : Expres
     Yields td env (.prim (.builtin .listFindIndex) [] [e, f]) (.option none) :=
   Eval.listFindIndex_none_intro he hf (fun u hu => (hall u hu).1) (fun u hu => (hall u hu).2)
 
-/-- A sort by a comparison, whose hypothesis is over *pairs* of elements: `cmp` is the Lean function
-the result is ordered by, and what holds it to the DSL function is the call at every pair the sort
-can ask about. -/
 public theorem listSortBy {td : TypeDecls} {env : Env} {e f : Expression} {vs : List Value}
     {cmp : Value → Value → Bool} {cb : Bindings} {cg : Globals} {ps : Context} {body : Expression}
     (he : Yields td env e (.list vs)) (hf : Yields td env f (.closure cb cg ps body))
@@ -465,11 +363,7 @@ public theorem listSortBy {td : TypeDecls} {env : Env} {e f : Expression} {vs : 
   Eval.listSortBy_intro he hf (fun a ha b hb => (hcall a ha b hb).1)
     (fun a ha b hb => (hcall a ha b hb).2)
 
-/-! ### Calls
-
-A call to a name the environment binds to a closure, and a call to a name the globals declare.  Both
-take the arguments as a `YieldsAll`, so the lengths and the one evaluation per argument come
-together; the second is `FuncDecl.eval_app_of_apply` with that premise in place of the zip. -/
+/-! ### Calls and remaining forms -/
 
 public theorem tupleGet {td : TypeDecls} {env : Env} {e : Expression} {vs : List Value} {i : Nat}
     {v : Value} (h : Yields td env e (.tuple vs)) (hi : vs[i]? = some v) :
@@ -495,8 +389,7 @@ public theorem app_closure {td : TypeDecls} {env cenv : Env} {x : String} {ps : 
     Yields td env (.app (.varRef x) args) v :=
   Eval.EApp _ _ (Eval.EVarRef _ hx) hargs.length_eq hargs.forall_zip hat hbody
 
-/-- A call whose function evaluates to a closure without being a name — read out of a struct field,
-say. -/
+/-- A call whose function is an arbitrary expression, e.g. a struct field. -/
 public theorem app {td : TypeDecls} {env : Env} {f : Expression} {cb : Bindings} {cg : Globals}
     {ps : Context} {fbody : Expression} {args : List Expression} {vs : List Value} {v : Value}
     (hf : Yields td env f (.closure cb cg ps fbody)) (hargs : YieldsAll td env args vs)
@@ -504,13 +397,11 @@ public theorem app {td : TypeDecls} {env : Env} {f : Expression} {cb : Bindings}
     Yields td env (.app f args) v :=
   Eval.EApp _ _ hf hargs.length_eq hargs.forall_zip hat hbody
 
-/-- A tuple, with one hypothesis per element the way `indNew` takes one per argument. -/
 public theorem tupleNew {td : TypeDecls} {env : Env} {es : List Expression} {vs : List Value}
     (h : YieldsAll td env es vs) : Yields td env (.tupleNew es) (.tuple vs) :=
   Eval.ETupleNew _ h.length_eq h.forall_zip
 
-/-- A call to another declaration: the two lookups are what `Env.lookup` consults, in the order it
-consults them, and `happly` is the theorem about that declaration this proof is spending. -/
+/-- `FuncDecl.eval_app_of_apply` with a `YieldsAll` argument list [ref:global_call_lookup]. -/
 public theorem app_global {td : TypeDecls} {env : Env} {x : String} {d : FuncDecl}
     {args : List Expression} {vs : List Value} {v : Value}
     (hd : env.globals.lookup x = some d) (hb : env.bindings.lookup x = none)
@@ -520,16 +411,8 @@ public theorem app_global {td : TypeDecls} {env : Env} {x : String} {d : FuncDec
 
 /-! ## Argument lists
 
-A call whose arguments are all `varRef`s is the common case — a body passes what it was given along
-— and `args_varRef` is that list in one step, built from one uniform lookup fact.  Where the lookups
-come name by name instead, `YieldsAll` built by hand — `.cons (varRef h₁) (.cons (varRef h₂) .nil)`
-— is the shorter route, and that is what the model's own calls use.
-
-`eq_of_args` is the direction an *inversion* proof wants, and the one place either is spent: a list
-of values identified with the one the arguments yield.  It is stated concretely over `Eval` and
-`Yields` rather than over a relation the two lists are pointwise in, for the reason
-`List.eq_of_zip_unique` (Eval/Unique.lean) is: the element occurs inside the environment as well as
-in the argument position, so higher-order unification cannot solve for the relation metavariable. -/
+`args_varRef` builds a `YieldsAll` for all-`varRef` arguments from one lookup fact; for per-name
+lookups, `.cons (varRef h₁) (.cons (varRef h₂) .nil)` is shorter. -/
 
 public theorem args_varRef {td : TypeDecls} {env : Env} {xs : List String} {ws : List Value}
     (hb : ∀ p ∈ xs.zip ws, env.lookup p.1 = some p.2) (hlen : xs.length = ws.length) :
@@ -545,20 +428,9 @@ public theorem args_varRef {td : TypeDecls} {env : Env} {xs : List String} {ws :
       exact .cons (varRef (hb (x, w) (by simp)))
         (ih (fun p hp => hb p (by simp [List.zip_cons_cons, hp])) (by simpa using hlen))
 
-/-- And the same read backwards: a list of values an argument list evaluated to is the list it
-yields.
-
-What `FuncDecl.apply_of_eval_app`, `Eval.tupleNew_inv` and the `EApp` case of a `cases` hand back is
-a list the caller knows only the length of, together with the zip premise it came with, so a proof
-about the call has to identify that list with the values it has in hand.  This is that step, and it
-is the one place an inversion proof spends a `YieldsAll`: the argument list is concrete, so the
-`cons` list is one hypothesis per argument — an environment lookup apiece where the arguments are
-names, which is the common case — and what it replaces is one `Eval.varRef_inv` and one `subst` per
-argument on top of destructuring the list by its length.
-
-Stated over `Eval.YieldsAll` rather than over the lookups, so that an argument that is not a bare
-name is no obstacle: `Eval.Yields` is available of every form, and the hypothesis is whatever builds
-the value that argument has. -/
+/-- For inversion proofs: identifies the unknown value list from `FuncDecl.apply_of_eval_app`,
+`Eval.tupleNew_inv` or an `EApp` case with the list the arguments yield.  Stated over `Eval` and
+`Yields` directly [ref:zip_unique_no_relation]. -/
 public theorem eq_of_args {td : TypeDecls} {env : Env} {es : List Expression}
     {vs ws : List Value} (hev : ∀ p ∈ es.zip vs, Eval td env p.1 p.2)
     (hlen : es.length = vs.length) (hws : YieldsAll td env es ws) : vs = ws := by
@@ -576,10 +448,9 @@ public theorem eq_of_args {td : TypeDecls} {env : Env} {es : List Expression}
         exact congrArg (v :: ·)
           (ih (fun p hp => hev p (by simp [List.zip_cons_cons, hp])) (by simpa using hlen) hrest)
 
-/-! ## Having some value
+/-! ## Existential values
 
-The forms a body branches through, read with an existential value: a proof that splits on what a
-scrutinee holds proves `∃ v` in each branch, and these carry it out past the form that branched. -/
+Lift `∃ v` proved per branch out through a branching form. -/
 
 public theorem exists_let_ {td : TypeDecls} {env : Env} {x : String} {e body : Expression}
     {w : Value} (he : Yields td env e w)
@@ -609,31 +480,17 @@ public theorem exists_indMatch {td : TypeDecls} {env : Env} {scrut : Expression}
 
 end Eval.Yields
 
-/-! ## Stepping along a body
+/-! ## Tactics
 
-The expression in a progress proof's goal is a concrete term, so its head constructor says which
-lemma above applies: no search and no backtracking, only the question of which alternative matches.
-`yields_step` is that choice, and `yields` repeats it, leaving the side goals a caller has to prove
-from the model's invariants — environment lookups, `= some _` facts, and the per-element obligations
-of the forms that call a function.
-
-The environment lookups are discharged by one hook, `yields_lookup`, rather than inline at every
-alternative: it is `rfl` where the environment is built out of exposed definitions and otherwise
-`lgtm_env`, and keeping it in one place is what lets the set behind it be swapped.  Its optional
-bracket takes whatever extra facts a lookup needs — `yields_lookup [hthreads]` where the binding
-comes from a hypothesis rather than from the environment's own shape. -/
+`yields_step` applies the lemma matching the goal expression's head constructor; `yields` repeats
+it, leaving side goals (lookups, `= some _` facts, per-element call obligations). -/
 
 section
 open Lean.Parser.Tactic
 
-/-- The discharge hook for a goal about the environment a body runs in: a lookup, the globals table
-it carries, or a fact about another declaration transported to it (`yields_lookup using h`).
-
-One place, deliberately — the set behind it is `lgtm_env` and nothing else has to change when that
-changes.  `rfl` first, which is what settles a lookup in an environment a call built out of a
-declaration's parameters: every definition on the way is exposed, so the lookup computes.
-`lgtm_env` behind it is for the ones that do not — a binding that comes from a hypothesis, or an
-environment with a variable in it — and the bracket is where those facts go. -/
+/-- Discharges environment goals (lookups, globals, or `using h` to transport a fact).  Tries `rfl`
+(works when the environment is built from exposed definitions), then `simp [lgtm_env, ...]` with the
+bracketed extra facts.  The single place the `lgtm_env` simp set is used. -/
 syntax "yields_lookup" ("[" simpLemma,* "]")? (" using " term)? : tactic
 
 macro_rules
@@ -645,25 +502,12 @@ macro_rules
   | `(tactic| yields_lookup using $h) => `(tactic| yields_lookup [] using $h)
   | `(tactic| yields_lookup [$ts,*] using $h) => `(tactic| simpa [lgtm_env, $ts,*] using $h)
 
-/-- One form of the body, built by the lemma its head constructor calls for.
+/-- One step of `yields`, chosen by the head constructor.
 
-The forms whose value is determined by the environment alone — a name, a lambda, a literal, the
-empty list — are finished here, the lookup going to `yields_lookup`; every other alternative leaves
-its subexpressions and its side conditions (a field read, a comparison's answer, an index in range)
-as goals.
-
-Some kinds of form are left out deliberately.  A call is one: which declaration it reaches and what
-that declaration answers is the theorem the proof is spending, not something a step can decide.  The
-forms that call a function per element are another: their value is a list the caller has to produce.
-And `optionMatch` has two rules, of which this takes the one the model's `unreachable`-on-none shape
-needs — a scrutinee that came out empty is a case for the caller to write out.
-
-`exceptMatch` has two rules and neither is taken, which is where it parts company with
-`optionMatch`: there, the case the model writes is settled in advance by the `unreachable`, while
-either case of an except binds a name and nothing yet says which one a body means.  An alternative
-here would commit every match to that half and leave a scrutinee goal no caller in the other half
-could discharge, so `Eval.Yields.exceptMatch_error` and `Eval.Yields.exceptMatch_ok` are applied by
-name until a shape the model writes makes one of them the default. -/
+Deliberately excluded: calls (the caller supplies the callee's theorem), forms that call a function
+per element (the caller supplies the result list), and both `exceptMatch` cases (either may be
+intended).  `optionMatch` defaults to the `some` case, matching the model's `unreachable`-on-none
+shape. -/
 syntax "yields_step" ("[" simpLemma,* "]")? : tactic
 
 macro_rules
@@ -702,13 +546,9 @@ macro_rules
       | apply Eval.YieldsAll.cons
       | exact Eval.YieldsAll.nil)
 
-/-- `yields_step` until no goal takes another: the body read down to the facts the caller owes.
-
-Depth first and in order, so a lookup that determines a value is discharged before the goals that
-mention it.  A value no step could determine is left as a goal of its own — `⊢ Value` beside the
-`Yields` goal that will settle it — and those disappear as the real goals are proved, which is why
-this is for a run of forms rather than for a whole body: a `let` whose bound expression is a call is
-better written out, with the derivation of the call where the value can be read off it. -/
+/-- `yields_step` repeatedly, depth first, so lookups fix values before later goals use them.
+Undetermined values remain as `⊢ Value` goals; write out a `let` whose bound expression is a call
+rather than running this over it. -/
 syntax "yields" ("[" simpLemma,* "]")? : tactic
 
 macro_rules

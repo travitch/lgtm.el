@@ -5,16 +5,10 @@ public import Lean
 
 /-! # The IR as Lean terms
 
-`ToExpr` for each of the IR's data types, which is what lets an elaborator that has built a value —
-a `Ty`, an `Expression`, a whole `FuncDecl` — emit the Lean declaration holding it.
+`ToExpr` instances for the IR.  `Lgtm.Lang.Syntax` elaborates surface syntax into IR values (so it
+can check them) and uses these to emit the resulting Lean declarations.
 
-This is the half of `Lgtm.Lang.Syntax` that runs backwards.  The elaborators there read
-surface syntax into values rather than into syntax for values, so that the same pass that builds a
-declaration can check it; what the generated `def` is then defined to be comes from here.  What
-comes out is a constructor application, so `decide` reduces it and `@[expose]` unfolds it.
-
-Imported `meta` by the module that elaborates the syntax, which is why `Lean` is imported publicly:
-a `ToExpr` instance is of no use to a macro it is hidden from. -/
+`Lean` is imported publicly because the syntax module imports this `meta`. -/
 
 deriving instance Lean.ToExpr for Ty
 deriving instance Lean.ToExpr for StructDecl

@@ -4,10 +4,8 @@ public import Lgtm.Lang.Eval
 public import Lgtm.Lang.Syntax
 meta import Lgtm.Lang.Syntax
 
-/-! `lgtm` builds a plain `def`, which a `module` keeps to itself; the declarations of the model are
-what the modules proving things about it read, so this module hands all of them out.  Exposed as well
-as public: a proof about one of these declarations unfolds it to reach the `Expression` it carries,
-and a type table built from them is read by `rfl`. -/
+/-! Public and exposed: proofs unfold these declarations to reach their `Expression`s, and type
+tables built from them are read by `rfl`. -/
 @[expose] public section
 
 @[lgtm, public_api] structure CommentRef where
@@ -164,28 +162,19 @@ and a type table built from them is read by `rfl`. -/
   commentManager : struct CommentManager
   fileManager : struct ModifiedFileManager
 
-/-! ## What this module contributes to the model
+/-! ## Declarations collected into `modelProgram`
 
-`lgtm` builds one Lean declaration per IR declaration and nothing that collects them, so the lists
-below are what says which declarations this module hands to `modelProgram` — the `Program` the model
-as a whole is read as, assembled in `Lgtm.Model.Program` and type checked by
-`Lgtm.Model.Tests`.
+Add new declarations to the list for their kind; `Model.Tests` reports any left out. -/
 
-A declaration added above goes in the list for its kind.  One left out is not a Lean error; it is a
-declaration nothing type checks, which is what `Model.Tests` has a check against. -/
-
-/-- The structure types this module declares, in the order they are declared above. -/
 def Model.Basic.structDecls : List StructDecl :=
   [CommentRef, FileRef, GitRevision, RepositoryRef, ModifiedFileRef,
    CommentFileLocation, ServerId, Comment, CommentThread, CommentThreads,
    SelectedComment, CommentManager, Repository, ModifiedFileState,
    ModifiedFileManager, ChangesetStatus, Configuration, State]
 
-/-- The inductive types this module declares, in the order they are declared above. -/
 def Model.Basic.inductiveDecls : List InductiveDecl :=
   [FileVersion, ThreadLocation, ModificationType, CommentLocation]
 
-/-- The functions this module declares, in the order they are declared above. -/
 def Model.Basic.funcDecls : List FuncDecl :=
   [CommentThreads.empty, ThreadLocation.isTopLevel, Comment.isPersistedToServer]
 

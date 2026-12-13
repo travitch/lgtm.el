@@ -6,7 +6,7 @@ public import Lgtm.Extract.Guarantees
 
 /-! # Checking that `unreachable` is guarded
 
-Run before a default-mode extraction, which drops `unreachable` branches:
+Checks run before a default-mode extraction [ref:unreachable_branch_dropping]:
 * every public function has a progress and a result theorem;
 * every public function whose result type holds a `State` has a well-formedness theorem;
 * every `unreachable` is a branch of a match or `ite`;
@@ -38,8 +38,7 @@ partial def _root_.Ty.mentionsFn (td : TypeDecls) (seen : List String := []) : T
       | none => false
   | _ => false
 
-/-- Whether a value of type `t` holds a `State` without calling a function: written in `t`, not
-looked up through declared types. -/
+/-- Whether `t` syntactically contains `State` (not looking through declared types or functions). -/
 def _root_.Ty.holdsState : Ty → Bool
   | .struct s => s == "State"
   | .option t | .list t | .array t => t.holdsState
@@ -57,7 +56,7 @@ structure Site where
   inBranch : Bool
   expr : Expression
 
-/-- Every subexpression of `e`, `e` first.  Contexts are extended as `Expression.inferE` does. -/
+/-- Every subexpression of `e`, `e` first, with contexts extended as in `Expression.inferE`. -/
 partial def sites (td : TypeDecls) (ctx : Context) (locals : List String) (underLam inBranch : Bool)
     (e : Expression) : Except String (List Site) := do
   let here : Site := { ctx, locals, underLam, inBranch, expr := e }
@@ -118,12 +117,12 @@ def sccEntries (cs : List (String × List String)) (roots : List String) (comp :
   outside.foldl (fun acc x => if acc.contains x then acc else acc ++ [x]) [] ++
     comp.filter roots.contains
 
-/-- The least set of covered functions: guarded ones, and non-roots whose component has an entry
-and only covered entries.  Components are visited callers first, so one pass is the least fixpoint.
+/-- The least set of covered functions: guarded ones, and non-roots whose component has entries, all
+covered.  Visiting components callers first makes one pass the least fixpoint.
 
-A component is judged as a unit: a call between its members happens inside an evaluation that
-entered it through an entry, and a covered entry's evaluation produces a value, so nothing inside it
-reaches `unreachable`.  A component with no entry is not covered, so it cannot justify itself. -/
+A component is judged as a unit: calls between members happen inside an evaluation entered through
+an entry, and a covered entry's evaluation returns a value, so never reaches `unreachable`.  A
+component with no entry is uncovered, so it cannot justify itself. -/
 def coveredFunctions (p : Program) (g : Guarantees) (roots : List String) : List String := Id.run do
   let cs := callers p
   let mut covered : List String := []
@@ -134,7 +133,7 @@ def coveredFunctions (p : Program) (g : Guarantees) (roots : List String) : List
       covered := covered ++ comp.filter fun f => !roots.contains f && !covered.contains f
   return covered
 
-/-- Why `f` is not covered, for the error message. -/
+/-- Why `f` is not covered. -/
 def uncoveredReason (p : Program) (g : Guarantees) (roots covered : List String) (f : String) :
     String :=
   let i := g.info f
@@ -154,7 +153,7 @@ def uncoveredReason (p : Program) (g : Guarantees) (roots covered : List String)
     else s!"not every {into} is covered: {names (es.filter (!covered.contains ·))}"
   s!"it has {theorems} and {callerPart}"
 
-/-- The guarantee checks above, given the extraction roots.  Every violation is reported, one per line. -/
+/-- The checks in the module doc.  Reports every violation, one per line. -/
 def checkGuarantees (p : Program) (g : Guarantees) (roots : List String) : Except String Unit := do
   let td := p.typeDecls
   let gctx := Globals.types p.globals

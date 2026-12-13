@@ -7,17 +7,12 @@ meta import Lgtm.Lang.Guarantee
 
 /-! # Progress and typing for `assignCommitsToRepositoryHistories`
 
-The body's `unreachable`s are the read of a repository's base revision, one past the oldest
-commit of the changeset found in its history, and the reads of its referenced commits, which are
-before it.  `BaseRevisionExists` is what rules them out — the
-counterpart of the shallow model's precondition of the same name: every commit of the changeset a
-history contains is followed by an older one.  The rest of the hypotheses are the types of the
-arguments and the tables the body is run against. -/
+The body's `unreachable`s read a repository's base revision (the history entry after the oldest
+changeset commit in it) and its referenced commits.  `BaseRevisionExists` rules them out: every
+changeset commit in a history is followed by an older entry. -/
 
 @[expose] public section
 
-/-- Whatever `assignCommitsToRepositoryHistories` returns is a list of repositories or the
-errors that kept it from producing one. -/
 theorem assignCommitsToRepositoryHistories.apply_hasType {td : TypeDecls} {gs : Globals}
     {args : List Value} {v : Value} (hDeclares : Model.Declares td gs)
     (hWellTyped : Globals.WellTyped td gs)
@@ -25,13 +20,8 @@ theorem assignCommitsToRepositoryHistories.apply_hasType {td : TypeDecls} {gs : 
     v.HasType td (.except (.struct "RepositoryErrors") (.list (.struct "Repository"))) :=
   h.hasType hWellTyped (hWellTyped _ _ hDeclares.assignCommitsToRepositoryHistories)
 
-/-- `assignCommitsToRepositoryHistories` never goes wrong and always answers, with a value of its
-declared type.
-
-`hDeclares` resolves the helpers the body calls and the structs it builds; `hHistory` and
-`hCommits` are the arguments' types.  `hBase` is the one invariant spent, on the body's
-`unreachable`s: a referenced commit is in its history, and a referenced commit's base revision is the history entry after the oldest of them,
-and it exists because every commit of the changeset a history holds has an older one after it. -/
+/-- `assignCommitsToRepositoryHistories` does not get stuck and returns a value of its declared
+type.  `hBase` keeps it off its `unreachable`s. -/
 @[lgtm_progress, lgtm_result]
 theorem assignCommitsToRepositoryHistories.progress {td : TypeDecls} {gs : Globals}
     {historyIndex commitsInChange : Value}

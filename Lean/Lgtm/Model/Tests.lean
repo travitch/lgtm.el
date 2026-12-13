@@ -9,30 +9,16 @@ meta import Lean
 Checks that:
 
 1. Every declaration type checks.
-2. Declaration names are unique
-3. All declarations in the model are included in the program (using metaprogramming)
-
-The first is also done by each `lgtm` command over the declarations in scope where it is written,
-which is where an error reaches the editor; the second and third are conditions only a whole program
-has. -/
+2. Declaration names are unique.
+3. Every model declaration is included in `modelProgram`. -/
 
 /-! ## Every declaration type checks
 
-Each `lgtm` command checks its own declaration where it is written, against the declarations in
-scope at that point, so an error normally lands in the editor on the body that has it rather than
-here — see `Lgtm.Lang.Syntax`.  This is the backstop: it is the only check that sees the
-table the proofs are stated about, every module's declarations at once, so it catches what a
-per-module check cannot — two modules declaring one name, and a declaration whose own module did
-not yet have everything it mentions.
+Each `lgtm` command already checks its body against the declarations in scope.  This checks the
+whole program, catching duplicate names across modules and forward references.
 
-`run_meta` rather than `#guard`: `#guard` tests a `Bool` and so reports only that the program did
-not check, while the checker's message says which declaration and what about it.
-
-This is the diagnostic, not the fact: a `run_meta` leaves no proof term behind, so nothing stated
-about the model can use it.  `modelProgram.check_eq_ok` in `Lgtm.Model.WellTyped` is the
-fact, and it is the same check run by the kernel rather than by `run_meta`.  Both are worth keeping,
-and the difference is only what a failure reads like: there, that the program does not check; here,
-which declaration and what about it. -/
+`run_meta` rather than `#guard` so a failure reports the checker's message.  The proof-term version
+is `modelProgram.check_eq_ok` in `Lgtm.Model.WellTyped`. -/
 
 run_meta do
   match modelProgram.check with
@@ -45,25 +31,18 @@ example : modelProgram.NamesUnique := by decide
 example : modelProgram.StructNamesUnique := by decide
 example : modelProgram.InductiveNamesUnique := by decide
 
-/-! ## Every declaration is one `modelProgram` collects
-
-Use metaprogramming to ensure that there are no definitions that were elided
-from the program declaration. -/
+/-! ## Every declaration is one `modelProgram` collects -/
 
 open Lean
 
-/-- Whether `c` was defined in one of the model's modules.  `none` is a constant defined in this
-module, which is not one of them. -/
+/-- Whether `c` was defined in one of the model's modules (`none` for this module). -/
 private meta def isModelConst (env : Environment) (c : Name) : Bool :=
   match (env.getModuleIdxFor? c).map fun i => env.header.moduleNames[i.toNat]! with
   | some m => (`Lgtm.Model).isPrefixOf m
   | none => false
 
-/-- Every IR declaration the model's modules define.
-
-A constant of type `StructDecl`, `InductiveDecl` or `FuncDecl` is what each `lgtm` command builds
-exactly one of, so these are the declarations of the model found the way the model writes them,
-independently of any list that claims to collect them. -/
+/-- Every constant of type `StructDecl`, `InductiveDecl` or `FuncDecl` the model's modules define,
+found independently of the per-module lists. -/
 private meta def modelIrDecls (env : Environment) : Array Name := Id.run do
   let mut out := #[]
   for i in [0:env.header.moduleNames.size] do
@@ -74,12 +53,8 @@ private meta def modelIrDecls (env : Environment) : Array Name := Id.run do
         | none => false
   return out
 
-/-- The model constants `root`'s definition mentions, each one found followed into its own
-definition: `modelProgram` mentions the per-module lists, and those mention the declarations.
-
-Expansion stops at anything outside the model's modules.  `List.cons` and the IR constructors are
-how a list of declarations is written rather than somewhere a declaration could be, so following
-them would only walk the library. -/
+/-- The model constants reachable from `root`'s definition.  Expansion stops at constants outside the
+model's modules. -/
 private meta partial def mentionedUnder (env : Environment) (seen : NameSet) (root : Name) :
     NameSet :=
   if seen.contains root || !isModelConst env root then seen
@@ -103,9 +78,8 @@ run_meta do
       the module that declares it, and the module's lists to `modelProgram` — see the \
       \"Adding a module\" section of `Lgtm.Model.Program`."
 
-/-! The check above is not vacuous: run from one of the lists instead of from `modelProgram`, it
-reports the declarations the other lists contribute — which is also what it would report of a
-`modelProgram` that had stopped reading one of them. -/
+/-! The check is not vacuous: run from one list instead of `modelProgram`, it reports the other
+lists' declarations. -/
 
 run_meta do
   if (← unlistedUnder ``Model.Basic.structDecls).isEmpty then

@@ -28,7 +28,7 @@ theorem gtPair.both {td : TypeDecls} {gs : Globals} {a b : Value} (_ha : a = .in
     ¬Stuck td (gtPair.callEnv gs [a, b]) gtPair.body ∧ ∃ v, gtPair.Apply td gs [a, b] v :=
   hf.elim
 
--- A result under further conjuncts and at a value other than the bound variable.
+-- A result nested in a conjunction, at a value other than the bound variable.
 @[lgtm_result]
 theorem gtPair.result {td : TypeDecls} {gs : Globals} {a b : Value} (hf : False) :
     True ∧ ∃ n, gtPair.Apply td gs [a, b] (.int n) ∧ n = n :=
@@ -87,7 +87,7 @@ theorem gtPair.otherBody {td : TypeDecls} {gs : Globals} {a b : Value} (hf : Fal
     ¬Stuck td (gtPair.callEnv gs [a, b]) gtOther.body :=
   hf.elim
 
--- A `FuncDecl` no `lgtm` command declared.
+-- A `FuncDecl` not declared by `@[lgtm]`.
 def gtPlain : FuncDecl :=
   { docstring := "", name := "gtPlain", parameters := [], body := .intLit 0, resultType := .int }
 

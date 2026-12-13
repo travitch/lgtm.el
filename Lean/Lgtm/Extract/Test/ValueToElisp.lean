@@ -7,10 +7,9 @@ public import Lgtm.Extract.SExpr
 
 /-! # Values as elisp
 
-Written straight from the runtime representation, not through `extractExpr`, so a
-translator bug cannot cancel itself out.  Hash tables are built by the harness's
-`lgtm-test--hash-table`, which puts bindings in the order given; they are given oldest first, so the
-table's iteration order is the `Value`'s. -/
+Built directly from the runtime representation, not via `extractExpr`, so a translator bug cannot
+cancel itself out.  Hash table bindings are passed to `lgtm-test--hash-table` oldest first, so the
+table iterates in the `Value`'s order. -/
 
 @[expose] public section
 
@@ -38,9 +37,9 @@ def litValue (td : TypeDecls) (e : Expression) : Except String Value :=
 
 mutual
 
-/-- `v` at type `t` as an elisp form that evaluates to its representation.  Closures must be of the
-shape `GenFn.body` builds; with `strictFn` false any other closure becomes `#'ignore` (non-nil, so
-an unboxed option of it is still `some`), which is fine where the comparison ignores functions. -/
+/-- An elisp form evaluating to `v`'s representation at `t`.  Closures must have `GenFn.body`'s
+shape, unless `strictFn` is false: then others become `#'ignore`, for use where the comparison
+ignores functions (non-nil, so an unboxed option of it is still `some`). -/
 partial def _root_.Value.toElisp (td : TypeDecls) (strictFn : Bool) : Ty → Value → Except String SExpr
   | .bool, .bool b => .ok (.atom (if b then "t" else "nil"))
   | .int, .int n => .ok (.number n)

@@ -16,7 +16,7 @@ subexpression can be inferred where its representation depends on it. -/
 
 namespace Extract
 
-/-- Extraction state: the counter fresh temporaries are numbered from. -/
+/-- The state is the next temporary's number. -/
 abbrev ExtractM := StateT Nat (Except String)
 
 /-- What names resolve to while translating a body. -/
@@ -33,7 +33,6 @@ def Scope.bind (s : Scope) (xs : List String) : Scope :=
 def Scope.isLocal (s : Scope) (x : String) : Bool :=
   s.locals.contains x
 
-/-- A fresh temporary. -/
 def fresh : ExtractM String :=
   modifyGet fun n => (tempName n, n + 1)
 
@@ -53,8 +52,7 @@ def letStarParts? : SExpr → Option (List SExpr × SExpr)
   | .block [.atom "let*", .block [b1] 7 rest] 2 [b] => some (b1 :: rest, b)
   | _ => none
 
-/-- `(let* BINDS BODY)`, merged into `BODY` when that is itself a `let*`; `BODY` when there is
-nothing to bind. -/
+/-- `(let* BINDS BODY)`, merged into `BODY` if that is a `let*`, or `BODY` if `BINDS` is empty. -/
 def letStar (binds : List SExpr) (body : SExpr) : SExpr :=
   if binds.isEmpty then body
   else match letStarParts? body with
@@ -63,8 +61,9 @@ def letStar (binds : List SExpr) (body : SExpr) : SExpr :=
 
 def binding (x : String) (e : SExpr) : SExpr := .list [.atom x, e]
 
-/-- The elisp name of a binder that is never referenced: `_`-prefixed, so the byte-compiler does
-not warn about it.  IR names that already start with `_` keep a single one. -/
+/-- The elisp name of an unreferenced binder.  Extracted code must byte-compile without
+unused-variable warnings, so such binders are `_`-prefixed and a dropped local is kept as
+`(ignore x)`.  [tag:no_unused_var_warnings]  An IR name already starting with `_` keeps one `_`. -/
 def unusedName (x : String) : String :=
   "_" ++ kebab (x.dropWhile (· == '_')).toString
 
@@ -91,7 +90,7 @@ partial def _root_.Expression.mentions (x : String) : Expression → Bool
   | .listMatch s n h t b => s.mentions x || n.mentions x || (h != x && t != x && b.mentions x)
   | .prim _ _ as => as.any (·.mentions x)
 
-/-- Every name an expression binds, anywhere in it. -/
+/-- Every name bound anywhere in an expression. -/
 partial def _root_.Expression.binders : Expression → List String
   | .lam ps b => ps.map (·.1) ++ b.binders
   | .app f as => f.binders ++ as.flatMap (·.binders)
@@ -117,15 +116,15 @@ def _root_.Expression.isUnreachable : Expression → Bool
   | .unreachable .. => true
   | _ => false
 
-/-- Whether evaluating `e` can have no effect and cannot fail, so it may be moved past other
-operands: a variable, a literal or a `lam`. -/
+/-- A variable, literal or `lam`: evaluating it has no effect and cannot fail, so it may be
+reordered. -/
 def _root_.Expression.isAtomic : Expression → Bool
   | .varRef _ | .boolLit _ | .intLit _ | .stringLit _ | .optionNone _ | .lnil _ | .lam .. => true
   | _ => false
 
-/-- The elisp names for binders `xs` scoping over `body`, in order.  A name repeated after its first
-occurrence is shadowed by it (`List.lookup` finds the first), so it and every unused binder get a
-`_`-prefixed name, which keeps the byte-compiler quiet. -/
+/-- The elisp names for binders `xs` scoping over `body`.  A repeated name is shadowed by its first
+occurrence (`List.lookup` finds the first), so it is unused like any unmentioned binder
+[ref:no_unused_var_warnings]. -/
 def binderNames (xs : List String) (body : Expression) : ExtractM (List String) := do
   let mut out := #[]
   let mut seen : List String := []
@@ -139,14 +138,13 @@ def binderNames (xs : List String) (body : Expression) : ExtractM (List String) 
     seen := x :: seen
   return out.toList
 
-/-- Operands given in evaluation order, each with whether it is atomic, combined by `build`, which
-receives one form per operand in the same order.  `order` lists the operands in the order the
-elisp form `build` makes evaluates them.  If that would evaluate the non-atomic operands in another
-order, or not exactly once each, they are bound first with `let*` in evaluation order. -/
+/-- Combine operands (in `Eval`'s order, each flagged atomic or not) with `build`.  `order` is the
+order `build`'s elisp form evaluates them in.  If that would not evaluate each non-atomic operand
+exactly once in `Eval`'s order, they are first bound with `let*`. -/
 def sequencedM (ops : List (SExpr × Bool)) (order : List Nat)
     (build : List SExpr → ExtractM SExpr) : ExtractM SExpr := do
   let nonAtomic := (List.range ops.length).filter fun i => !(ops[i]?.map (·.2)).getD true
-  -- A local that `build` drops would be an unused variable to the byte-compiler.
+  -- Locals `build` drops are kept with `ignore` [ref:no_unused_var_warnings].
   let dropped := ((List.range ops.length).zip ops).filterMap fun (i, (s, atomic)) =>
     match s with
     | .atom a =>
@@ -199,7 +197,7 @@ def cmpCall (t : Ty) (a b : SExpr) : Except String SExpr :=
 def unreachableForm (why : String) : SExpr :=
   .list [.atom "signal", quoted "lgtm-unreachable", .list [.atom "list", .string why]]
 
-/-- Translate `e`, whose free variables have the types `ctx` gives and resolve as `scope` says. -/
+/-- Translate `e`; `ctx` types its free variables and `scope` resolves them. -/
 partial def extractExpr (opts : ExtractOptions) (td : TypeDecls) (ctx : Context) (scope : Scope) :
     Expression → ExtractM SExpr := fun e => do
   let go := extractExpr opts td ctx scope
@@ -207,7 +205,7 @@ partial def extractExpr (opts : ExtractOptions) (td : TypeDecls) (ctx : Context)
   /- A form whose operands are evaluated left to right, as `Eval` evaluates them. -/
   let call (f : String) (es : List Expression) : ExtractM SExpr := do
     return .list (.atom f :: (← es.mapM go))
-  /- The scrutinee as a form that may be evaluated repeatedly, and how to bind it first. -/
+  /- The scrutinee as a form safe to evaluate repeatedly, and how to bind it first. -/
   let scrutinee (s : Expression) : ExtractM (SExpr × (SExpr → SExpr)) := do
     match s with
     | .varRef x => if scope.isLocal x then return (.atom (localName x), id) else pure ()
@@ -215,22 +213,22 @@ partial def extractExpr (opts : ExtractOptions) (td : TypeDecls) (ctx : Context)
     let t ← fresh
     let form ← go s
     return (.atom t, fun body => letForm "let" [binding t form] body)
-  /- `fs`, the translation of `s`, evaluated for its effects only and then `body`.  An atomic `s` is
-  dropped; a local is kept as `(ignore x)` so it is not an unused variable. -/
+  /- `fs` (the translation of `s`) for its effects, then `body`.  An atomic `s` is dropped, a local
+  kept as `(ignore x)` [ref:no_unused_var_warnings]. -/
   let evalThen (s : Expression) (fs body : SExpr) : SExpr :=
     match s, fs with
     | .varRef x, .atom a =>
       if scope.isLocal x then .block [.atom "progn", .list [.atom "ignore", .atom a]] 2 [body]
       else body
     | _, _ => if s.isAtomic then body else .block [.atom "progn", fs] 2 [body]
-  /- The scrutinee of a destructuring with no test: its name, and its binding if it needs one. -/
+  /- The scrutinee of an untested destructuring: its name, and its binding if needed. -/
   let destructured (s : Expression) : ExtractM (SExpr × List SExpr) := do
     match s with
     | .varRef x => if scope.isLocal x then return (.atom (localName x), []) else pure ()
     | _ => pure ()
     let t ← fresh
     return (.atom t, [binding t (← go s)])
-  /- Dropping `unreachable` branches is the default; error mode keeps every branch. -/
+  /- Whether to drop `unreachable` branches [ref:unreachable_branch_dropping]. -/
   let drop := !opts.unreachableAsError
   match e with
   | .lam ps body => do
@@ -451,8 +449,7 @@ partial def extractExpr (opts : ExtractOptions) (td : TypeDecls) (ctx : Context)
     | t => throw s!"a list match needs a list, but its scrutinee has type {t}"
   | .tupleNew es => call "vector" es
   | .tupleGet a i => return .list [.atom "aref", ← go a, .number i]
-  -- A primitive's operands are translated in order and handed to its elisp (Extract/Stdlib.lean),
-  -- with what the scheme's type variables stand for here.
+  -- See Extract/Stdlib.lean.
   | .prim r tys args => do
     let b ← match r with
       | .builtin b => pure b
@@ -468,7 +465,6 @@ partial def extractExpr (opts : ExtractOptions) (td : TypeDecls) (ctx : Context)
         dropped"
     return unreachableForm why
 
-/-- Run a translation with temporaries numbered from 0. -/
 def ExtractM.run' {α : Type} (m : ExtractM α) : Except String α :=
   (StateT.run' m 0)
 

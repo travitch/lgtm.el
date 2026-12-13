@@ -5,9 +5,9 @@ meta import Lgtm.Lang.Guarantee
 
 /-! # Progress and well-formedness for the state-setting operations
 
-`State.initial`, `setActiveReviewedFile`, `beginCommentCreation` and `clearSelection`: each builds a
-state or rebinds one field of one, so each needs little more than its argument's typing, and keeps
-`State.WellFormed` by checking, where it has to, what the invariant asks of the field it sets. -/
+`State.initial`, `setActiveReviewedFile`, `beginCommentCreation` and `clearSelection`.  Each builds
+a state or sets one field, so the proofs need little beyond typing plus the `State.WellFormed`
+clauses about that field. -/
 
 @[expose] public section
 

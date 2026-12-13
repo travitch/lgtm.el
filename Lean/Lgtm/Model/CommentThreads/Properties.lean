@@ -16,61 +16,24 @@ meta import Lgtm.Lang.Guarantee
 
 /-! # Progress for `CommentThreads.nextCommentInThread` and `previousCommentInThread`
 
-The order `toThreadsOrdered` returns threads in, and the progress of the declarations this one calls
-through to the bottom, are in `Properties.Sorted`; the hypotheses here are the ones that module's
-docstring describes, and what it proves of `CommentThread.linearize` is what this spends at the call
-this body makes.
-
-`Progress` (Lang/Progress.lean) stated of one declaration, and then strengthened past it.  `¬Stuck`
-over the body under the environment a call builds is the general property read off this
-declaration: nothing it evaluates reaches a form no rule of `Eval` can fire on.  It is silent about
-the two other ways an expression has no value — divergence, and an `unreachable` reached — so the
-second conjunct says a call has a value after all, which is where the model's invariants are spent.
-
-`Eval` has no rule for `unreachable` (`Eval.not_unreachable`), so a derivation of a value for the
-body is itself the proof that no `unreachable` in it was evaluated: "the unreachables are not
-reachable" needs no separate statement, and there is nothing weaker that could be said about them —
-an `unreachable` is reached or the call has a value.
-
-The second conjunct implies the first, and that is the whole of what `Eval.unique` buys: a value by
-one derivation rules out a `Stuck` derivation, because the value a `Stuck` mismatch premise gave a
-subexpression is the one the construction gave it (`Eval.not_stuck`).  The converse fails — `¬Stuck`
-holds of a body stopped at an `unreachable` — which is why the second conjunct is the one that has
-to be proved. -/
+Each progress theorem has two conjuncts: `¬Stuck` for the body, and that a call has a value.
+`¬Stuck` alone allows divergence or reaching an `unreachable`; since `Eval` has no rule for
+`unreachable`, having a value rules out both.  The second conjunct implies the first
+(`Eval.not_stuck`), so it is the one proved.  `CommentThread.linearize` facts come from
+`Properties.Sorted`. -/
 
 @[expose] public section
 
-/-- `nextCommentInThread` never goes wrong and always answers: no subexpression of its body is
-stuck, and a call to it has a value — so no `unreachable` in it is reached, and the recursion
-`CommentThread.linearize` makes terminates.
+/-- `nextCommentInThread` is not stuck and a call has a value, so no `unreachable` is reached and
+`CommentThread.linearize` terminates.
 
-Both conjuncts come out of `CommentThreads.nextCommentInThread.apply_exists`: the second is it, and
-the first is it through `Eval.not_stuck`, since an expression with a value does not reach a form no
-rule of `Eval` can fire on.  So every hypothesis below is one the *construction* needs.
+`hDeclares` [ref:model_declares] and `hWellTyped` give the calls and field reads their types.  The
+other hypotheses rule out `unreachable`s:
+* `hThreadsWF`, `hCovered` and `hNode` are what `linearize` needs (no dangling children, every node's
+  comment in the manager, termination); `hManagerWF` gives the sort its timestamps.
+* `hHasRef` puts the selected ref in the linearized thread, so the search finds it.
 
-`hDeclares` and `hWellTyped` make the `varRef`s resolve and keep the values flowing through the body
-well typed — the call to `CommentThread.linearize` is checked against `gs`, and so is the call to
-`CommentManager.get` its body makes in turn.  `hDeclares` also lets the field reads be read at their
-declared types: `selection.thread` is a `CommentThread`, which is what the call to `linearize` needs
-of its third argument, and `c.ref` is a `CommentRef`, which is what makes the `==` the search runs
-have an answer.
-
-The rest is what the `unreachable`s cost, one hypothesis per `unreachable` reachable without it:
-
-* `hThreadsWF.childrenRegistered` and `hCovered` are `linearize`'s — a child ref with no node,
-  and a node naming a comment the manager does not hold — and `hNode` is what puts the selected
-  thread in range of both, since `CommentThreads.NodesCovered` speaks of registered nodes only.
-  `hThreadsWF.childEdgeWf` is what makes the recursion over the children well founded, and
-  `hManagerWF` is what gives each comment the sort's comparison a timestamp to compare
-  (`CommentManager.timestampIsInt`).
-* `hHasRef` is this body's own: the selected ref has to occur in the linearized thread for the
-  search to find an index, which is `CommentThread.linearize_hasAllThreadComments` at `ref`,
-  together with `hManagerWF.refMatchesKey` to turn the comment the manager holds back into the ref
-  the map of the result carries.
-
-The index read needs nothing further: a found index is in range and the list is non-empty, so
-`min (i + 1) (length - 1)` is in range too, which is the second `unreachable` ruled out by
-arithmetic rather than by an invariant. -/
+The final index read is in range by arithmetic. -/
 @[lgtm_progress, lgtm_result]
 theorem CommentThreads.nextCommentInThread.progress {td : TypeDecls} {gs : Globals}
     {threads manager selection thread ref rootRef : Value}
@@ -93,10 +56,7 @@ theorem CommentThreads.nextCommentInThread.progress {td : TypeDecls} {gs : Globa
   cases happly with
   | EApply _ _ hbody => exact Eval.not_stuck hbody
 
-/-- `previousCommentInThread` never goes wrong and always answers, for the reasons
-`CommentThreads.nextCommentInThread.progress` does: the bodies differ only in the index they read at,
-and this one's is in range by arithmetic alone.  Every hypothesis is the same one, spent the same
-way. -/
+/-- As `CommentThreads.nextCommentInThread.progress`. -/
 @[lgtm_progress, lgtm_result]
 theorem CommentThreads.previousCommentInThread.progress {td : TypeDecls} {gs : Globals}
     {threads manager selection thread ref rootRef : Value}
@@ -119,8 +79,7 @@ theorem CommentThreads.previousCommentInThread.progress {td : TypeDecls} {gs : G
   cases happly with
   | EApply _ _ hbody => exact Eval.not_stuck hbody
 
-/-- `previousCommentInThread` saturates at 0: when the selected comment is the first one in the
-linearized thread, the answer selects that same comment, in the same version and thread. -/
+/-- `previousCommentInThread` stays on the first comment of the linearized thread. -/
 theorem CommentThreads.previousCommentInThread.saturates {td : TypeDecls} {gs : Globals}
     {threads manager selection thread ref c v : Value} {cs : List Value}
     (hDeclares : Model.Declares td gs)
@@ -153,11 +112,8 @@ theorem CommentThreads.previousCommentInThread.saturates {td : TypeDecls} {gs : 
     simpa [Value.index?, show max (0 : Int) (-1) = 0 by omega] using hidx
   exact ⟨hver, hthr, hcom⟩
 
-/-- `previousCommentInThread` steps back one comment: when the selected comment is not the first
-of the linearized thread, the answer selects the comment just before it.
-
-That the search stops at `ref` rather than at an earlier copy of it is
-`CommentThread.linearize_refsNodup`, which is what the well-formedness hypotheses are for. -/
+/-- `previousCommentInThread` otherwise selects the preceding comment.  Well-formedness gives
+`CommentThread.linearize_refsNodup`, so the search stops at `ref` and not an earlier copy. -/
 theorem CommentThreads.previousCommentInThread.selectsPrevious {td : TypeDecls} {gs : Globals}
     {threads manager selection thread rootRef ref prev v : Value}
     {cs refs pre post : List Value}
@@ -210,11 +166,8 @@ theorem CommentThreads.previousCommentInThread.selectsPrevious {td : TypeDecls} 
   obtain rfl : prev = r := by simpa [Value.index?, hSplit] using hidx
   exact ⟨hver, hthr, hcom⟩
 
-/-- `nextCommentInThread` saturates at the last comment: when the selected comment is the last one
-in the linearized thread, the answer selects that same comment, in the same version and thread.
-
-Unlike `previousCommentInThread.saturates` this needs the well-formedness hypotheses: the search
-stops at the first copy of `ref`, so the last comment must not also occur earlier. -/
+/-- `nextCommentInThread` stays on the last comment.  Needs well-formedness so the last ref does
+not also occur earlier, where the search would stop. -/
 theorem CommentThreads.nextCommentInThread.saturates {td : TypeDecls} {gs : Globals}
     {threads manager selection thread rootRef ref c v : Value} {cs : List Value}
     (hDeclares : Model.Declares td gs)
@@ -251,8 +204,7 @@ theorem CommentThreads.nextCommentInThread.saturates {td : TypeDecls} {gs : Glob
     simpa [Value.index?] using hidx.symm
   exact ⟨hver, hthr, hcom⟩
 
-/-- `nextCommentInThread` steps forward one comment: when the selected comment is not the last
-of the linearized thread, the answer selects the comment just after it. -/
+/-- `nextCommentInThread` otherwise selects the following comment. -/
 theorem CommentThreads.nextCommentInThread.selectsNext {td : TypeDecls} {gs : Globals}
     {threads manager selection thread rootRef ref next v : Value}
     {cs refs pre post : List Value}
@@ -296,15 +248,12 @@ theorem CommentThreads.nextCommentInThread.selectsNext {td : TypeDecls} {gs : Gl
 
 /-! ## Moving between threads
 
-`nextThread` and `previousThread` find the selected thread in `toThreadsOrdered` by comparing roots
-(`thread.value`), so the hypotheses name the ordered threads `ts` beside the roots `roots` read off
-them, and the answer is the thread of `ts` the index lands on rather than `selection.thread` itself.
-Where the search could stop at an earlier thread with the same root,
-`CommentThreads.toThreadsOrdered.rootsNodup` is what rules that out; `hVersionTy` is what makes the
-`version == selection.version` comparison answer. -/
+`nextThread` and `previousThread` find the selected thread in `toThreadsOrdered` (`ts`) by its root,
+so the answer is a thread of `ts`, not `selection.thread` itself.
+`CommentThreads.toThreadsOrdered.rootsNodup` stops the search matching an earlier thread;
+`hVersionTy` makes the version comparison answer. -/
 
-/-- `nextThread` saturates at the last thread: when the selected thread's root is the root of the
-last thread in `toThreadsOrdered` order, the answer selects that thread, at its root comment. -/
+/-- `nextThread` stays on the last thread, selecting its root comment. -/
 theorem CommentThreads.nextThread.saturates {td : TypeDecls} {gs : Globals}
     {threads manager version selection sel ref last v : Value} {ts roots init : List Value}
     (hDeclares : Model.Declares td gs)
@@ -353,8 +302,7 @@ theorem CommentThreads.nextThread.saturates {td : TypeDecls} {gs : Globals}
     exact ⟨w', rfl, hver, hthr, hcom⟩
   · exact ((hall last (by simp)).not_false hThread hRoot hLast).elim
 
-/-- `nextThread` steps forward one thread: when the selected thread's root is not the last root in
-`toThreadsOrdered` order, the answer selects the thread just after it, at its root comment. -/
+/-- `nextThread` otherwise selects the following thread's root comment. -/
 theorem CommentThreads.nextThread.selectsNext {td : TypeDecls} {gs : Globals}
     {threads manager version selection sel ref cur next nextRef v : Value}
     {ts roots pre post : List Value}
@@ -408,11 +356,8 @@ theorem CommentThreads.nextThread.selectsNext {td : TypeDecls} {gs : Globals}
     exact ⟨w', rfl, hver, hthr, hcom⟩
   · exact ((hall cur (by simp)).not_false hThread hRoot hCur).elim
 
-/-- `previousThread` saturates at the first thread: when the selected thread's root is the root of
-the first thread in `toThreadsOrdered` order, the answer selects that thread, at its root comment.
-
-Unlike the others this needs no well-formedness: the search stops at the first thread with the
-selected root, and here that is the first thread whatever follows it. -/
+/-- `previousThread` stays on the first thread, selecting its root comment.  Needs no
+well-formedness: the search stops at the first thread regardless of what follows. -/
 theorem CommentThreads.previousThread.saturates {td : TypeDecls} {gs : Globals}
     {threads manager version selection sel ref first v : Value} {rest : List Value}
     (hDeclares : Model.Declares td gs)
@@ -443,8 +388,7 @@ theorem CommentThreads.previousThread.saturates {td : TypeDecls} {gs : Globals}
     exact ⟨w', rfl, hver, hthr, hcom⟩
   · exact ((hall first List.mem_cons_self).not_false hThread hRoot hFirst).elim
 
-/-- `previousThread` steps back one thread: when the selected thread's root is not the first root
-in `toThreadsOrdered` order, the answer selects the thread just before it, at its root comment. -/
+/-- `previousThread` otherwise selects the preceding thread's root comment. -/
 theorem CommentThreads.previousThread.selectsPrevious {td : TypeDecls} {gs : Globals}
     {threads manager version selection sel ref prev prevRef cur v : Value}
     {ts roots pre post : List Value}
@@ -501,11 +445,10 @@ theorem CommentThreads.previousThread.selectsPrevious {td : TypeDecls} {gs : Glo
 
 /-! ## Adding a comment: `CommentThreads.addComment`
 
-A reply resolves its parent through `serverCommentIds` and then `commentTreeNodes`.
-`CommentThreads.WellFormed.serverIdsRegistered` makes the second lookup succeed whenever the first
-does, but the first is about the comment rather than the pool: its parent's server id has to be
-registered, which is `hParent` below.  Without it a call can reach an `unreachable` and have no
-value, but it still cannot go wrong, which is `CommentThreads.addComment.not_stuck`. -/
+A reply resolves its parent through `serverCommentIds`, then `commentTreeNodes`.  The second lookup
+succeeds by `serverIdsRegistered`; the first needs the parent's server id registered (`hParent`).
+Without it a call may reach an `unreachable`, but is still not stuck
+(`CommentThreads.addComment.not_stuck`). -/
 
 /-- A lookup at a key of a key type answers. -/
 theorem KeyValues.lookup?_of_keyTy {td : TypeDecls} {kt : Ty} (hK : Value.KeyTy td kt)
@@ -532,8 +475,7 @@ theorem KeyValues.Models.ofHasType {td : TypeDecls} {kt vt : Ty} {kvs : KeyValue
     obtain ⟨o, ho⟩ := KeyValues.lookup?_of_keyTy hK hkeys hk
     simp [ho]
 
-/-- A well-typed `CommentThreads` value is a struct carrying its maps, each modelling its own
-lookups. -/
+/-- A well-typed `CommentThreads` value's maps each model their lookups. -/
 theorem CommentThreads.hashmapFields {td : TypeDecls} {threads : Value}
     (hd : Model.DeclaresTypes td) (h : threads.HasType td (.struct "CommentThreads")) :
     ∃ fvs nodes sids roots, threads = .struct "CommentThreads" fvs ∧
@@ -560,8 +502,7 @@ theorem CommentThreads.hashmapFields {td : TypeDecls} {threads : Value}
     .ofHasType hd.keyTyCommentRef hnTy, .ofHasType hd.keyTyServerId hsTy,
     .ofHasType hd.keyTyThreadLocation hrTy⟩
 
-/-- A `let` whose bound expression has a value is not stuck where its body is not, under that
-value. -/
+/-- A `let` with a valued bound expression is not stuck if its body is not. -/
 theorem Stuck.not_let_of_yields {td : TypeDecls} {env : Env} {x : String} {e body : Expression}
     {w : Value} (he : Eval.Yields td env e w)
     (hbody : ¬Stuck td ⟨(x, w) :: env.bindings, env.globals⟩ body) :
@@ -583,9 +524,8 @@ theorem Stuck.not_optionMatch_of_yields_some {td : TypeDecls} {env : Env}
     cases hscrut.unique hev
     exact hbody h
 
-/-- The model's `let x := match o with | none => unreachable | some(y) => y; body`: not stuck where
-the body is not under whatever `o` holds.  An empty `o` reaches the `unreachable`, which is not
-stuck, and leaves the body unevaluated. -/
+/-- `let x := match o with | none => unreachable | some(y) => y; body` is not stuck if the body is
+not.  An empty `o` reaches the `unreachable`, which is not stuck. -/
 theorem Stuck.not_let_optionMatch_unreachable {td : TypeDecls} {env : Env}
     {x y why : String} {t : Ty} {scrut body : Expression} {o : Option Value}
     (hscrut : Eval.Yields td env scrut (.option o))
@@ -601,13 +541,8 @@ theorem Stuck.not_let_optionMatch_unreachable {td : TypeDecls} {env : Env}
   cases hscrut.unique hs
   exact hbody v rfl
 
-/-- `addComment` never goes wrong on a well-formed pool and a comment with a server id, whether or
-not its parent is registered.
-
-`hThreadsWF` gives the maps their types, which is what makes every get and put on them
-answer; `hComment` gives the fields the body reads; `hBackendId` rules out the first `unreachable`,
-which is what gives the root branch a value.  The reply branch's `unreachable`s are not ruled
-out — nothing here says the parent is registered — and reaching one is not being stuck. -/
+/-- `addComment` is not stuck on a well-formed pool and a comment with a server id, even if its
+parent is unregistered: the reply branch's `unreachable`s may be reached, which is not stuck. -/
 theorem CommentThreads.addComment.not_stuck {td : TypeDecls} {gs : Globals}
     {threads comment sid : Value}
     (hDeclares : Model.Declares td gs)
@@ -782,8 +717,8 @@ theorem KeyValues.listItems_put_cons_nodup {roots rootsE : KeyValues} {loc ref :
   · exact List.perm_append_comm.mem_iff.mp h
   · exact (List.perm_append_comm.nodup_iff).mp hnd'
 
-/-- A pool that gains only a childless node at a fresh `ref`, with `ref` added as a child of at most
-the node at `pref?`, is well formed if the old one was. -/
+/-- Adding a childless node at a fresh `ref`, as a child of at most the node at `pref?`, preserves
+well-formedness. -/
 theorem CommentThreads.WellFormed.extend {td : TypeDecls} {T T' ref : Value} {pref? : Option Value}
     (hWF : CommentThreads.WellFormed td T)
     (hTy : T'.HasType td (.struct "CommentThreads"))
@@ -926,8 +861,8 @@ def CommentThreads.Fresh (threads comment : Value) : Prop :=
   ∀ ref, comment.field? "ref" = some ref → CommentThreads.node? threads ref = none ∧
     ∀ kvs, threads.field? "locationRoots" = some (.hashmap kvs) → ref ∉ KeyValues.listItems kvs
 
-/-- What adding the comment with ref `ref` to `threads` did to its nodes and roots, giving `v`: `ref`
-has a node, every old node is still there, and every node and root is `ref` or was there before. -/
+/-- `v` is `threads` plus `ref`: `ref` has a node, old nodes remain, and every node and root is
+`ref` or old. -/
 def CommentThreads.Extends (threads ref v : Value) : Prop :=
   (∃ n, CommentThreads.node? v ref = some n) ∧
   (∀ r n, CommentThreads.node? threads r = some n → ∃ n', CommentThreads.node? v r = some n') ∧
@@ -937,12 +872,9 @@ def CommentThreads.Extends (threads ref v : Value) : Prop :=
     r = ref ∨ ∃ kvs0, threads.field? "locationRoots" = some (.hashmap kvs0) ∧
       r ∈ KeyValues.listItems kvs0)
 
-/-- A call to `addComment` has a value: a well-formed pool, a comment with a server id, and — for a
-reply — a parent whose server id the pool has registered.  The value extends the pool, and is a
-well-formed pool when the comment is new to it.
-
-`hBackendId` rules out the first `unreachable`, `hParent` the second, and
-`hThreadsWF.serverIdsRegistered` the third. -/
+/-- A call to `addComment` has a value that extends the pool, and is well formed if the comment is
+new.  `hBackendId`, `hParent` and `hThreadsWF.serverIdsRegistered` rule out the three
+`unreachable`s. -/
 theorem CommentThreads.addComment.apply_wellFormed {td : TypeDecls} {gs : Globals}
     {threads comment sid : Value}
     (hDeclares : Model.Declares td gs)
@@ -1366,7 +1298,7 @@ theorem CommentThreads.addComment.apply_hasType {td : TypeDecls} {gs : Globals}
     v.HasType td (.struct "CommentThreads") :=
   h.hasType hWellTyped (hWellTyped _ _ hAddComment)
 
-/-- And under the model's own tables, with nothing left to assume. -/
+/-- Under the model's own tables. -/
 theorem CommentThreads.addComment.apply_hasType_modelProgram {args : List Value} {v : Value}
     (h : CommentThreads.addComment.Apply modelProgram.typeDecls modelProgram.globals args v) :
     v.HasType modelProgram.typeDecls (.struct "CommentThreads") :=

@@ -4,10 +4,9 @@ public import Lgtm.Extract.Test.Gen
 
 /-! # Per-form templates
 
-A test `Program` with one public function per `Expression` form (several instances of the
-polymorphic ones, each at random types), plus the hashmap-order functions.  Each template carries a
-generator for its arguments, biased so that equalities hold, keys are found and generated function
-tables are hit. -/
+A test `Program` with one public function per `Expression` form (polymorphic ones several times, at
+random types), plus hashmap-order functions.  Each template's argument generator is biased so that
+equalities hold, keys are found and function tables are hit. -/
 
 @[expose] public section
 

@@ -5,49 +5,28 @@ public inductive Ty where
   | int
   | string
   | option : Ty → Ty
-  /-- A value of the second type, or an error of the first: Lean's own `Except`, read in the order
-`Except ε α` relates them — the error type first and the payload second.
-
-Like `option` and unlike `struct` and `inductive` it carries the types it relates rather than naming
-a declaration, so there is nothing to declare and nothing for `TypeDecls` to resolve, and two except
-types are the same when both halves are.
-
-Where an option says whether there is a value, this says what there is *instead* of one: an error
-carries a value of its own, which is the whole of what separates the two type formers. -/
+  /-- Lean's `Except ε α`: error type first, payload second. -/
   | except : Ty → Ty → Ty
   | list : Ty → Ty
-  /-- A homogeneous sequence with constant-time indexing: a Lean `Array`, extracted to an elisp
-vector. -/
+  /-- A Lean `Array`, extracted to an elisp vector. -/
   | array : Ty → Ty
   | hashmap : Ty → Ty → Ty
-  /-- A fixed-length sequence of values, each at the type its position gives it: `tuple [int, string]`
-is an `int` beside a `string`.
-
-Positional and structural — it names no declaration, the way `list` and `option` name none — so it
-is to a struct what an inductive constructor's data is to a struct's fields: there is nothing to
-declare and nothing for `TypeDecls` to resolve, and two tuple types are the same when they are the
-same types in the same order.
-
-Unlike `list` it is heterogeneous and its length is part of its type, which is what makes it the type
-of *one binding* of a hashmap: `tuple [kt, vt]` is what `Map.toList` produces a list of. -/
+  /-- A fixed-length heterogeneous sequence, structurally typed.  `Map.toList` produces a list of
+`tuple [kt, vt]`. -/
   | tuple : List Ty → Ty
-  /-- A function from the types of its parameters to the type of its result. -/
   | fn : List Ty → Ty → Ty
   /-- A declared structure type (matched nominally). -/
   | struct : String → Ty
   /-- A declared inductive type (matched nominally). -/
   | ind : String → Ty
-  /-- A value from elisp the core cannot inspect: it can only be stored and passed along, and not even
-compared for equality. -/
+  /-- An elisp value the core can only store and pass along, not even compare. -/
   | opaque
   deriving Repr
 
 public abbrev FieldName :=
   String
 
-/-- A structure type declaration with named and typed fields.
-
-Field names must be unique (see `StructDecl.FieldNamesUnique` [ref:struct_field_names_unique]). -/
+/-- Field names must be unique (`StructDecl.FieldNamesUnique` [ref:struct_field_names_unique]). -/
 public structure StructDecl where
   name : String
   fields : List (FieldName × Ty)
@@ -58,11 +37,8 @@ public structure StructDecl where
 public abbrev CtorName :=
   String
 
-/-- A declaration of an inductive type that is similar to Lean's built-in inductives.
-
-Inductive constructor names are required to be unique (`InductiveDecl.CtorNamesUnique`
-[ref:inductive_constructor_names_unique]).  Constructor names may be reused across unrelated
-inductives. -/
+/-- Constructor names must be unique within a declaration (`InductiveDecl.CtorNamesUnique`
+[ref:inductive_constructor_names_unique]) but may be reused across inductives. -/
 public structure InductiveDecl where
   name : String
   constructors : List (CtorName × List Ty)
@@ -92,8 +68,7 @@ mutual
   | _, _ => false
 end
 
-/-- We have to write out the `BEq` instance by hand because the deriving handler cannot
-handle the mutually-recursive `.fn` case. -/
+/-- Hand-written: the deriving handler cannot handle the nested `List Ty`. -/
 public instance : BEq Ty :=
   ⟨Ty.beq⟩
 
@@ -121,8 +96,7 @@ public instance : LawfulBEq Ty where
   eq_of_beq h := (Ty.beq_iff_eq _ _).mp h
   rfl := (Ty.beq_iff_eq _ _).mpr rfl
 
-/-- We have to write out the `DecidableEq` instance by hand because the deriving handler cannot
-handle the mutually-recursive `.fn` case. -/
+/-- Hand-written: the deriving handler cannot handle the nested `List Ty`. -/
 public instance : DecidableEq Ty := fun a b => decidable_of_iff _ (Ty.beq_iff_eq a b)
 
 mutual
@@ -154,9 +128,8 @@ public def Ty.render (t : Ty) : String :=
 public instance : ToString Ty :=
   ⟨Ty.render⟩
 
-/-- A standard-library operation of the language, called through `Expression.prim`.  Its name,
-signature and documentation are `Builtin.sig` (Lang/Prim/Scheme.lean), its semantics `Builtin.spec`
-(Lang/Prim.lean) and its elisp `Builtin.elisp` (Extract/Stdlib.lean). -/
+/-- A standard-library operation, called through `Expression.prim`.  See `Builtin.sig`
+(Lang/Prim/Scheme.lean), `Builtin.spec` (Lang/Prim.lean) and `Builtin.elisp` (Extract/Stdlib.lean). -/
 public inductive Builtin where
   | listReverse
   | listLength
@@ -182,206 +155,81 @@ public inductive Builtin where
   | intMax
   deriving DecidableEq, Repr
 
-/-- Which primitive an `Expression.prim` calls: a builtin, or an extern by name. -/
 public inductive PrimRef where
   | builtin : Builtin → PrimRef
-  /-- Resolves to nothing yet, so a `prim` of one is ill typed and stuck. -/
+  /-- Not yet supported: a `prim` of one is ill typed and stuck. -/
   | extern : String → PrimRef
   deriving DecidableEq, Repr
 
 public inductive Expression where
-  /-- A function, annotated with the name and type of each of its parameters. -/
   | lam : List (String × Ty) → Expression → Expression
-  /-- Apply a function to its arguments. -/
   | app : Expression → List Expression → Expression
   | boolLit : Bool → Expression
-  /-- A polymorphic conditional.
-
-> if $expression1 then ( $expression2 ) else ( $expression3 )
-
-The condition expression must be a boolean.  The two body expressions can be any type, as long
-as it is the same for both. -/
+  /-- `if c then (a) else (b)` -/
   | ite : Expression → Expression → Expression → Expression
-  /-- Conjunction of two booleans, short-circuiting.
-
-> $expression1 && $expression2
-
--/
+  /-- `a && b`, short-circuiting. -/
   | boolAnd : Expression → Expression → Expression
-  /-- Disjunction of two booleans, short-circuiting.
-
-> $expression1 || $expression2
-
--/
+  /-- `a || b`, short-circuiting. -/
   | boolOr : Expression → Expression → Expression
-  /-- Negation of a boolean.
-
-> not $expression
-
-A unary form, so there is no short circuit to speak of: the operand is what the answer is read off,
-and it is always evaluated. -/
+  /-- `not a` -/
   | boolNot : Expression → Expression
-  /-- Test if two values are equal via deep structural comparison.
-
-The two operands must be of the same type.
-
-Two structure values are equal if they are the same type and every field holds an equal value under
-the same name.  By name rather than by position, so it does not matter which order either value was
-built with: a `structNew` may write the declaration's fields in any order.
-
-Two inductive values are equal if they are the same type, they were constructed with the same
-constructor tags, and their values are pointwise equal.
-
-Values of function type cannot be compared. -/
+  /-- Deep structural equality (`Value.beq?`).  Struct fields are compared by name
+[ref:struct_value_field_order].  Operands must have the same comparable type
+[ref:comparable_types]. -/
   | equals : Expression → Expression → Expression
-  /-- Test if the first object is less than the second.
-
-The operands of the comparison are required to be the same type.
-This comparison is polymorphic over int, string, option, list, and tuples.
-Tuple and list comparison are lexicographic per element, so a list that runs out first comes before
-one that has not.  An empty option comes before one that holds a value.
-
-`Ty.orderable` is the whole of which types this applies to.  A bool is not one of them, nor is a
-struct or an inductive type: unlike `equals`, this claims no ordering for the types a declaration
-names. -/
+  /-- Less-than (`Value.cmp?`) on orderable types [ref:orderable_types].  Options order `none` first;
+lists and tuples are lexicographic. -/
   | lt : Expression → Expression → Expression
-  /-- Test if the first object is less than or equal to the second.
-
-The operands of the comparison are required to be the same type.
-This comparison is polymorphic over int, string, option, list, and tuples.
-Tuple and list comparison are lexicographic per element, so a list that runs out first comes before
-one that has not.  An empty option comes before one that holds a value.
-
-The same comparison `lt` performs, read one answer wider: two equal values are the one pair the two
-forms differ on. -/
+  /-- Less-than-or-equal; see `lt`. -/
   | le : Expression → Expression → Expression
-  /-- Introduce a let binding.  Binds the first expression to the given name, which
-    becomes available in the second expression. -/
   | let_ : String → Expression → Expression → Expression
-  /-- A variable reference. -/
   | varRef : String → Expression
-  /-- Create a new instance of the struct with the given name, binding each
-    field to the given values. All fields must be initialized. -/
+  /-- All fields must be given, in any order. -/
   | structNew : String → List (FieldName × Expression) → Expression
-  /-- Get the field with the given name from the given expression (i.e., obj.field). -/
+  /-- `obj.field` -/
   | structGet : Expression → FieldName → Expression
-  /-- Update the given struct object with new bindings for the named fields.
-
-The list of fields is not permitted to be empty.
-
-Example: { x with field1 := value1, field2 := value2 } -/
+  /-- `{ x with field1 := value1, field2 := value2 }`; the field list must be non-empty. -/
   | structUpdate : Expression → List (FieldName × Expression) → Expression
-  /-- Create a new instance of an inductive type using the given constructor name. -/
   | indNew : String → CtorName → List Expression → Expression
-  /-- Case analysis on a value of an inductive type: the expression to take apart, and one alternative
-per constructor of its type.
-
-Example: match c with | Red => 0 | Rgb(r, g, b) => r -/
+  /-- `match c with | Red => 0 | Rgb(r, g, b) => r` -/
   | indMatch : Expression → List (CtorName × List String × Expression) → Expression
   | intLit : Int → Expression
   | plus : Expression → Expression → Expression
   | minus : Expression → Expression → Expression
   | stringLit : String → Expression
-  /-- The empty option value with its type to aid type checking. -/
+  /-- Annotated with the element type [ref:values_carry_no_types]. -/
   | optionNone : Ty → Expression
-  /-- The option value holding another value. -/
   | optionSome : Expression → Expression
-  /-- Case analysis on a value of option type: the expression to take apart, the expression to
-evaluate when it holds nothing, and the name to bind that value to together with the expression
-to evaluate under it.
-
-This is a special form (instead of `indMatch`) because options get compiled away during extraction. -/
+  /-- Scrutinee, `none` case, then the name and body for the `some` case.  A special form (not
+`indMatch`) because options are compiled away during extraction. -/
   | optionMatch : Expression → Expression → String → Expression → Expression
-  /-- A successful `except`, holding the value it succeeded with, annotated with the type an error
-would have had.
-
-The annotation is there for the reason `optionNone`'s is, one half over: an `except` relates two
-types and a success carries a value of only the second, so the error type is what nothing in the
-expression says.  `optionSome` needs none because an option has one half and the value is it.
-
-What it is *not* is the type of this expression: that is `except` of the annotation and the type
-inferred for the value, so the payload type is still read off what is held, exactly as `optionSome`
-reads it. -/
+  /-- Annotated with the error type, which the payload does not determine
+[ref:values_carry_no_types]. -/
   | exceptOk : Ty → Expression → Expression
-  /-- A failed `except`, holding the error, annotated with the type a success would have carried —
-`exceptOk`'s annotation on the other side, and for the same reason. -/
+  /-- Annotated with the payload type [ref:values_carry_no_types]. -/
   | exceptError : Ty → Expression → Expression
-  /-- Case analysis on a value of except type: the expression to take apart, then the name to bind
-the error to together with the expression to evaluate under it, then the same for the value a
-success carries.
-
-The error case comes first, the order `Except ε α` lists its constructors in and the order
-`optionMatch` puts its empty case in.  Both cases bind a name, which is the whole of what separates
-this from `optionMatch`: an error carries a value where an empty option carries nothing.
-
-A special form rather than an `indMatch` for the reason `optionMatch` is one: the type names no
-declaration, so there is no constructor list for a match to be exhaustive against — the form holds
-both cases and nothing can be missing. -/
+  /-- Scrutinee, then name and body for the error case, then for the ok case.  A special form, like
+`optionMatch`, since `except` names no declaration to match against. -/
   | exceptMatch : Expression → String → Expression → String → Expression → Expression
-  /-- The empty list annotated with its element type -/
+  /-- Annotated with the element type [ref:values_carry_no_types]. -/
   | lnil : Ty → Expression
   | lcons : Expression → Expression → Expression
-  /-- Case analysis of list values.
-
-  The arguments are:
-
-  1. The expression to analyze
-  2. The value to return when the list is nil
-  3. The name to bind for the head of the list in the non-empty case
-  4. The name to bind for the tail of the list in the non-empty case
-  5. The expression to evaluate with those two names bound, for the non-empty list case
-  -/
+  /-- Scrutinee, nil case, head name, tail name, cons case. -/
   | listMatch : Expression → Expression → String → String → Expression → Expression
-  /-- Create a new tuple with the given elements.
-
-> tupleNew [$expression1, $expression2, ...]
-
-with concrete syntax tuple($expression1, $expression2, ...).
-
-A `List Expression`, the way `Ty.tuple` holds a `List Ty` and `Value.tuple` a `List Value`: a tuple
-is positional, so the elements are given in the order their types come in and there is nothing to
-name.  How many there are is not checked against anything — a tuple type is whatever types the
-elements turned out to have, unlike `indNew`, whose arity is its declaration's.  `tupleNew []` is
-the one value of `tuple []`. -/
+  /-- `tuple(e1, e2, ...)`.  The type is whatever the elements have; `tupleNew []` is the value of
+`tuple []`. -/
   | tupleNew : List Expression → Expression
-  /-- Get an element from a tuple.
-
-> tupleGet $tuple $index
-
-with concrete syntax t.N where N is the index.
-
-The index is a `Nat` rather than an `Expression`, which is what makes this typeable at all: a tuple
-is heterogeneous, so what comes out is of the type its tuple type gives at that position, and a
-position arrived at by evaluating something would be one no `Ty` could be read off.  That is the
-same reason `structGet` takes a `FieldName` rather than an expression — this is its positional
-counterpart, over a type that carries its own fields instead of naming a declaration. -/
+  /-- `t.N`.  The index is a literal `Nat` so the result type is known statically. -/
   | tupleGet : Expression → Nat → Expression
-  /-- A branch nothing reaches, at the type that branch needed.
+  /-- `unreachable "why" : type`, for branches proved unreachable.
 
-> unreachable $type $why
-
-with concrete syntax unreachable "$why" : $type.
-
-This expression is used on branches that are intended to be proved unreachable.  `Eval` has no rule
-for it, so an expression reaching one is stuck: `Eval td env e v` is a premise everywhere in this
-development, so a proof that a declaration produces a value at all is a proof that no `unreachable`
-in it was reached.  That is what makes a use of this safe rather than merely untested.  Because they
-need to be proved unreachable, they do not need to be extracted.
-
-The type is an annotation, the way `lnil`'s and `optionNone`'s are, rather than something read off
-what the expression holds: every form determines its own type (see `Expression.inferE`), so an
-expression that could have had any of them is one nothing could report a type for.  Writing the
-annotation is what lets it have the type its branch's siblings have, which is the whole of what
-having any type is for here.
-
-The `String` says why the branch cannot be reached and goes nowhere: nothing reads it, since nothing
-reaches it. -/
+`Eval` has no rule for it, so any proof that an expression evaluates proves no `unreachable` in it
+was reached.  Hence it need not be extracted [ref:unreachable_branch_dropping].  The type annotation lets it match its sibling
+branches; the string is documentation only. -/
   | unreachable : Ty → String → Expression
-  /-- A call of a primitive: the type arguments for the type variables of its scheme that no operand
-fixes (empty for most), and the operands, evaluated left to right before the primitive runs.
-
-Every strict operation of the standard library is one of these rather than a form of its own, so
-each pass handles them once, generically, through the primitive's spec. -/
+  /-- A primitive call: explicit type arguments for scheme variables no operand fixes (usually
+empty), and operands evaluated left to right.  Every strict stdlib operation is one of these, so
+each pass handles them generically. -/
   | prim : PrimRef → List Ty → List Expression → Expression
 
 public structure FuncDecl where
@@ -395,11 +243,8 @@ public structure FuncDecl where
   /-- Not public, but an extraction root all the same (`@[lgtm, private_api]`). -/
   isExported : Bool := false
 
-/-- A whole program.
-
-See the type checker for the definition of well-formedness.  In brief, any referenced types must be
-declared as either structure types or inductives.  Order does not matter, but the order will be
-preserved during extraction.  Names must each be unique. -/
+/-- A whole program; well-formedness is defined by the type checker.  Declaration order does not
+matter but is preserved by extraction.  Names must be unique. -/
 public structure Program where
   funcDecls : List FuncDecl
   structDecls : List StructDecl := []

@@ -6,21 +6,20 @@ module
 
 inductive SExpr where
 | number : Int → SExpr
-/-- A quoted string literal -/
+/-- A string literal. -/
 | string : String → SExpr
 | atom : String → SExpr
-/-- A Lisp application form -/
+/-- `(x y ...)` on one line. -/
 | list : List SExpr → SExpr
-/-- A block introduced by a list of SExpr terms that indents by N spaces its body forms -/
+/-- `(HEADER` then each body form on its own line, indented by the given amount. -/
 | block : List SExpr → Nat → List SExpr → SExpr
-/-- Text rendered verbatim (e.g. the prelude) -/
+/-- Verbatim text. -/
 | raw : String → SExpr
-/-- A comment, each line rendered as `;; line` -/
+/-- A `;;` comment. -/
 | comment : String → SExpr
 deriving Inhabited
 
-/-- Escape `s` for use inside an Emacs Lisp string literal.  Only `\` and `"` need it; newlines may
-appear literally in an elisp string. -/
+/-- Escape `s` for an elisp string literal: only `\` and `"`, as newlines may appear literally. -/
 def escapeLispString (s : String) : String :=
   String.join (s.toList.map fun
     | '\\' => "\\\\"
@@ -31,10 +30,8 @@ def escapeLispString (s : String) : String :=
 def renderComment (text : String) : String :=
   String.intercalate "\n" ((text.splitOn "\n").map fun l => if l.isEmpty then ";;" else ";; " ++ l)
 
-/-- Render `s`, laying out every line at the absolute column `curIndent`, which accumulates as we
-descend into nested `block`s (`curIndent + indent` for that block's own header/body) so indentation
-compounds correctly regardless of nesting depth or what's structurally in between (a `block` nested
-inside a `list` inside another `block` still lines up under its own header). -/
+/-- Render `s` at absolute column `curIndent`.  Each `block` adds its indent for its body, so nested
+blocks line up even with `list`s in between. -/
 partial def SExpr.renderIndent (curIndent : Nat) (s : SExpr) : String :=
   match s with
   | .number n => toString n
@@ -50,11 +47,10 @@ partial def SExpr.renderIndent (curIndent : Nat) (s : SExpr) : String :=
   | .raw s => s
   | .comment s => renderComment s
 
-/-- Render an `SExpr` in the format used by emacs. -/
 def SExpr.render (s : SExpr) : String := SExpr.renderIndent 0 s
 
-/-- Render top-level forms as a file: a blank line between forms, and a trailing newline.  Trailing
-newlines of a `raw` form are dropped so the spacing stays uniform. -/
+/-- Top-level forms separated by blank lines, with a trailing newline.  Trailing newlines of `raw`
+forms are dropped to keep the spacing uniform. -/
 def renderFile (forms : List SExpr) : String :=
   let strip (s : String) : String := String.ofList (s.toList.reverse.dropWhile (· == '\n')).reverse
   String.intercalate "\n\n" (forms.map (strip ·.render)) ++ "\n"

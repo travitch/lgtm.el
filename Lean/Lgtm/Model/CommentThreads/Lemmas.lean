@@ -15,24 +15,22 @@ public import Lgtm.Model.Program
 
 /-! # Support lemmas for the `CommentThreads` navigation properties
 
-The shared bodies of `nextCommentInThread`/`previousCommentInThread` and `nextThread`/`previousThread`,
-the existence and inversion lemmas for calls to them, and the list facts those need.  The
-correctness statements they serve are in `Model.CommentThreads.Properties`. -/
+Shared bodies of `nextCommentInThread`/`previousCommentInThread` and `nextThread`/`previousThread`,
+with existence and inversion lemmas for calls to them.  The properties themselves are in
+`Model.CommentThreads.Properties`. -/
 
 @[expose] public section
 
 
-/-- The body `nextCommentInThread` and `previousCommentInThread` share, with the index they read the
-answer at left open: one computes `Comparable.min(i + 1, List.length(…) - 1)` there and the other
-`Comparable.max(0, i - 1)`, and nothing else about the two differs.
+/-- The body `nextCommentInThread` and `previousCommentInThread` share, parameterized by the index
+expression they differ in.
 
-What holds this to them is that `CommentThreads.commentInThread.apply_exists` is applied to each at
-`rfl`, so a change to either body that is not a change to that index stops compiling at the call
-rather than leaving the shared proof proving something about a body nothing declares.
+The shared lemmas take `hbody : d.body = ...body ...` and are applied to each declaration at `rfl`,
+so a change to either declaration breaks the build rather than silently diverging from the shared
+body.  [tag:shared_nav_body]
 
-The index read is written out rather than spelled `linearizedCommentRefs[nextIndex]`: those brackets
-are read by the type of what they index, and a fragment elaborates in no context, so nothing here
-would say the read is of a list rather than of a hashmap. -/
+The index read is written as a primitive rather than `linearizedCommentRefs[nextIndex]` because the
+bracket syntax needs the indexed type, and a fragment elaborates with no context. -/
 def CommentThreads.commentInThread.body (nextIndex : Expression) : Expression :=
   [lgtm| let selectedThread := selection.thread;
     let linearizedComments := CommentThread.linearize(threads, manager, selectedThread);
@@ -50,27 +48,11 @@ def CommentThreads.commentInThread.body (nextIndex : Expression) : Expression :=
       | some(r) => r;
     new SelectedComment { version = selection.version, thread = selection.thread, comment = nextCommentRef }]
 
-/-- The second conjunct for either declaration: a call has a value, which is where the
-`unreachable`s are paid for.
+/-- A call to either declaration has a value [ref:shared_nav_body].
 
-`Eval` has no rule for the form, so building a derivation *is* showing no branch that reaches one
-is taken.  The search finds an index because the selected ref occurs among the refs of the
-linearized thread — `CommentThread.linearize_hasAllThreadComments` at `ref`, with
-`hManagerWF.refMatchesKey` to turn the comment the manager holds back into the ref the mapping read
-off it — and `exists_first_of_mem` is what turns that into the split
-`Eval.Yields.listFindIndex_found` needs.
-
-`CommentRef.beq?_eq_some` is what the `==` costs, at each of: it has an answer at all, it is
-`false` at every ref before the selected one, and it is `true` at the selected one.
-
-`hparams` and `hbody` are how a declaration is named; both are `rfl` at a call, and `hbody` is what
-stops this being applied to a body it is not the proof of.
-
-The second `unreachable` is the caller's, and it is the only thing that is.  `hIndex` says what the
-index the body computes evaluates to at the environment the `let`s before it built, and `hInRange`
-says that position is one the list has — of a *found* index `i`, which is all either caller gets to
-know about it.  Neither mentions how `i` was found, so neither can be discharged by anything but
-arithmetic, which is what makes the split here the whole of the difference between the two. -/
+The search finds the selected ref because `CommentThread.linearize_hasAllThreadComments` puts it in
+the linearized thread (via `hManagerWF.refMatchesKey`).  The caller supplies the index expression's
+value (`hIndex`) and that it is in range (`hInRange`), which rules out the second `unreachable`. -/
 theorem CommentThreads.commentInThread.apply_exists {td : TypeDecls} {gs : Globals}
     {d : FuncDecl} {nextIndex : Expression} {idxOf : List Value → Int → Int}
     {threads manager selection thread ref rootRef : Value}
@@ -107,7 +89,7 @@ theorem CommentThreads.commentInThread.apply_exists {td : TypeDecls} {gs : Globa
   have hcsTy : ∀ w ∈ cs, w.HasType td (.struct "Comment") := by
     cases happly.hasType hWellTyped (hWellTyped _ _ hDeclares.linearize) with
     | list h => exact h
-  -- One ref per comment: the list the mapping produces, built from one witness per element.
+  -- One ref per comment: the list the mapping produces.
   obtain ⟨refs, hrlen, hrall⟩ := exists_zip_of_forall_exists (l := cs)
     (P := fun (c r : Value) => c.field? "ref" = some r)
     fun c hc => by
@@ -121,7 +103,7 @@ theorem CommentThreads.commentInThread.apply_exists {td : TypeDecls} {gs : Globa
       hDeclares.comment (f := "ref") (t := .struct "CommentRef") rfl
     obtain rfl : rv = w := Option.some.inj (hrv.symm.trans (hrall (c, w) hp))
     exact hrvTy
-  -- The selected ref is one of them, which is what rules out the first `unreachable`.
+  -- The selected ref is among them, ruling out the first `unreachable`.
   obtain ⟨c₀, hget₀, hmem₀⟩ :=
     CommentThread.linearize_hasAllThreadComments hDeclares happly ref hHasRef
   have hrefMem : ref ∈ refs := by
@@ -135,9 +117,8 @@ theorem CommentThreads.commentInThread.apply_exists {td : TypeDecls} {gs : Globa
   have hlen : refs.length = pre.length + 1 + post.length := by
     rw [hsplit, List.length_append, List.length_cons]
     omega
-  -- The index read, at whichever position the body computes: the second `unreachable`.
+  -- The index read succeeds: the second `unreachable`.
   obtain ⟨rfinal, hrfinal⟩ := hInRange refs pre.length (by omega) (by omega)
-  -- The selection the call answers with: the one it was given, at the ref the index found.
   have hargs : ArgsHaveType td d.parameters [threads, manager, selection] := by
     rw [hparams]
     exact .cons "threads" hThreadsWF.hasType
@@ -151,16 +132,16 @@ theorem CommentThreads.commentInThread.apply_exists {td : TypeDecls} {gs : Globa
     (.cons (.varRef (by yields_lookup)) (.cons (.varRef (by yields_lookup))
       (.cons (.varRef (by yields_lookup)) .nil)))
     (by yields_lookup using happly)) ?_
-  -- One ref per comment, read off the comment the mapping was handed.
+  -- `linearizedCommentRefs`
   refine .let_ (.listMap (.varRef (by yields_lookup)) .lam hrlen ?calls) ?_
   case calls =>
     intro p hp
     have hcTy := hcsTy p.1 (List.of_mem_zip hp).1
     exact ⟨.cons "c" hcTy .nil, .structGet (.varRef (by yields_lookup)) (hrall p hp)⟩
-  -- `currentlySelectedRef` and the closure that compares a ref against it.
+  -- `currentlySelectedRef` and `matchesSelectedRef`
   refine .let_ (.structGet (.varRef (by yields_lookup)) hRef) ?_
   refine .let_ .lam ?_
-  -- `currentlySelectedIndex`: the search finds the selected ref, which is the first `unreachable`.
+  -- `currentlySelectedIndex`: the search finds the selected ref.
   refine .let_ (.optionMatch_some
     (.listFindIndex_found (pre := pre) (w := ref) (post := post)
       (.varRef (by rw [← hsplit]; yields_lookup)) (.varRef rfl) ?pre
@@ -180,7 +161,7 @@ theorem CommentThreads.commentInThread.apply_exists {td : TypeDecls} {gs : Globa
     obtain ⟨b, hb, hiff⟩ := CommentRef.beq?_eq_some hDeclares.commentRef hrefTy hrefTy
     obtain rfl : b = true := hiff.mpr rfl
     exact .equals (.varRef (by yields_lookup)) (.varRef (by yields_lookup)) hb
-  -- `nextIndex`, which is the caller's, and the read at it.
+  -- `nextIndex` (the caller's) and the read at it.
   refine .let_ (hIndex refs pre.length _ (by omega) (by omega)
     (by yields_lookup) (by yields_lookup)) ?_
   refine .let_ (.optionMatch_some
@@ -190,10 +171,8 @@ theorem CommentThreads.commentInThread.apply_exists {td : TypeDecls} {gs : Globa
     (.cons "thread" (.structGet (.varRef (by yields_lookup)) hThread)
       (.cons "comment" (.varRef (by yields_lookup)) .nil)))
 
-/-- `nextCommentInThread`'s own share of the construction: the index is
-`min (i + 1) (length - 1)`, and it is in range because a found index is in range and the list it was
-found in is therefore non-empty — the one step of this proof that is arithmetic rather than
-invariant. -/
+/-- `commentInThread.apply_exists` at index `min (i + 1) (length - 1)`, in range since the list is
+non-empty. -/
 theorem CommentThreads.nextCommentInThread.apply_exists {td : TypeDecls} {gs : Globals}
     {threads manager selection thread ref rootRef : Value}
     (hWellTyped : Globals.WellTyped td gs)
@@ -217,11 +196,7 @@ theorem CommentThreads.nextCommentInThread.apply_exists {td : TypeDecls} {gs : G
       have hidx : (min (i + 1) ((refs.length : Int) - 1)).toNat < refs.length := by omega
       exact ⟨refs[(min (i + 1) ((refs.length : Int) - 1)).toNat], by simp [Value.index?, h0]⟩
 
-/-- `previousCommentInThread`'s own share: the index is `max 0 (i - 1)`, and it is in range because
-a found index is and this one is no larger.
-
-Unlike `nextCommentInThread`'s it needs nothing of the list's length, which is why `hIndex` here
-does not read `linearizedCommentRefs` — the only asymmetry between the two. -/
+/-- `commentInThread.apply_exists` at index `max 0 (i - 1)`, in range since it is at most `i`. -/
 theorem CommentThreads.previousCommentInThread.apply_exists {td : TypeDecls} {gs : Globals}
     {threads manager selection thread ref rootRef : Value}
     (hWellTyped : Globals.WellTyped td gs)
@@ -243,11 +218,9 @@ theorem CommentThreads.previousCommentInThread.apply_exists {td : TypeDecls} {gs
       have hidx : (max 0 (i - 1)).toNat < refs.length := by omega
       exact ⟨refs[(max 0 (i - 1)).toNat], by simp [Value.index?, h0]⟩
 
-/-- A call to either declaration taken apart: the answer keeps the selection's version and thread and
-selects the ref at `idxOf refs i`, where `refs` are the refs of the linearized thread and `i` is the
-position of the first of them the `==` accepted.
-
-`hIndex` is the caller's share, the inversion of the index expression the two bodies differ in. -/
+/-- Inversion for either declaration [ref:shared_nav_body]: the answer keeps the selection's version
+and thread and selects `idxOf refs i`, where `refs` are the linearized thread's refs and `i` is the
+first position the `==` accepted.  `hIndex` inverts the index expression. -/
 theorem CommentThreads.commentInThread.apply_inv {td : TypeDecls} {gs : Globals}
     {d : FuncDecl} {nextIndex : Expression} {idxOf : List Value → Int → Int}
     {threads manager selection v : Value}
@@ -309,7 +282,7 @@ theorem CommentThreads.commentInThread.apply_inv {td : TypeDecls} {gs : Globals}
   obtain ⟨rfl, rfl⟩ := hselEq'
   obtain ⟨mclo, hmlam', hev⟩ := Eval.let_inv hev
   obtain rfl := Eval.lam_inv hmlam'
-  -- `currentlySelectedIndex`: the search found the first ref the `==` accepted
+  -- `currentlySelectedIndex`
   obtain ⟨iV, hidx, hev⟩ := Eval.let_inv hev
   obtain ⟨iw, hfind, hidxv⟩ := Eval.optionMatch_unreachable_inv hidx
   have hiEq := Eval.varRef_inv hidxv
@@ -342,7 +315,7 @@ theorem CommentThreads.commentInThread.apply_inv {td : TypeDecls} {gs : Globals}
       simp [lgtm_env, Env.extend] at e1 e2
       subst e1 e2
       exact hb
-  -- `nextIndex`, which is the caller's, and the read at it
+  -- `nextIndex` (the caller's) and the read at it
   obtain ⟨nI, hnI, hev⟩ := Eval.let_inv hev
   obtain rfl := hIndex refs pre.length _ nI (by simp [lgtm_env]) (by simp [lgtm_env]) hnI
   obtain ⟨rV, hrm, hev⟩ := Eval.let_inv hev
@@ -466,8 +439,8 @@ theorem CommentThreads.nextCommentInThread.apply_inv {td : TypeDecls} {gs : Glob
       rfl)
     h
 
-/-- `nextCommentInThread.apply_inv` under the well-formedness hypotheses: the search found the
-selected ref itself, which occurs once in the linearized thread. -/
+/-- `nextCommentInThread.apply_inv` under well-formedness: the search found the selected ref
+itself, which occurs once. -/
 theorem CommentThreads.nextCommentInThread.apply_inv_nodup {td : TypeDecls}
     {gs : Globals} {threads manager selection thread rootRef ref v : Value}
     (hDeclares : Model.Declares td gs)
@@ -505,7 +478,7 @@ theorem CommentThreads.nextCommentInThread.apply_inv_nodup {td : TypeDecls}
     CommentThread.linearize_refsNodup hDeclares hThreadsWF hManagerWF hNode hL hlen hrefs,
     hsplit, fun hm => hne ref hm rfl, hidx, hver, hthr, hcom⟩
 
-/-- A `FileVersion` compares equal to itself: both constructors carry nothing. -/
+/-- A `FileVersion` compares equal to itself. -/
 theorem FileVersion.beq?_self {td : TypeDecls} {v : Value}
     (hd : td.is.lookup "FileVersion" = some FileVersion)
     (hv : v.HasType td (.ind "FileVersion")) : Value.beq? v v = some true := by
@@ -545,16 +518,14 @@ theorem List.eq_of_append_cons_first {α : Type} {P : α → Prop} {A B C D : Li
         (fun u hu => hC u (List.mem_cons_of_mem _ hu))
       exact ⟨rfl, rfl, rfl⟩
 
-/-- The selection `nextThread` and `previousThread` move on from: the one they are given, if it is in
-the version asked for. -/
+/-- The given selection, if it is in the requested version. -/
 def CommentThreads.thread.current : Expression :=
   .optionMatch (.varRef "selection") (.optionNone (.struct "SelectedComment")) "s"
     (.ite (.equals (.varRef "version") (.structGet (.varRef "s") "version"))
       (.optionSome (.varRef "s")) (.optionNone (.struct "SelectedComment")))
 
-/-- The body `nextThread` and `previousThread` share, with the index they read the answer at, the
-names they bind it and the thread at it to, and the branch for another version left open.
-`CommentThreads.thread.apply_inv` is applied to each at `rfl`, which is what holds this to them. -/
+/-- The body `nextThread` and `previousThread` share, parameterized by the index expression, the
+names bound to it and its thread, and the other-version branch [ref:shared_nav_body]. -/
 def CommentThreads.thread.body (idxName thrName : String)
     (nextIndex otherVersion : Expression) : Expression :=
   .let_ "orderedThreads"
@@ -599,11 +570,10 @@ theorem CommentThreads.thread.compared_of_eval {td : TypeDecls} {env : Env}
     obtain rfl : selection = _ := Option.some.inj (hsel.symm.trans (Eval.varRef_inv hsv))
     exact ⟨_, _, _, hx, hsf, hy, hb⟩
 
-/-- A call to either declaration at the selection's own version taken apart: the threads
-`toThreadsOrdered` returned, and either the search found the first thread whose root the `==`
-accepted and the answer selects the thread at `idxOf ts i`, or it found none and the answer is empty.
-
-`hIndex` is the caller's share, the inversion of the index expression the two bodies differ in. -/
+/-- Inversion for either declaration at the selection's version [ref:shared_nav_body]: either the
+search found the first thread `i` of `toThreadsOrdered` whose root the `==` accepted and the answer
+selects `idxOf ts i`, or it found none and the answer is empty.  `hIndex` inverts the index
+expression. -/
 theorem CommentThreads.thread.apply_inv {td : TypeDecls} {gs : Globals} {d : FuncDecl}
     {idxName thrName : String} {nextIndex otherVersion : Expression}
     {idxOf : List Value → Int → Int} {threads manager version selection v : Value}
@@ -845,7 +815,7 @@ theorem CommentThreads.thread.Compared.root {selection sel ref u : Value} {b : B
   obtain rfl : y = ref := Option.some.inj (hy.symm.trans hRoot)
   exact ⟨x, hx, hb⟩
 
-/-- So a thread whose root is the selected one is not one the `==` rejected. -/
+/-- A thread with the selected root is not rejected by the `==`. -/
 theorem CommentThreads.thread.Compared.not_false {selection sel ref u : Value}
     (h : CommentThreads.thread.Compared selection u false)
     (hThread : selection.field? "thread" = some sel) (hRoot : sel.field? "value" = some ref)
@@ -854,7 +824,7 @@ theorem CommentThreads.thread.Compared.not_false {selection sel ref u : Value}
   obtain rfl : x = ref := Option.some.inj (hx.symm.trans hu)
   exact Value.ne_of_beq? hb rfl
 
-/-- And a thread the `==` accepted has the selected root, once its root is a `CommentRef`. -/
+/-- A thread the `==` accepted has the selected root, if its root is a `CommentRef`. -/
 theorem CommentThreads.thread.Compared.eq_true {td : TypeDecls}
     {selection sel ref u r : Value} (hd : Model.DeclaresTypes td)
     (h : CommentThreads.thread.Compared selection u true)
@@ -964,8 +934,7 @@ theorem KeyValues.mem_of_lookup?_key {kvs : KeyValues} {k v : Value}
       exact ⟨k'', List.mem_cons_of_mem _ hk'', hb⟩
     · simp at h
 
-/-- A property every step preserves holds of where the fold ends up, with the elements folded so far
-in view. -/
+/-- Fold induction with the already-folded prefix in view. -/
 theorem List.foldSteps_induct_prefix {α β : Type} {P : List β → α → Prop} :
     ∀ {a : α} {vs : List β} {accs : List α} {d : List β}, vs.length = accs.length → P d a →
       (∀ p ∈ List.foldSteps a vs accs, ∀ d, P d p.1.1 → P (d ++ [p.1.2]) p.2) →
@@ -977,8 +946,8 @@ theorem List.foldSteps_induct_prefix {α β : Type} {P : List β → α → Prop
     simpa using List.foldSteps_induct_prefix (d := d ++ [x]) (by simpa using hlen) hb
       fun p hp => hstep p (by simp [hp])
 
-/-- What the fold in `CommentBatch.isWellFormed` keeps of the comments `p` scanned so far, in the
-maps `R` (`seenRefs`), `L` (`latestCreated`) and `E` (`earliestReply`). -/
+/-- The invariant of `CommentBatch.isWellFormed`'s fold over the scanned prefix `p`, on the maps
+`R` (`seenRefs`), `L` (`latestCreated`) and `E` (`earliestReply`). -/
 structure CommentBatch.isWellFormed.Inv (td : TypeDecls) (p : List Value) (R L E : KeyValues) :
     Prop where
   hasType : ∀ c ∈ p, c.HasType td (.struct "Comment")
@@ -1171,15 +1140,15 @@ theorem CommentBatch.isWellFormed.Inv.push {td : TypeDecls} {p : List Value}
         obtain ⟨t, ht, hle⟩ := latest' c' hc' _ j hs' hj
         exact Int.lt_of_le_of_lt hle (hreply t ht)
 
-/-- An accumulator of the fold after scanning `p`: a violation found, or a `BatchScan` whose maps
-keep `CommentBatch.isWellFormed.Inv`. -/
+/-- The fold's accumulator after scanning `p`: a violation, or a `BatchScan` satisfying
+`CommentBatch.isWellFormed.Inv`. -/
 def CommentBatch.isWellFormed.Scan (td : TypeDecls) (p : List Value) (acc : Value) : Prop :=
   acc = .option none ∨ ∃ s R L E, acc = .option (some s) ∧
     s.field? "seenRefs" = some (.hashmap R) ∧ s.field? "latestCreated" = some (.hashmap L) ∧
     s.field? "earliestReply" = some (.hashmap E) ∧ CommentBatch.isWellFormed.Inv td p R L E
 
-/-- The fold's step function, as `CommentBatch.isWellFormed` elaborates it; held to it by
-`wellFormed_of_isWellFormed` applying `step_scan` to the fold's steps. -/
+/-- The fold's step function as `CommentBatch.isWellFormed` elaborates it (checked where
+`wellFormed_of_isWellFormed` applies `step_scan`). -/
 def CommentBatch.isWellFormed.step : Expression :=
   .optionMatch (.varRef "acc") (.optionNone (.struct "BatchScan")) "s"
     (.optionMatch (.structGet (.varRef "c") "backendId") (.optionNone (.struct "BatchScan")) "sid"

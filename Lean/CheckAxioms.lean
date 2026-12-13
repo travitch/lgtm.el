@@ -1,8 +1,8 @@
 import Lean
 
 /-!
-Checks that no declaration in the `Lgtm` library depends on `sorry` or on any axiom
-beyond the standard ones.  Run with `lake exe checkaxioms`.
+`lake exe checkaxioms [MODULE]`: fail if a declaration of the `Lgtm` library depends on `sorry` or
+a non-standard axiom.
 -/
 
 open Lean
@@ -10,7 +10,7 @@ open Lean
 def allowedAxioms : NameSet :=
   NameSet.empty |>.insert ``propext |>.insert ``Classical.choice |>.insert ``Quot.sound
 
-/-- Axioms reachable from `n`, memoized across calls in `cache`. -/
+/-- Axioms reachable from `n`, memoized in the state. -/
 partial def axiomsOf (env : Environment) (n : Name) : StateM (NameMap NameSet) NameSet := do
   if let some s := (← get).find? n then return s
   -- Guard against cycles (e.g. mutual definitions).

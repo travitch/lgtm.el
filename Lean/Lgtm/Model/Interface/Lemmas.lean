@@ -35,8 +35,8 @@ theorem cancelCommentCreation.apply_eval {td : TypeDecls} {gs : Globals} {state 
           rintro _ rfl; exact .ENone _))
     (.EOk _ _ (.EVarRef _ (by simp [lgtm_env])))
 
-/-- Every call to `cancelCommentCreation` is the one `apply_eval` builds: its argument is a `State`
-struct, and the answer is `ok` of that struct with `commentBeingEdited` cleared. -/
+/-- Inversion: the argument is a struct and the answer is `ok` of it with `commentBeingEdited`
+cleared. -/
 theorem cancelCommentCreation.apply_inv {td : TypeDecls} {gs : Globals} {state v : Value}
     (h : cancelCommentCreation.Apply td gs [state] v) :
     state.HasType td (.struct "State") ∧ ∃ fvs, state = .struct "State" fvs ∧
@@ -577,10 +577,9 @@ theorem completeCommentWithContent.apply_ok_inv {td : TypeDecls} {gs : Globals}
 
 /-! # Support lemmas for `addRemoteComments`
 
-The map work `addRemoteComments` does keys its file states by `ModifiedFileRef`, whose comparison is
-`Value.Equiv` rather than `=`, so keeping a file's state findable across puts needs `Value.Equiv` to
-be symmetric and transitive; those come first.  Then existence lemmas for the forms and helpers its
-body goes through. -/
+File states are keyed by `ModifiedFileRef`, compared by `Value.Equiv` rather than `=`, so finding a
+file's state across puts needs `Value.Equiv` symmetric and transitive; those come first.  Then
+existence lemmas for the forms and helpers the body uses. -/
 
 theorem FieldValues.extract?_cons_self {f : FieldName} {b : Value} {fvs : FieldValues} :
     FieldValues.extract? f ((f, b) :: fvs) = some (b, fvs) := by
@@ -1069,8 +1068,7 @@ theorem KeyValues.put_typed {M M' : KeyValues} {P : Value × Value → Prop} {k 
   · exact hkv
   · exact hM q (KeyValues.mem_of_erase? herase hq)
 
-/-- The step of the fold in `CommentBatch.isWellFormed` has a value from any accumulator `ScanTy`
-holds of, and the value is one `ScanTy` holds of. -/
+/-- The step of the fold in `CommentBatch.isWellFormed` has a value and preserves `ScanTy`. -/
 theorem CommentBatch.isWellFormed.step_exists {td : TypeDecls} {cb : Bindings} {cg : Globals}
     {acc c : Value} (hd : Model.DeclaresTypes td) (hc : c.HasType td (.struct "Comment"))
     (hP : CommentBatch.isWellFormed.ScanTy td acc) :
@@ -1605,8 +1603,7 @@ def ModifiedFileState.Reset (fs : Value) : Prop :=
     fs.field? "baseThreads" = some (threadsValue [] [] []) ∧
     fs.field? "currentThreads" = some (threadsValue [] [] [])
 
-/-- A file state with no selection whose pools are well formed, name only comments `cm` holds and
-record only roots with nodes. -/
+/-- A file state with no selection and well-formed pools covered by `cm`. -/
 def ModifiedFileState.Good (td : TypeDecls) (cm fs : Value) : Prop :=
   fs.field? "selectedComment" = some (.option none) ∧
     ∀ t, fs.field? "baseThreads" = some t ∨ fs.field? "currentThreads" = some t →
@@ -1678,8 +1675,8 @@ theorem ModifiedFileManager.resetCommentState.apply_exists {td : TypeDecls} {gs 
       (.cons "state" (.varRef (by yields_lookup)) .nil)))), hmF, rfl, hkeys, hreset⟩
 
 
-/-- `applyBaseThreads` answers on a typed state when every entry names a file the state tracks and carries a
-batch the checks accept; the files it tracked it still does. -/
+/-- `applyBaseThreads` answers when every entry names a tracked file and carries an accepted batch;
+it keeps the tracked files. -/
 theorem FileThreadsBootstrapState.applyBaseThreads.apply_exists {td : TypeDecls} {gs : Globals}
     (hDeclares : Model.Declares td gs) (P : Value → Prop) :
     ∀ (entries : List Value) (S : KeyValues),
@@ -1786,8 +1783,8 @@ theorem FileThreadsBootstrapState.applyBaseThreads.apply_exists {td : TypeDecls}
       obtain ⟨fs', h⟩ := hkeep k fs hk hl
       exact hkeep' k fs' hk h
 
-/-- `applyCurrentThreads` answers on a typed state when every entry names a file the state tracks and carries a
-batch the checks accept; the files it tracked it still does. -/
+/-- `applyCurrentThreads` answers when every entry names a tracked file and carries an accepted batch;
+it keeps the tracked files. -/
 theorem FileThreadsBootstrapState.applyCurrentThreads.apply_exists {td : TypeDecls} {gs : Globals}
     (hDeclares : Model.Declares td gs) (P : Value → Prop) :
     ∀ (entries : List Value) (S : KeyValues),
@@ -1967,8 +1964,7 @@ def CommentBootstrapState.RefEntry (td : TypeDecls) (q : Value × Value) : Prop 
   q.1.HasType td (.struct "CommentRef") ∧ q.2.HasType td (.struct "Comment") ∧
     q.2.field? "ref" = some q.1
 
-/-- `commentsByRef` answers with a map binding each comment under its own ref, and binding every ref
-of the comments it was given and every key the accumulator bound. -/
+/-- `commentsByRef` binds each comment under its own ref, keeping the accumulator's keys. -/
 theorem CommentBootstrapState.commentsByRef.apply_exists {td : TypeDecls} {gs : Globals}
     (hDeclares : Model.Declares td gs) :
     ∀ (comments : List Value) (acc : KeyValues),
@@ -2076,8 +2072,8 @@ theorem CommentBootstrapState.allComments.apply_exists {td : TypeDecls} {gs : Gl
   · exact hwsM (.list bs) (by simp) bs (.varRef (by yields_lookup)) c (hbsM q hq ds hds c hc)
   · exact hwsM (.list cs) (by simp) cs (.varRef (by yields_lookup)) c (hcsM q hq ds hds c hc)
 
-/-- `toCommentManager` answers with a manager binding each comment under its own ref, every comment
-of the groups bound, and top-level threads assembled from the top-level group. -/
+/-- `toCommentManager` binds every comment of the groups under its own ref, with top-level threads
+assembled from the top-level group. -/
 theorem CommentBootstrapState.toCommentManager.apply_exists {td : TypeDecls} {gs : Globals}
     (hDeclares : Model.Declares td gs) {T : List Value} {B C : KeyValues}
     (hT : CommentBatch.WellFormed td T) (hB : CommentBootstrapState.FileMapTy td B)
@@ -2174,9 +2170,8 @@ theorem addRemoteComments.call_hasType {td : TypeDecls} {gs : Globals} {state o 
   obtain ⟨rfl, rfl, rfl, rfl⟩ := hclo
   exact Eval.hasType hbody (Env.hasType_extend hat henv) (by simpa using hinfer)
 
-/-- The state `addRemoteComments` answers with on a well-formed state is well formed: a manager
-binding each comment under its own ref, top-level threads assembled from a batch, file states over
-the same files with no selection and good pools, and nothing being edited. -/
+/-- The state `addRemoteComments` builds is well formed: comments under their own refs, assembled
+pools, the same files with no selection, and nothing being edited. -/
 theorem addRemoteComments.result_wellFormed {td : TypeDecls} {sfvs ffvs : FieldValues}
     {M kvs kvs' S1 S2 : KeyValues} {tl mf : Value} {T : List Value}
     (hd : Model.DeclaresTypes td)
@@ -2335,8 +2330,8 @@ theorem addRemoteComments.result_wellFormed {td : TypeDecls} {sfvs ffvs : FieldV
     obtain rfl : t = tl := by simpa [Value.field?, List.lookup] using h2.symm
     exact hasm.rootsRegistered
 
-/-- The rest of `addRemoteComments`'s body answers once the call to `getRemoteConversationsFunction` has, and
-a successful answer on a well-formed state is a well-formed state. -/
+/-- After `getRemoteConversationsFunction` answers, the rest of the body answers, and preserves
+well-formedness on success. -/
 theorem addRemoteComments.exists_of_call {td : TypeDecls} {gs : Globals} {state o : Value}
     (hDeclares : Model.Declares td gs) (hWellTyped : Globals.WellTyped td gs)
     (hstate : state.HasType td (.struct "State"))
@@ -2647,8 +2642,7 @@ theorem KeyValues.lookup?_erase_of_not_equiv {td : TypeDecls} {kt : Ty}
       obtain rfl : kvs' = (a, u) :: r := by simpa using her.symm
       cases y <;> simp [KeyValues.lookup?, hy, ih]
 
-/-- A lookup after a put finds the new binding, under a key comparing equal to the one put, or the
-binding the map had. -/
+/-- A lookup after a put finds the new binding at an equal key, else the old binding. -/
 theorem KeyValues.lookup?_put_cases {td : TypeDecls} {kt : Ty} (hK : Value.Comparable td kt)
     {kvs kvs' : KeyValues} {k x v : Value} (hkeys : ∀ p ∈ kvs, p.1.HasType td kt)
     (hk : k.HasType td kt) (hx : x.HasType td kt) (herase : KeyValues.erase? kvs k = some kvs') :
@@ -3052,8 +3046,8 @@ theorem CommentThreads.lookup?_of_node?' {threads ref node : Value} {kvs : KeyVa
   simp only [CommentThreads.node?, Value.lookupField?, hfield] at h
   simpa [Option.join_eq_some_iff] using h
 
-/-- `sortThreadLists` answers on a location's roots when each has an `int` timestamp and a ref the
-pool has a node for; every thread it answers with is one of those nodes. -/
+/-- `sortThreadLists` answers on roots that each have an `int` timestamp and a node, and returns
+nodes of the pool. -/
 theorem CommentThreads.asAlist.sortThreadLists.apply_exists {td : TypeDecls} {gs : Globals}
     {threads manager loc : Value} {roots : List Value}
     (hd : Model.DeclaresTypes td)
@@ -3143,8 +3137,7 @@ def CommentThreads.Groups (td : TypeDecls) (threads : Value) (groups : List Valu
   ∀ g ∈ groups, ∃ loc ts, g = .tuple [loc, .list ts] ∧ loc.HasType td (.ind "ThreadLocation") ∧
     ∀ t ∈ ts, ∃ r, CommentThreads.node? threads r = some t
 
-/-- `asAlist` answers when every root the pool records has a node and every node names a comment the
-manager holds. -/
+/-- `asAlist` answers when the pool's roots are registered and its nodes covered by the manager. -/
 theorem CommentThreads.asAlist.apply_exists {td : TypeDecls} {gs : Globals}
     {threads manager : Value}
     (hDeclares : Model.Declares td gs)
@@ -3384,8 +3377,7 @@ theorem Eval.Yields.existsQ_optionMatch_findIndex {td : TypeDecls} {env : Env}
   · obtain ⟨v, hv, hq⟩ := hs i hi
     exact ⟨v, .optionMatch_some hsome hv, hq⟩
 
-/-- What `nextThread` and `previousThread` answer with: no selection, or one of a thread the pool
-holds, at its root comment and the version asked for. -/
+/-- No selection, or the root comment of a thread of the pool at the version asked for. -/
 def CommentThreads.SelectsThreadIn (threads version v : Value) : Prop :=
   v = .option none ∨ ∃ w t r a, v = .option (some w) ∧ CommentThreads.node? threads r = some t ∧
     t.field? "value" = some a ∧ w.field? "version" = some version ∧
@@ -3459,8 +3451,7 @@ theorem FileVersion.beq?_isSome {td : TypeDecls} {a b : Value}
   rcases FileVersion.eq_of_hasType hd ha with rfl | rfl <;>
     rcases FileVersion.eq_of_hasType hd hb with rfl | rfl <;> exact ⟨_, rfl⟩
 
-/-- The selection `nextThread` and `previousThread` move on from answers: nothing, or a
-`SelectedComment`. -/
+/-- `CommentThreads.thread.current` answers `none` or a `SelectedComment`. -/
 theorem CommentThreads.thread.current_yields {td : TypeDecls} {env : Env}
     {version selection : Value}
     (hfv : td.is.lookup "FileVersion" = some FileVersion)

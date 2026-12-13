@@ -6,11 +6,8 @@ public import Lgtm.Model.Program
 
 /-! # No comment appears twice in a linearized thread
 
-`CommentThreads.WellFormed` makes the pool a forest: `childEdgeWf` rules out cycles, and
-`childrenNodup` with `uniqueParent` rule out a node being reached twice.  So the run `linearize`
-returns for one child of a node shares no comment with its own head or with a sibling's run, and
-the list it returns is duplicate-free; `CommentManager.WellFormed.refMatchesKey` turns that into the
-refs of those comments being duplicate-free.
+`CommentThreads.WellFormed` makes the pool a forest, so `linearize` returns a duplicate-free list;
+`refMatchesKey` makes its refs duplicate-free too.
 
 `Relation.TransGen (CommentThreads.ChildEdge threads) m n` reads "`m` is strictly below `n`". -/
 
@@ -138,12 +135,10 @@ theorem siblings_disjoint (hWF : CommentThreads.WellFormed td threads) {k t x₁
 end CommentThreads.Forest
 
 open CommentThreads.Forest in
-/-- A call to `linearize` on a registered node answers with a duplicate-free list, every comment of
-which is the one the manager has under a ref of the thread.
+/-- `linearize` on a registered node returns a duplicate-free list of comments of the thread.
 
-By induction on `childEdgeWf`.  The head is not in a child's run because a node's own ref is not a
-ref below it (`not_hasRef_parent`), and two children's runs are disjoint because the threads below
-two siblings are (`siblings_disjoint`) and the sort runs over a duplicate-free list of children. -/
+By induction on `childEdgeWf`, using `not_hasRef_parent` for the head and `siblings_disjoint` for
+the children's runs. -/
 theorem CommentThread.linearize_nodup_sound {td : TypeDecls} {gs : Globals}
     {threads manager : Value}
     (hDeclares : Model.Declares td gs)
@@ -219,11 +214,8 @@ theorem CommentThread.linearize_nodup_sound {td : TypeDecls} {gs : Globals}
     · obtain ⟨p, -, node, r, hnode, hmem, hr, hgr⟩ := hflat x hx
       exact ⟨r, .child hchildren hmem hnode hr, hgr⟩
 
-/-- No ref appears twice in a linearized thread: the refs of the comments a call to `linearize` on a
-registered node answers with are duplicate-free.
-
-Two comments of the list with one ref are the comment the manager has under that ref
-(`refMatchesKey`), so a repeated ref would be a repeated comment. -/
+/-- No ref appears twice in a linearized thread; by `refMatchesKey`, a repeated ref would be a
+repeated comment. -/
 theorem CommentThread.linearize_refsNodup {td : TypeDecls} {gs : Globals}
     {threads manager thread rootRef : Value} {comments refs : List Value}
     (hDeclares : Model.Declares td gs)
@@ -253,11 +245,8 @@ theorem CommentThread.linearize_refsNodup {td : TypeDecls} {gs : Globals}
 
 /-! # No thread appears twice in `toThreadsOrdered`
 
-Every stage of `toThreadsOrdered` rearranges the roots `locationRoots` records and nothing else: each
-location's refs become its comments, which `sortThreadLists` sorts and replaces by their nodes, and
-`asAlist` sorts the groups by location.  So the roots of the threads it returns are a permutation of
-`KeyValues.listItems` of that map, which `CommentThreads.WellFormed.rootsNodup` says is
-duplicate-free. -/
+The roots of the threads `toThreadsOrdered` returns are a permutation of `locationRoots`'
+`KeyValues.listItems`, which `rootsNodup` says is duplicate-free. -/
 
 /-- Two lists related pointwise along their zip are related once mapped. -/
 theorem map_eq_map_of_zip {α β γ : Type} {l₁ : List α} {l₂ : List β} {f : α → γ}
@@ -286,15 +275,14 @@ private theorem flatMap_perm_of_zip {α β γ : Type} {l₁ : List α} {l₂ : L
       exact (h (a, b) (by simp)).append
         (ih (by simpa using hlen) (fun p hp => h p (by simp [hp])))
 
-/-- `f` mapped over the list a tuple holds second: what each stage below reads off a
-`(location, list)` pair. -/
+/-- `f` mapped over the list in the second component of a `(location, list)` pair. -/
 private def tupleSecondMap (f : Value → Option Value) : Value → List (Option Value)
   | .tuple tvs => match tvs[1]? with
     | some (Value.list vs) => vs.map f
     | _ => []
   | _ => []
 
-/-- The refs a map's entries hold, read as `Map.toList` hands them over. -/
+/-- The refs a map's entries hold, in `Map.toList` order. -/
 private theorem flatMap_tupleSecondMap_some (kvs : KeyValues) :
     (kvs.map fun p => Value.tuple [p.1, p.2]).flatMap (tupleSecondMap some) =
       (KeyValues.listItems kvs).map some := by
@@ -483,7 +471,7 @@ private theorem CommentThreads.asAlist.valuesPerm {td : TypeDecls} {gs : Globals
     (.of_eq (flatMap_tupleSecondMap_some kvs))
 
 /-- The roots of the threads `toThreadsOrdered` returns are the roots `locationRoots` records,
-reordered: `rootsNodup` and `value_hasType` are read off this. -/
+reordered. -/
 theorem CommentThreads.toThreadsOrdered.valuesPerm {td : TypeDecls} {gs : Globals}
     {threads manager : Value} {ordered : List Value}
     (hDeclares : Model.Declares td gs)
@@ -522,11 +510,8 @@ theorem CommentThreads.toThreadsOrdered.valuesPerm {td : TypeDecls} {gs : Global
   rw [List.map_flatten, ← List.flatMap_def]
   exact hgroups.symm.trans hperm
 
-/-- No thread root appears twice in `toThreadsOrdered`: the `value`s of the threads it returns are
-duplicate-free.
-
-Stated over a list of roots read off the threads, as `CommentThread.linearize_refsNodup` is over
-refs, since a search comparing `thread.value`s is what this is for. -/
+/-- No thread root appears twice in `toThreadsOrdered`.  Stated over `value`s since searches compare
+`thread.value`. -/
 theorem CommentThreads.toThreadsOrdered.rootsNodup {td : TypeDecls} {gs : Globals}
     {threads manager : Value} {ordered roots : List Value}
     (hDeclares : Model.Declares td gs)
@@ -544,8 +529,7 @@ theorem CommentThreads.toThreadsOrdered.rootsNodup {td : TypeDecls} {gs : Global
   exact List.Pairwise.of_map some (fun _ _ h hab => h (congrArg some hab))
     (hall.nodup_iff.mpr ((hThreadsWF.rootsNodup kvs hfield).map some fun _ _ h heq => h (Option.some.inj heq)))
 
-/-- Every thread `toThreadsOrdered` returns has a root, and it is a `CommentRef`: it is one of the
-refs `locationRoots` records, which typing says are `CommentRef`s. -/
+/-- Every thread `toThreadsOrdered` returns has a `CommentRef` root. -/
 theorem CommentThreads.toThreadsOrdered.value_hasType {td : TypeDecls} {gs : Globals}
     {threads manager : Value} {ordered : List Value}
     (hDeclares : Model.Declares td gs)

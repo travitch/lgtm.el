@@ -7,9 +7,8 @@ public import Lgtm.Extract.SExpr
 
 /-! # The standard library in elisp
 
-How each builtin primitive is written in elisp.  `extractExpr`'s one case for `Expression.prim`
-translates the operands and hands their forms here, with the types the scheme's variables stand for
-at this call. -/
+How each builtin is written in elisp.  `extractExpr` translates a `prim`'s operands and passes their
+forms here, with the instantiation of the builtin's scheme. -/
 
 @[expose] public section
 
@@ -37,12 +36,10 @@ partial def cmpFn : Ty → Except String SExpr
 
 /-- How a primitive is written in elisp. -/
 structure ElispImpl where
-  /-- The form for a call, from the instantiation of the scheme's type variables (in order) and the
-  operands' forms. -/
+  /-- The call's form, from the scheme's instantiation (in variable order) and the operands' forms. -/
   emit : ExtractOptions → (inst : List Ty) → List SExpr → Except String SExpr
-  /-- The order the form `emit` makes evaluates its operands in, where that is not left to right.
-  The extractor binds the non-atomic operands first wherever it would reorder them, so `Eval`'s
-  left-to-right order is kept. -/
+  /-- The order `emit`'s form evaluates its operands in, if not left to right.  `sequencedM` uses it
+  to keep `Eval`'s order. -/
   evalOrder : Option (List Nat) := none
 
 def arityError (name : String) (n : Nat) : Except String SExpr :=
@@ -53,12 +50,11 @@ def callOf (name f : String) (n : Nat) : ElispImpl :=
   { emit := fun _ _ forms =>
       if forms.length == n then .ok (.list (.atom f :: forms)) else arityError name n }
 
-/-- An index or a lookup answering an option of `t`: `f`'s own answer where that option is boxed,
-and its `car` where it is not. -/
+/-- Adapt the boxed answer `r` of an index or lookup to an option of `t`: `r` if that is boxed,
+else its `car`. -/
 def boxedResult (t : Ty) (r : SExpr) : SExpr :=
   if t.optionBoxed then r else .list [.atom "car", r]
 
-/-- The elisp of each builtin. -/
 def _root_.Builtin.elisp : Builtin → ElispImpl
   | .listReverse => callOf "List.reverse" "reverse" 1
   | .listLength => callOf "List.length" "length" 1
@@ -68,8 +64,8 @@ def _root_.Builtin.elisp : Builtin → ElispImpl
         | [l, f] => .ok (.list [.atom "mapcar", f, l])
         | _ => arityError "List.map" 2
       evalOrder := some [1, 0] }
-  -- The implementation calls the comparison on every pair before sorting; error mode does too, so
-  -- that a pair reaching `unreachable` signals.
+  -- Error mode calls the comparison on every pair before sorting, as `Eval` does, so a pair
+  -- reaching `unreachable` signals.
   | .listSortBy => { emit := fun opts _ forms => match forms with
       | [l, f] =>
         .ok (.list [.atom (if opts.unreachableAsError then "lgtm--sort-by-checked"

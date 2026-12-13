@@ -5,21 +5,21 @@ public import Lgtm.Lang.Prim.Scheme
 
 /-! # Primitives
 
-What a primitive *does*.  Its implementation is an ordinary Lean function from the operands' values
-to a `Prog`: a finite tree whose nodes are the calls it makes to function values it was handed, each
-continued by what to do with the answer.  A primitive never evaluates an expression itself, so `Eval`
-can stay one inductive: its rule for `Expression.prim` guesses a trace of calls, checks each one
-against the body of the closure called, and asks the trace to replay the tree (`Prog.Replays`) — a
-relation that mentions no `Eval` at all.
+A primitive's implementation maps operand values to a `Prog`: a tree of calls to function values it
+was handed, each continued by what to do with the answer.  Since it never evaluates an expression,
+`Eval`'s `prim` rule can guess a trace of calls, check each against the callee's body, and require
+the trace to replay the tree (`Prog.Replays`), keeping `Eval` a single inductive.
 
-`PrimSpec.safe` is what makes a primitive's type honest: run on operands of the parameter types, the
-tree never gets stuck, only calls functions at their own types, and what it returns is of the result
-type.  A hashmap's key comparison is total by `Value.beq?_isSome_of_comparable` and `sortOn`'s key
-comparison by `Value.cmp?_isSome_of_orderable`.  `Eval.hasType` spends it once for every
-primitive. -/
+## Spec contract [tag:prim_spec_contract]
 
-/-- A primitive's computation: an answer, a dead end (an operand of the wrong shape), or a call of a
-function value with arguments, continued by what is done with its answer. -/
+A `PrimSpec` provides `impl`, plus:
+* `safe`: on operands of the parameter types, `impl` never gets stuck, calls functions only at their
+  types, and returns the result type.  `Eval.hasType` uses it for every primitive.
+* `shape`: the result's shape is the one the result type's head determines (used by
+  `Expression.shape`). -/
+
+/-- A primitive's computation: an answer, a dead end (e.g. an operand of the wrong shape), or a call
+with a continuation. -/
 public inductive Prog (α : Type) where
   | ret : α → Prog α
   | stuck : Prog α
@@ -72,7 +72,6 @@ public instance : LawfulMonad Prog :=
     (fun _ _ => rfl)
     (fun x f g => bind_assoc x f g)
 
-/-- Call `f` with `xs`, answering with what it returned. -/
 @[expose] public def callFn (f : Value) (xs : List Value) : Prog Value := .call f xs .ret
 
 /-- Call `f` with `xs`, which must answer with a `bool`. -/
@@ -89,8 +88,7 @@ public instance : LawfulMonad Prog :=
 
 end Prog
 
-/-- One call a primitive made: the closure called, taken apart, the arguments, and what it
-answered. -/
+/-- One call a primitive made: the closure's parts, the arguments, and the result. -/
 public structure CallRec where
   cb : Bindings
   cg : Globals
@@ -99,11 +97,10 @@ public structure CallRec where
   args : List Value
   res : Value
 
-/-- The closure a call record called. -/
 @[expose] public def CallRec.fn (c : CallRec) : Value := .closure c.cb c.cg c.ps c.body
 
-/-- `Replays p tr a`: answering `p`'s calls with the records of `tr`, in order, ends at `ret a`.
-Each call must be of a closure, the one the record took apart, with the record's arguments. -/
+/-- Answering `p`'s calls with `tr`'s records, in order, ends at `ret a`.  Each call must match its
+record's closure and arguments. -/
 public inductive Prog.Replays {α : Type} : Prog α → List CallRec → α → Prop where
   | ret (a : α) : Replays (.ret a) [] a
   | call {k : Value → Prog α} {tr : List CallRec} {a : α} (cb : Bindings) (cg : Globals)
@@ -111,8 +108,8 @@ public inductive Prog.Replays {α : Type} : Prog α → List CallRec → α → 
     Replays (k res) tr a →
       Replays (.call (.closure cb cg ps body) args k) (⟨cb, cg, ps, body, args, res⟩ :: tr) a
 
-/-- `Reaches p tr q`: answering `p`'s calls with the records of `tr` gets to `q`, which is where a
-primitive that goes wrong goes wrong. -/
+/-- Answering `p`'s calls with `tr`'s records gets to `q`.  Used to say where a primitive goes
+wrong. -/
 public inductive Prog.Reaches {α : Type} : Prog α → List CallRec → Prog α → Prop where
   | refl (p : Prog α) : Reaches p [] p
   | call {k : Value → Prog α} {tr : List CallRec} {q : Prog α} (cb : Bindings) (cg : Globals)
@@ -120,12 +117,11 @@ public inductive Prog.Reaches {α : Type} : Prog α → List CallRec → Prog α
     Reaches (k res) tr q →
       Reaches (.call (.closure cb cg ps body) args k) (⟨cb, cg, ps, body, args, res⟩ :: tr) q
 
-/-- Values of the types `ts`, position by position. -/
 @[expose] public def Value.ListHasType (td : TypeDecls) (vs : List Value) (ts : List Ty) : Prop :=
   vs.length = ts.length ∧ ∀ p ∈ vs.zip ts, Value.HasType td p.1 p.2
 
-/-- `Safe td P p`: `p` never gets stuck, calls only functions at their types with arguments of those
-types, and answers with something `P` holds of — whatever well-typed answers its calls get. -/
+/-- `p` never gets stuck, calls functions only with well-typed arguments, and answers with something
+satisfying `P`, assuming its calls answer at their types. -/
 @[expose] public def Prog.Safe {α : Type} (td : TypeDecls) (P : α → Prop) : Prog α → Prop
   | .ret a => P a
   | .stuck => False
@@ -161,8 +157,7 @@ public theorem Safe.mapM {α β : Type} {td : TypeDecls} {P : β → Prop} {g : 
     · exact hy
     · exact hys z hz
 
-/-- What a replay ends at is what a safe program answers with, given that each call answered at the
-result type of the closure called. -/
+/-- A replay of a safe program, with well-typed call answers, ends at a value satisfying `P`. -/
 public theorem Replays.safe {α : Type} {td : TypeDecls} {P : α → Prop} {p : Prog α}
     {tr : List CallRec} {a : α} (h : p.Replays tr a) (hp : p.Safe td P)
     (hcalls : ∀ c ∈ tr, ∀ ps r, c.fn.HasType td (.fn ps r) → c.res.HasType td r) : P a := by
@@ -173,7 +168,7 @@ public theorem Replays.safe {α : Type} {td : TypeDecls} {P : α → Prop} {p : 
     exact ih (hk _ (hcalls ⟨cb, cg, ps, body, args, res⟩ (by simp) ps' r hf))
       fun c' hc' => hcalls c' (by simp [hc'])
 
-/-- And wherever a run along such calls gets to is still safe, so in particular not a dead end. -/
+/-- Any point reached along well-typed call answers is still safe, hence not `.stuck`. -/
 public theorem Reaches.safe {α : Type} {td : TypeDecls} {P : α → Prop} {p q : Prog α}
     {tr : List CallRec} (h : p.Reaches tr q) (hp : p.Safe td P)
     (hcalls : ∀ c ∈ tr, ∀ ps r, c.fn.HasType td (.fn ps r) → c.res.HasType td r) : q.Safe td P := by
@@ -184,11 +179,11 @@ public theorem Reaches.safe {α : Type} {td : TypeDecls} {P : α → Prop} {p q 
     exact ih (hk _ (hcalls ⟨cb, cg, ps, body, args, res⟩ (by simp) ps' r hf))
       fun c' hc' => hcalls c' (by simp [hc'])
 
-/-- Two calls of one closure with the same arguments answered the same. -/
+/-- Calls with the same closure and arguments have the same result. -/
 @[expose] public def CallsAgree (tr tr' : List CallRec) : Prop :=
   ∀ c ∈ tr, ∀ c' ∈ tr', c.fn = c'.fn → c.args = c'.args → c.res = c'.res
 
-/-- A replay is determined by the answers, so two replays whose calls agree are one. -/
+/-- Replays whose calls agree are equal. -/
 public theorem Replays.unique {α : Type} {p : Prog α} {tr tr' : List CallRec} {a a' : α}
     (h : p.Replays tr a) (h' : p.Replays tr' a') (hagree : CallsAgree tr tr') :
     a = a' ∧ tr = tr' := by
@@ -203,8 +198,8 @@ public theorem Replays.unique {α : Type} {p : Prog α} {tr tr' : List CallRec} 
       obtain ⟨rfl, rfl⟩ := ih h'' fun c hc c' hc' => hagree c (by simp [hc]) c' (by simp [hc'])
       exact ⟨rfl, rfl⟩
 
-/-- A run that reaches `q` along calls agreeing with a replay's is on that replay's path: the replay
-carries on from `q`, with calls it already had. -/
+/-- A run reaching `q` along calls agreeing with a replay's lies on that replay: the replay continues
+from `q` using a subset of its calls. -/
 public theorem Reaches.replays {α : Type} {p q : Prog α} {tr tr' : List CallRec} {a : α}
     (h : p.Reaches tr q) (h' : p.Replays tr' a) (hagree : CallsAgree tr tr') :
     ∃ tr'', q.Replays tr'' a ∧ ∀ c ∈ tr'', c ∈ tr' := by
@@ -238,7 +233,7 @@ public theorem Replays.of_bind {α β : Type} {p : Prog α} {f : α → Prog β}
       obtain ⟨t₁, t₂, a, rfl, h₁, h₂⟩ := ih res h'
       exact ⟨_ :: t₁, t₂, a, rfl, .call cb cg ps body xs res h₁, h₂⟩
 
-/-- A replay of `List.mapM g`, one element at a time: the calls of each element's run, in order. -/
+/-- A replay of `List.mapM g`, element by element. -/
 public inductive ReplaysEach {α β : Type} (g : α → Prog β) :
     List α → List CallRec → List β → Prop where
   | nil : ReplaysEach g [] [] []
@@ -304,7 +299,6 @@ end Prog
   | nil => simp [Value.ListHasType]
   | cons v vs => simp [Value.ListHasType]; grind
 
-/-- Values of a context's types, position by position, fit it. -/
 public theorem ArgsHaveType.of_listHasType {td : TypeDecls} :
     ∀ {ps : Context} {xs : List Value}, Value.ListHasType td xs (ps.map Prod.snd) →
       ArgsHaveType td ps xs
@@ -315,7 +309,6 @@ public theorem ArgsHaveType.of_listHasType {td : TypeDecls} :
     obtain ⟨_, _, rfl, hv, h'⟩ := Value.listHasType_cons.mp h
     exact .cons x hv (ArgsHaveType.of_listHasType h')
 
-/-- A value of a function type is a closure. -/
 public theorem Value.eq_closure_of_hasType {td : TypeDecls} {v : Value} {ps : List Ty} {r : Ty}
     (h : v.HasType td (.fn ps r)) : ∃ cb cg ps' body, v = .closure cb cg ps' body := by
   cases h
@@ -323,16 +316,15 @@ public theorem Value.eq_closure_of_hasType {td : TypeDecls} {v : Value} {ps : Li
 
 /-! ## Sorting by a table of answers
 
-What a sort by a comparison makes of the answers it collected: the comparison was asked about every
-pair of *positions*, so the order is read off positions, which needs no equality on values.  When the
-answers are a function of the values at those positions — which they are, `Eval` being deterministic
-— this is `Value.sortWith` of that function (`Value.sortWithTable_eq`). -/
+A comparison sort collects answers for every pair of *positions* and sorts by those, needing no
+equality on values.  Since `Eval` is deterministic, this equals `Value.sortWith`
+(`Value.sortWithTable_eq`). -/
 
-/-- The answer at row `i`, column `j`, `false` where there is none. -/
+/-- The answer at row `i`, column `j`, or `false`. -/
 @[expose] public def Value.tableAt (rows : List (List Bool)) (i j : Nat) : Bool :=
   ((rows[i]?).bind (·[j]?)).getD false
 
-/-- `vs` in the order the answers at their positions put them in, stably. -/
+/-- Stable sort of `vs` by the table at their positions. -/
 @[expose] public def Value.sortWithTable (rows : List (List Bool)) (vs : List Value) :
     List Value :=
   (vs.zipIdx.mergeSort fun p q => Value.tableAt rows p.2 q.2).map Prod.fst
@@ -360,7 +352,7 @@ public theorem Value.mem_sortWithTable {rows : List (List Bool)} {vs : List Valu
 
 /-! ## Specs -/
 
-/-- The shape every value of type `p` has, where `p` settles one. -/
+/-- The shape of values of type `p`, if `p`'s head determines one. -/
 @[expose] public def PTy.shape? : PTy → Option Value.Shape
   | .var _ => none
   | .bool => some .bool
@@ -376,15 +368,13 @@ public theorem Value.mem_sortWithTable {rows : List (List Bool)} {vs : List Valu
   | .struct _ => some .struct
   | .ind _ => some .ind
 
-/-- A primitive: its signature, its implementation, and the proof that the implementation keeps the
-promise its scheme makes. -/
+/-- A primitive's signature, implementation and proofs.  See [ref:prim_spec_contract]. -/
 public structure PrimSpec extends PrimSig where
   impl : List Value → Prog Value
   safe : ∀ (td : TypeDecls) (σ : TySubst) (vs : List Value), scheme.Holds td σ →
     Value.ListHasType td vs (scheme.params.map (·.subst σ)) →
       (impl vs).Safe td (fun v => v.HasType td (scheme.result.subst σ))
-  /-- What it answers with has the shape the head of its result type gives, whatever the operands:
-  what `Expression.shape` reads off a `prim` without a type to hand. -/
+  /-- Lets `Expression.shape` read a `prim`'s shape without a type. -/
   shape : ∀ (vs : List Value) (tr : List CallRec) (v : Value) (s : Value.Shape),
     (impl vs).Replays tr v → scheme.result.shape? = some s → v.shape = s
 
@@ -398,37 +388,33 @@ namespace Builtin
   | [.list vs] => .ret (.int (vs.length : Int))
   | _ => .stuck
 
-/-- One call per element, in order.  The function is checked to be a closure up front, so a mapping
-over an empty list with something else is stuck all the same. -/
+/-- The function must be a closure even when the list is empty. -/
 @[expose] public def mapImpl : List Value → Prog Value
   | [.list vs, f@(.closure ..)] => do
     let ws ← vs.mapM fun v => Prog.callFn f [v]
     return .list ws
   | _ => .stuck
 
-/-- The comparison is called on every ordered pair of elements, row by row, before anything is
-sorted, so a comparison that goes wrong on any pair leaves the sort stuck. -/
+/-- Calls the comparison on every ordered pair up front, so failure on any pair is a failure. -/
 @[expose] public def sortByImpl : List Value → Prog Value
   | [.list vs, f@(.closure ..)] => do
     let rows ← vs.mapM fun a => vs.mapM fun b => Prog.callBool f [a, b]
     return .list (Value.sortWithTable rows vs)
   | _ => .stuck
 
-/-- The predicate is called once per element, in order, and the elements it accepted come back. -/
 @[expose] public def filterImpl : List Value → Prog Value
   | [.list vs, f@(.closure ..)] => do
     let bs ← vs.mapM fun v => Prog.callBool f [v]
     return .list (((vs.zip bs).filter (·.2)).map (·.1))
   | _ => .stuck
 
-/-- One call per element, in order, each of which must answer with a list. -/
 @[expose] public def flatMapImpl : List Value → Prog Value
   | [.list vs, f@(.closure ..)] => do
     let vss ← vs.mapM fun v => Prog.callList f [v]
     return .list vss.flatten
   | _ => .stuck
 
-/-- The position of the first element `f` accepts, calling it on no element after that one. -/
+/-- Index of the first element `f` accepts; stops calling `f` there. -/
 @[expose] public def findIdx (f : Value) : List Value → Prog (Option Nat)
   | [] => .ret none
   | v :: vs => .call f [v] fun
@@ -442,8 +428,7 @@ sorted, so a comparison that goes wrong on any pair leaves the sort stuck. -/
     return .option (r.map fun i => .int (i : Int))
   | _ => .stuck
 
-/-- The key of every element first, in order; then the sort, which is stuck where two keys have no
-comparison. -/
+/-- Computes all keys first; stuck if any two keys are incomparable. -/
 @[expose] public def sortOnImpl : List Value → Prog Value
   | [.list vs, f@(.closure ..)] => do
     let ks ← vs.mapM fun v => Prog.callFn f [v]
@@ -452,7 +437,6 @@ comparison. -/
     else .stuck
   | _ => .stuck
 
-/-- A left fold from `a`: the step called on the accumulator and each element in order. -/
 @[expose] public def foldlProg (f : Value) : Value → List Value → Prog Value
   | a, [] => .ret a
   | a, v :: vs => .call f [a, v] fun a' => foldlProg f a' vs
@@ -481,7 +465,7 @@ comparison. -/
   | [] => .ret (.hashmap [])
   | _ => .stuck
 
-/-- Stuck where a key of the map cannot be compared with the new one. -/
+/-- Stuck if an existing key is incomparable with the new one. -/
 @[expose] public def hashmapPutImpl : List Value → Prog Value
   | [.hashmap kvs, k, v] =>
     match KeyValues.erase? kvs k with
@@ -489,7 +473,7 @@ comparison. -/
     | none => .stuck
   | _ => .stuck
 
-/-- Stuck where a key of the map cannot be compared with the one looked up. -/
+/-- Stuck if an existing key is incomparable with the one looked up. -/
 @[expose] public def hashmapGetImpl : List Value → Prog Value
   | [.hashmap kvs, k] =>
     match KeyValues.lookup? kvs k with
@@ -497,7 +481,7 @@ comparison. -/
     | none => .stuck
   | _ => .stuck
 
-/-- One call per binding, in order, with the key and the value; the keys are kept. -/
+/-- Calls `f` with each key and value; keys are kept. -/
 @[expose] public def hashmapMapImpl : List Value → Prog Value
   | [.hashmap kvs, f@(.closure ..)] => do
     let ws ← kvs.mapM fun p => Prog.callFn f [p.1, p.2]
@@ -585,8 +569,6 @@ public theorem sortByImpl_safe (td : TypeDecls) (σ : TySubst) (vs : List Value)
     Value.ListHasType td vs ((Builtin.sig b).scheme.params.map (·.subst σ)) →
       (impl vs).Safe td (fun v => v.HasType td ((Builtin.sig b).scheme.result.subst σ))
 
-/-- A call of a closure typed `.fn ps r` with arguments of the types `ps`, whose answer `k` makes
-safe whatever it is. -/
 private theorem safe_call {α : Type} {td : TypeDecls} {P : α → Prop} {f : Value} {xs : List Value}
     {ps : List Ty} {r : Ty} {k : Value → Prog α} (hf : f.HasType td (.fn ps r))
     (hxs : Value.ListHasType td xs ps) (hk : ∀ w, w.HasType td r → (k w).Safe td P) :
@@ -850,9 +832,8 @@ end Builtin
 
 /-! ## Replaying the builtins
 
-What a replay of each builtin's implementation comes to: the operands it took apart, the calls it
-made, and what it answered.  These are what the builtin-specific lemmas about `Eval`
-(Lang/Eval/Builtins.lean) are read through. -/
+Characterizations of each builtin's replays (operands, calls, result), used by
+Lang/Eval/Builtins.lean. -/
 
 namespace Prog
 
@@ -862,7 +843,7 @@ public theorem ReplaysEach.length_eq {α β : Type} {g : α → Prog β} {l : Li
   | nil => rfl
   | cons _ _ ih => simp [ih]
 
-/-- The run of the element at a position, with calls drawn from the whole trace. -/
+/-- The run of the element at index `i`, with calls drawn from the whole trace. -/
 public theorem ReplaysEach.getElem? {α β : Type} {g : α → Prog β} {l : List α}
     {tr : List CallRec} {ys : List β} (h : ReplaysEach g l tr ys) :
     ∀ {i : Nat} {x : α}, l[i]? = some x →
@@ -887,7 +868,6 @@ public theorem ReplaysEach.of_forall {α β : Type} {g : α → Prog β} {T : α
   | x :: l, h => by
     simpa using ReplaysEach.cons (h x (by simp)) (ReplaysEach.of_forall fun y hy => h y (by simp [hy]))
 
-/-- A mapping's calls, one per element and in order. -/
 public theorem replaysEach_callFn {cb : Bindings} {cg : Globals} {ps : Context} {body : Expression} :
     ∀ {xs : List Value} {tr : List CallRec} {ys : List Value},
       ReplaysEach (fun x => callFn (.closure cb cg ps body) [x]) xs tr ys ↔
@@ -938,8 +918,8 @@ public theorem replays_call_iff {α : Type} {g : Value} {xs : List Value} {k : V
   · rintro ⟨⟨cb, cg, ps, body, args, res⟩, tr', rfl, rfl, rfl, h⟩
     exact .call _ _ _ _ _ _ h
 
-/-- One call per element with the arguments `A` gives it, whose answer `k` reads as `emb` of what
-it hands back: the calls of a mapping-shaped run, in order. -/
+/-- Generic mapping-shaped run: one call per element with arguments `A x`, whose result `k` decodes
+via `emb`. -/
 public theorem replaysEach_call {α β : Type} {cb : Bindings} {cg : Globals} {ps : Context}
     {body : Expression} {A : α → List Value} {k : Value → Prog β} {emb : β → Value}
     (hk : ∀ w tr b, (k w).Replays tr b ↔ tr = [] ∧ w = emb b) :
@@ -984,7 +964,6 @@ public theorem replaysEach_callList {cb : Bindings} {cg : Globals} {ps : Context
   replaysEach_call (A := fun x => [x]) (emb := Value.list) fun w tr b => by
     cases w <;> simp [eq_comm]
 
-/-- A mapping over bindings: one call per binding, with the key and the value. -/
 public theorem replaysEach_callFn₂ {cb : Bindings} {cg : Globals} {ps : Context}
     {body : Expression} {kvs : List (Value × Value)} {tr : List CallRec} {ws : List Value} :
     ReplaysEach (fun (p : Value × Value) => callFn (.closure cb cg ps body) [p.1, p.2]) kvs tr ws ↔
@@ -1041,8 +1020,7 @@ public theorem replays_mapImpl {ws : List Value} {tr : List CallRec} {v : Value}
     simpa using Prog.Replays.bind (f := fun ws => Prog.ret (Value.list ws))
       (Prog.replays_mapM.mpr (Prog.replaysEach_callFn.mpr ⟨hlen, rfl⟩)) (.ret _)
 
-/-- A sort by a comparison that answered: the list, the closure, and for every pair of positions a
-call it made there, whose answer is what the table holds. -/
+/-- Every table entry is the result of a call in the trace on the elements at those positions. -/
 public theorem replays_sortByImpl {ws : List Value} {tr : List CallRec} {v : Value}
     (h : (sortByImpl ws).Replays tr v) :
     ∃ vs cb cg ps body rows, ws = [.list vs, .closure cb cg ps body] ∧
@@ -1093,7 +1071,7 @@ public theorem replays_sortByImpl_of {vs : List Value} {cb : Bindings} {cg : Glo
     hrows (.ret _)
   simpa [heq] using this
 
-/-! The builtins that make no call: a replay is the operands of the right shapes and the answer. -/
+/-! Builtins that make no call. -/
 
 public theorem replays_listIndexImpl {ws : List Value} {tr : List CallRec} {v : Value} :
     (listIndexImpl ws).Replays tr v ↔
@@ -1244,8 +1222,7 @@ public theorem replays_hashmapGetImpl {ws : List Value} {tr : List CallRec} {v :
     simp only [hashmapGetImpl, hl]
     exact .ret _
 
-/-! The builtins that call a function they are handed: a replay is the operands, the calls in the
-order they were made, and the answer. -/
+/-! Builtins that call a function operand. -/
 
 public theorem replays_filterImpl {ws : List Value} {tr : List CallRec} {v : Value} :
     (filterImpl ws).Replays tr v ↔
@@ -1345,8 +1322,7 @@ public theorem replays_hashmapMapImpl {ws : List Value} {tr : List CallRec} {v :
       (f := fun ws' => Prog.ret (Value.hashmap ((kvs.zip ws').map fun q => (q.1.1, q.2))))
       (Prog.replays_mapM.mpr (Prog.replaysEach_callFn₂.mpr ⟨hlen, rfl⟩)) (.ret _)
 
-/-- A fold's calls are its steps: the accumulator so far and the element, answered by the next
-accumulator. -/
+/-- Each call takes the accumulator and an element and returns the next accumulator. -/
 public theorem replays_foldlProg {cb : Bindings} {cg : Globals} {ps : Context} {body : Expression} :
     ∀ {a : Value} {vs : List Value} {tr : List CallRec} {v : Value},
       (foldlProg (.closure cb cg ps body) a vs).Replays tr v ↔
@@ -1398,8 +1374,8 @@ public theorem replays_foldlImpl {ws : List Value} {tr : List CallRec} {v : Valu
   · rintro ⟨vs, a, accs, cb, cg, ps, body, rfl, hlen, rfl, rfl⟩
     exact replays_foldlProg.mpr ⟨accs, hlen, rfl, rfl⟩
 
-/-- A search's calls: every element before the first it accepted turned down, and that one accepted;
-or, where it accepted none, every element turned down. -/
+/-- Either all elements before the found one returned `false` and it returned `true`, or all
+returned `false`. -/
 public theorem replays_findIdx {cb : Bindings} {cg : Globals} {ps : Context} {body : Expression} :
     ∀ {vs : List Value} {tr : List CallRec} {r : Option Nat},
       (findIdx (.closure cb cg ps body) vs).Replays tr r →
@@ -1485,8 +1461,7 @@ public theorem replays_findIndexImpl {ws : List Value} {tr : List CallRec} {v : 
 
 end Builtin
 
-/-- A table whose answers depend only on the values at the two positions is a comparison of those
-values. -/
+/-- A table depending only on the values at its positions comes from a comparison function. -/
 public theorem Value.exists_cmp_of_table {vs : List Value} {T : Nat → Nat → Bool}
     (h : ∀ i j i' j' (hi : i < vs.length) (hj : j < vs.length) (hi' : i' < vs.length)
       (hj' : j' < vs.length), vs[i] = vs[i'] → vs[j] = vs[j'] → T i j = T i' j') :
@@ -1507,7 +1482,7 @@ public theorem Value.exists_cmp_of_table {vs : List Value} {T : Nat → Nat → 
 
 namespace Builtin
 
-/-- The spec of each builtin. -/
+/-- See [ref:prim_spec_contract]. -/
 @[expose] public def spec : Builtin → PrimSpec
   | .listReverse => {
       Builtin.sig .listReverse with
@@ -1667,7 +1642,7 @@ namespace Builtin
 
 end Builtin
 
-/-- The spec a primitive resolves to: a builtin's own, and nothing for an extern yet. -/
+/-- Externs have no spec yet. -/
 @[expose] public def PrimRef.spec? : PrimRef → Option PrimSpec
   | .builtin b => some b.spec
   | .extern _ => none
@@ -1678,6 +1653,5 @@ public theorem PrimRef.sig?_of_spec? {r : PrimRef} {s : PrimSpec} (h : r.spec? =
   subst h
   simp
 
-/-- A primitive with a spec has a signature, and with no signature it has no spec. -/
 public theorem PrimRef.spec?_eq_none {r : PrimRef} (h : r.sig? = none) : r.spec? = none := by
   cases r <;> simp_all [PrimRef.spec?, PrimRef.sig?]

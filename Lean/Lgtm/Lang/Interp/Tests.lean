@@ -62,7 +62,7 @@ def intsV (is : List Int) : Value := .list (is.map .int)
 #guard (run (.let_ "x" (int 4) (.plus (.varRef "x") (.varRef "x")))).is (.int 8)
 #guard (run (.app (.lam [("x", .int), ("y", .int)] (.minus (.varRef "x") (.varRef "y")))
   [int 7, int 2])).is (.int 5)
--- Ill-typed arguments are stuck, as `ArgsHaveType` makes them.
+-- Ill-typed arguments are stuck (as in `ArgsHaveType`).
 #guard (run (.app (.lam [("x", .int)] (.varRef "x")) [.stringLit "no"])).isStuck
 #guard (run (.app (.lam [("x", .int)] (.varRef "x")) [int 1, int 2])).isStuck
 -- A closure argument is checked against the parameter's function type.
@@ -73,7 +73,7 @@ def intsV (is : List Int) : Value := .list (is.map .int)
 
 /-! ## Opaque values -/
 
--- An opaque value is passed through untouched, but cannot be compared, even with itself.
+-- Opaque values pass through but cannot be compared, even with themselves.
 def opaqueEnv : Env := ⟨[("o", .opaque 7)], []⟩
 
 #guard (run (.app (.lam [("x", .opaque)] (.tupleNew [.varRef "x", int 1])) [.varRef "o"])
@@ -135,7 +135,7 @@ def opaqueEnv : Env := ⟨[("o", .opaque 7)], []⟩
 #guard (run (.prim (.builtin .listFindIndex) []
     [ints [5, 6, 7], .lam [("n", .int)] (.equals (.varRef "n") (int 0))])).is
   (.option none)
--- The search stops at the first match: the stuck call on `"x"` is never made.
+-- Short circuit: the stuck call on `"x"` is never made.
 #guard (run (.prim (.builtin .listFindIndex) []
     [.lcons (int 6) (.lcons (.stringLit "x") (.lnil .int)),
      .lam [("n", .int)] (.equals (.varRef "n") (int 6))])).is (.option (some (.int 0)))
@@ -144,14 +144,14 @@ def opaqueEnv : Env := ⟨[("o", .opaque 7)], []⟩
   (intsV [3, 2, 1])
 #guard (run (.prim (.builtin .listSortBy) []
     [ints [3, 1, 2], .lam [("a", .int), ("b", .int)] (.le (.varRef "a") (.varRef "b"))])).is (intsV [1, 2, 3])
--- The comparison is asked about every pair, so one it cannot answer is stuck.
+-- Stuck: a comparison that does not return a `bool` for some pair.
 #guard (run (.prim (.builtin .listSortBy) []
     [ints [3, 1, 2],
      .lam [("a", .int), ("b", .int)] (.ite (.equals (.varRef "a") (int 2)) (int 0) (.boolLit true))])).isStuck
--- And a projection whose keys cannot be compared.
+-- Stuck: keys that cannot be compared.
 #guard (run (.prim (.builtin .listSortOn) []
     [ints [1, 2], .lam [("n", .int)] (.lam [] (.varRef "n"))])).isStuck
--- A fold runs from the left, the accumulator first.
+-- Left fold, accumulator first: the result's digits record the order.
 #guard (run (.prim (.builtin .listFoldl) []
     [(ints [1, 2, 3]), (int 0), (.lam [("acc", .int), ("x", .int)]
     (.plus (.plus (.plus (.plus (.plus (.plus (.plus (.plus (.plus (.plus
@@ -161,7 +161,7 @@ def opaqueEnv : Env := ⟨[("o", .opaque 7)], []⟩
 #guard (run (.prim (.builtin .listFoldl) []
     [.lnil .int, .stringLit "init", .lam [("a", .string), ("x", .int)] (.varRef "a")])).is
   (.string "init")
--- A step whose arguments do not fit is stuck.
+-- Stuck: the step function's parameters do not fit.
 #guard (run (.prim (.builtin .listFoldl) []
     [ints [1], .stringLit "s", .lam [("a", .int), ("x", .int)] (.varRef "a")])).isStuck
 
@@ -194,7 +194,7 @@ def m12 : Expression :=
 /-! ## Unreachable and fuel -/
 
 #guard (run (.plus (int 1) (.unreachable .int "never"))).unreachableWhy == some "never"
--- The first non-value in evaluation order wins.
+-- The first failure in evaluation order wins.
 #guard (run (.plus (.unreachable .int "first") (.unreachable .int "second"))).unreachableWhy ==
   some "first"
 #guard (run (.plus (.boolLit true) (.unreachable .int "second"))).isStuck
@@ -265,7 +265,7 @@ def state (editing : Option Value) : Value :=
         [("state", .hashmap []), ("modifiedFiles", .list [])])]
 
 #guard (state (some (comment "c1" ""))).hasTypeB td (.struct "State")
--- A field of the wrong type is caught.
+-- A field of the wrong type.
 #guard !(strct "CommentRef" [("id", .int 1)]).hasTypeB td (.struct "CommentRef")
 
 def call (name : String) (args : List Value) : Outcome :=
@@ -306,13 +306,13 @@ def completed : Outcome :=
 #guard (call "completeCommentWithContent" [state (some (comment "c1" "")), str ""]).is
   (.except (.error (str "Comments cannot be empty")))
 
-/-- The thread table and comment manager of the state `completed` produced. -/
+/-- The comment manager of the state `completed` produced. -/
 def completedManager : Option Value :=
   match completed with
   | .value (.except (.ok (.tuple [s, _]))) => fields s ["commentManager"]
   | _ => none
 
--- `asAlist` sorts with both `sortOn` and `sortBy`; one top-level thread holding `c1`.
+-- Exercises `sortOn` and `sortBy` inside `asAlist`; expect one top-level thread holding `c1`.
 def asAlistOfCompleted : Outcome :=
   match completedManager, completedManager.bind (fields · ["topLevelThreads"]) with
   | some m, some threads => call "CommentThreads.asAlist" [threads, m]
@@ -322,7 +322,7 @@ def asAlistOfCompleted : Outcome :=
   (.list [.tuple [.ind "ThreadLocation" "TopLevel" [],
     .list [strct "CommentThread" [("value", commentRef "c1"), ("children", .list [])]]]])
 
--- A root the comment manager does not hold reaches an `unreachable`.
+-- A root missing from the comment manager reaches an `unreachable`.
 #guard (call "CommentThreads.asAlist"
     [strct "CommentThreads"
       [("commentTreeNodes", .hashmap []), ("serverCommentIds", .hashmap []),

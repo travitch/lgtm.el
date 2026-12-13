@@ -7,7 +7,7 @@ import Lgtm.Extract.ModelGuarantees
 
 def usage : String := "usage: lake exe extract [--unreachable-as-error] [OUT]"
 
-/-- Where the prelude's source lives, relative to the package root. -/
+/-- Relative to the package root. -/
 def preludeSource : System.FilePath := "Lgtm" / "Extract" / "prelude.el"
 
 def main (args : List String) : IO UInt32 := do
@@ -15,7 +15,7 @@ def main (args : List String) : IO UInt32 := do
   if flags.any (· != "--unreachable-as-error") || rest.length > 1 then
     IO.eprintln usage
     return 2
-  -- Lake does not track `include_str`, so an edited prelude may not have been rebuilt in.
+  -- [ref:prelude_stale_include_str]
   if ← preludeSource.pathExists then
     if (← IO.FS.readFile preludeSource) != Extract.prelude then
       IO.eprintln s!"the embedded prelude is older than {preludeSource}; remove \
