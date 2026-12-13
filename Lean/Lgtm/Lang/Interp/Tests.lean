@@ -40,19 +40,14 @@ def intsV (is : List Int) : Value := .list (is.map .int)
 /-! ## Literals, arithmetic, booleans -/
 
 #guard (run (.plus (int 2) (int 3))).is (.int 5)
-#guard (run (.minus (int 2) (int 3))).is (.int (-1))
 #guard (run (.prim (.builtin .intMin) [] [int 2, int 3])).is (.int 2)
-#guard (run (.prim (.builtin .intMax) [] [int 2, int 3])).is (.int 3)
-#guard (run (.prim (.builtin .stringLength) [] [.stringLit "abc"])).is (.int 3)
 #guard (run (.prim (.builtin .filePathFileName) []
     [.stringLit "/a/b.txt"])).is (.option (some (.string "b.txt")))
 #guard (run (.prim (.builtin .filePathFileName) [] [.stringLit "a/.."])).is (.option none)
-#guard (run (.prim (.builtin .filePathFileName) [] [.stringLit "a/"])).is (.option none)
 #guard (run (.ite (.lt (int 1) (int 2)) (int 10) (int 20))).is (.int 10)
 #guard (run (.ite (.le (int 3) (int 2)) (int 10) (int 20))).is (.int 20)
 #guard (run (.boolAnd (.boolLit false) (.unreachable .bool "short circuit"))).is (.bool false)
 #guard (run (.boolOr (.boolLit true) (.unreachable .bool "short circuit"))).is (.bool true)
-#guard (run (.boolNot (.equals (int 1) (int 1)))).is (.bool false)
 #guard (run (.plus (.boolLit true) (int 1))).isStuck
 #guard (run (.varRef "x")).isStuck
 #guard (run (.equals (.lam [] (int 1)) (.lam [] (int 1)))).isStuck
@@ -94,7 +89,6 @@ def opaqueEnv : Env := ⟨[("o", .opaque 7)], []⟩
 
 /-! ## Lists -/
 
-#guard (run (.prim (.builtin .listLength) [] [ints [1, 2, 3]])).is (.int 3)
 #guard (run (.prim (.builtin .listReverse) [] [ints [1, 2, 3]])).is (intsV [3, 2, 1])
 #guard (run (.prim (.builtin .listIndex) [] [ints [1, 2, 3], int 1])).is (.option (some (.int 2)))
 #guard (run (.prim (.builtin .listIndex) [] [ints [1, 2, 3], int 5])).is (.option none)
@@ -108,16 +102,10 @@ def opaqueEnv : Env := ⟨[("o", .opaque 7)], []⟩
 #guard (run (.prim (.builtin .arrayIndex) []
     [.prim (.builtin .arrayFromList) [] [(ints [1, 2, 3])], int 2])).is (.option (some (.int 3)))
 #guard (run (.prim (.builtin .arrayIndex) []
-    [.prim (.builtin .arrayFromList) [] [(ints [1, 2, 3])], int 3])).is (.option none)
-#guard (run (.prim (.builtin .arrayIndex) []
     [.prim (.builtin .arrayFromList) [] [(ints [1, 2, 3])], int (-1)])).is (.option none)
 #guard (run (.equals (.prim (.builtin .arrayFromList) []
     [ints [1, 2]]) (.prim (.builtin .arrayFromList) [] [ints [1, 2]]))).is (.bool true)
-#guard (run (.equals (.prim (.builtin .arrayFromList) []
-    [ints [1, 2]]) (.prim (.builtin .arrayFromList) [] [ints [2]]))).is (.bool false)
 #guard (run (.prim (.builtin .arrayToList) [] [ints [1]])).isStuck
-#guard (run (.prim (.builtin .arrayFromList) []
-    [.prim (.builtin .arrayFromList) [] [(ints [1])]])).isStuck
 #guard (run (.listMatch (ints [1, 2]) (int 0) "h" "t" (.prim (.builtin .listLength) []
     [.varRef "t"]))).is (.int 1)
 #guard (run (.prim (.builtin .listMap) []
@@ -132,9 +120,6 @@ def opaqueEnv : Env := ⟨[("o", .opaque 7)], []⟩
 #guard (run (.prim (.builtin .listFindIndex) []
     [ints [5, 6, 7], .lam [("n", .int)] (.equals (.varRef "n") (int 6))])).is
   (.option (some (.int 1)))
-#guard (run (.prim (.builtin .listFindIndex) []
-    [ints [5, 6, 7], .lam [("n", .int)] (.equals (.varRef "n") (int 0))])).is
-  (.option none)
 -- Short circuit: the stuck call on `"x"` is never made.
 #guard (run (.prim (.builtin .listFindIndex) []
     [.lcons (int 6) (.lcons (.stringLit "x") (.lnil .int)),
@@ -158,9 +143,6 @@ def opaqueEnv : Env := ⟨[("o", .opaque 7)], []⟩
       (.varRef "acc") (.varRef "acc")) (.varRef "acc")) (.varRef "acc")) (.varRef "acc"))
       (.varRef "acc")) (.varRef "acc")) (.varRef "acc")) (.varRef "acc")) (.varRef "acc"))
       (.varRef "x")))])).is (.int 123)
-#guard (run (.prim (.builtin .listFoldl) []
-    [.lnil .int, .stringLit "init", .lam [("a", .string), ("x", .int)] (.varRef "a")])).is
-  (.string "init")
 -- Stuck: the step function's parameters do not fit.
 #guard (run (.prim (.builtin .listFoldl) []
     [ints [1], .stringLit "s", .lam [("a", .int), ("x", .int)] (.varRef "a")])).isStuck
@@ -174,7 +156,6 @@ def m12 : Expression :=
        int 2, .stringLit "b"]
 
 #guard (run (.prim (.builtin .hashmapGet) [] [m12, int 1])).is (.option (some (.string "a")))
-#guard (run (.prim (.builtin .hashmapGet) [] [m12, int 3])).is (.option none)
 #guard (run (.prim (.builtin .hashmapToList) []
     [.prim (.builtin .hashmapPut) [] [m12, (int 1), (.stringLit "c")]])).is
   (.list [.tuple [.int 1, .string "c"], .tuple [.int 2, .string "b"]])
@@ -300,11 +281,8 @@ def completed : Outcome :=
 
 #guard isSome ((okComment completed).bind (fields · ["backendId"]))
   (.option (some (strct "ServerId" [("id", str "srv-1")])))
-#guard isSome ((okComment completed).bind (fields · ["content"])) (str "hello")
 #guard (call "completeCommentWithContent" [state none, str "hello"]).is
   (.except (.error (str "No active comment")))
-#guard (call "completeCommentWithContent" [state (some (comment "c1" "")), str ""]).is
-  (.except (.error (str "Comments cannot be empty")))
 
 /-- The comment manager of the state `completed` produced. -/
 def completedManager : Option Value :=

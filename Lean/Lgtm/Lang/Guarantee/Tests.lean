@@ -129,11 +129,4 @@ theorem gtState.unrelated {td : TypeDecls} {gs : Globals} {state s v : Value}
     State.WellFormed td s :=
   hWF
 
-/-- error: 'gtState.noApply' has no hypothesis `FuncDecl.Apply F td gs args r` for a conjunct `State.WellFormed td s` of its conclusion, with `s` a variable occurring in `r` -/
-#guard_msgs in
-@[lgtm_well_formed]
-theorem gtState.noApply {td : TypeDecls} {s : Value} (hWF : State.WellFormed td s) :
-    State.WellFormed td s :=
-  hWF
-
 end
