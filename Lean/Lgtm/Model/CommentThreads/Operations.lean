@@ -12,7 +12,8 @@ public import Lgtm.Model.Location.Operations
 @[lgtm] def CommentThreads.isEmpty (threads : struct CommentThreads) : bool :=
   List.length(Map.toList(threads.locationRoots)) == 0
 
-@[lgtm] def CommentThreads.commentCount (threads : struct CommentThreads) : int :=
+/-- Return the number of comments in THREADS. -/
+@[lgtm, private_api] def CommentThreads.commentCount(threads : struct CommentThreads) : int :=
   List.length(Map.toList(threads.commentTreeNodes))
 
 -- Sort the thread lists at each thread location
@@ -179,9 +180,13 @@ The MANAGER is required to get information about comments. -/
     | some(r) => r;
   new SelectedComment { version = selection.version, thread = selection.thread, comment = nextCommentRef }
 
-@[lgtm] def CommentManager.topLevelUnpublishedComments (manager : struct CommentManager) : list (struct Comment) :=
-  let threads := CommentThreads.toThreadsOrdered(manager.topLevelThreads, manager);
-  let allComments := List.flatMap(threads, fun (thread : struct CommentThread) => CommentThread.linearize(manager.topLevelThreads, manager, thread));
+/-- Get the top-level comment threads from the MANAGER. -/
+@[lgtm, private_api] def topLevelThreads (manager : struct CommentManager) : list (struct CommentThread) :=
+  CommentThreads.toThreadsOrdered(manager.topLevelThreads, manager)
+
+/-- Calculate the list of unpublished comments in MANAGER. -/
+@[lgtm, private_api] def topLevelUnpublishedComments (manager : struct CommentManager) : list (struct Comment) :=
+  let allComments := List.flatMap(topLevelThreads(manager), fun (thread : struct CommentThread) => CommentThread.linearize(manager.topLevelThreads, manager, thread));
   List.filter(allComments, fun (c : struct Comment) => not c.isPublished)
 
 @[lgtm, forward] def registerServerCommentIds (comments : list (struct Comment)) (state0 : struct CommentThreads) : struct CommentThreads
@@ -291,7 +296,8 @@ def Model.CommentThreads.funcDecls : List FuncDecl :=
   , CommentThread.addChild
   , CommentThread.linearize
   , CommentThread.linearizeWithDepth
-  , CommentManager.topLevelUnpublishedComments
+  , topLevelThreads
+  , topLevelUnpublishedComments
   , assembleCommentTrees
   , registerServerCommentIds
   , linkReplies

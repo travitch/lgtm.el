@@ -1109,4 +1109,27 @@ theorem selectPreviousComment.preserves_wellFormed {td : TypeDecls} {gs : Global
   obtain ⟨v, happ, hv⟩ := selectPreviousComment.apply_exists hDeclares hWellTyped hWF
   exact (FuncDecl.Apply.unique h happ) ▸ hv
 
+/-- `topLevelThreads` never goes wrong and always answers, given a well-formed manager whose
+top-level pool is well formed, covered by the manager and has every root registered. -/
+@[lgtm_progress, lgtm_result]
+theorem topLevelThreads.progress {td : TypeDecls} {gs : Globals} {manager threads : Value}
+    (hDeclares : Model.Declares td gs)
+    (hManagerWF : CommentManager.WellFormed td manager)
+    (hField : manager.field? "topLevelThreads" = some threads)
+    (hThreadsWF : CommentThreads.WellFormed td threads)
+    (hCovered : CommentThreads.NodesCovered manager threads)
+    (hRoots : CommentThreads.RootsRegistered threads) :
+    ¬Stuck td (topLevelThreads.callEnv gs [manager]) topLevelThreads.body ∧
+      ∃ v, topLevelThreads.Apply td gs [manager] v := by
+  obtain ⟨ts, happ, -⟩ :=
+    CommentThreads.toThreadsOrdered.apply_exists hDeclares hThreadsWF hManagerWF hCovered hRoots
+  have happly : topLevelThreads.Apply td gs [manager] (.list ts) :=
+    .EApply _ (.cons "manager" hManagerWF.hasType .nil)
+      (Eval.Yields.app_global (by yields_lookup using hDeclares.toThreadsOrdered) (by yields_lookup)
+        (.cons (.structGet (.varRef (by yields_lookup)) hField)
+          (.cons (.varRef (by yields_lookup)) .nil)) happ)
+  refine ⟨?_, _, happly⟩
+  cases happly with
+  | EApply _ _ hbody => exact Eval.not_stuck hbody
+
 end

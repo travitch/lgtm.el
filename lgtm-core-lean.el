@@ -390,6 +390,10 @@ CMPS holds the comparator for each position."
   "Extracted from the LGTM model function `CommentThreads.empty'."
   (lgtm--comment-threads--create (make-hash-table :test #'equal) (make-hash-table :test #'equal) (make-hash-table :test #'equal)))
 
+(defun lgtm--comment-threads-comment-count (threads)
+  "Return the number of comments in THREADS."
+  (length (lgtm--hash-map-to-list (lgtm--comment-threads-comment-tree-nodes threads))))
+
 (defun lgtm--comment-threads-as-alist-sort-thread-lists (threads _manager comment-thread-roots)
   "Extracted from the LGTM model function `CommentThreads.asAlist.sortThreadLists'."
   (let* ((sorted-roots (lgtm--sort-on (aref comment-thread-roots 1) (lambda (c)
@@ -806,6 +810,39 @@ MANAGER is required to get information about comments."
                      (last (car lgtm--t0)))
                 (lgtm--selected-comment--create version last (lgtm--comment-thread-value last))))
             nil))))
+
+(defun lgtm--top-level-threads (manager)
+  "Get the top-level comment threads from the MANAGER.
+
+Guarantee: the theorem `topLevelThreads.progress' proves that it does not get
+stuck and returns a value, assuming:
+
+- Model.Declares td gs
+- CommentManager.WellFormed td MANAGER
+- MANAGER.field? \"topLevelThreads\" = some threads
+- CommentThreads.WellFormed td threads
+- CommentThreads.NodesCovered MANAGER threads
+- CommentThreads.RootsRegistered threads
+
+There, td and gs are the model's types and functions, and any other variable
+that is not a parameter stands for some value. Outside these preconditions the
+behaviour is unspecified: `unreachable' branches were dropped."
+  (lgtm--comment-threads-to-threads-ordered (lgtm--comment-manager-top-level-threads manager) manager))
+
+(defun lgtm--top-level-unpublished-comments (manager)
+  "Calculate the list of unpublished comments in MANAGER."
+  (let* ((all-comments (apply #'append (mapcar (lambda (thread)
+    (lgtm--comment-thread-linearize (lgtm--comment-manager-top-level-threads manager) manager thread)) (lgtm--top-level-threads manager)))))
+    (seq-filter (lambda (c)
+      (not (lgtm-comment-is-published c))) all-comments)))
+
+(defun lgtm--path-of-file-at-version (version modified-file)
+  "Return the path of VERSION of the MODIFIED-FILE."
+  (pcase version
+    ('lgtm-file-version-base
+     (lgtm--modified-file-ref-base-file-name modified-file))
+    ('lgtm-file-version-current
+     (lgtm--modified-file-ref-current-file-name modified-file))))
 
 (defun lgtm--modified-file-state-reset-file-state (file-state)
   "Extracted from the LGTM model function `ModifiedFileState.resetFileState'."

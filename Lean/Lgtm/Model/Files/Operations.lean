@@ -8,7 +8,7 @@ public import Lgtm.Model.CommentThreads.Operations
 @[expose] public section
 
 /-- Return the path of VERSION of the MODIFIED-FILE. -/
-@[lgtm] def pathOfFileAtVersion (version : inductive FileVersion) (modifiedFile : struct ModifiedFileRef) : string :=
+@[lgtm, private_api] def pathOfFileAtVersion (version : inductive FileVersion) (modifiedFile : struct ModifiedFileRef) : string :=
   match version with
   | Base => modifiedFile.baseFileName
   | Current => modifiedFile.currentFileName

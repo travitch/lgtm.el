@@ -146,32 +146,6 @@ OP must be a model operation returning a new state."
     (`[lgtm-comment-location-file-location ,floc] floc)
     (_ nil)))
 
-;;; Comment queries
-
-(defun lgtm--comment-threads-comment-count (comment-threads)
-  "Return the number of comments in COMMENT-THREADS."
-  (hash-table-count (lgtm--comment-threads-comment-tree-nodes comment-threads)))
-
-(defun lgtm--top-level-threads (comment-manager)
-  "Get the top-level comment threads from the COMMENT-MANAGER."
-  (lgtm--comment-threads-to-threads-ordered (lgtm--comment-manager-top-level-threads comment-manager)
-                                            comment-manager))
-
-(defun lgtm--top-level-unpublished-comments (comment-manager)
-  "Calculate the list of unpublished comments in COMMENT-MANAGER."
-  (let ((threads (lgtm--comment-manager-top-level-threads comment-manager)))
-    (seq-filter (lambda (comment) (not (lgtm-comment-is-published comment)))
-                (seq-mapcat (lambda (thread)
-                              (lgtm--comment-thread-linearize threads comment-manager thread))
-                            (lgtm--top-level-threads comment-manager)))))
-
-(defun lgtm--path-of-file-at-version (version modified-file)
-  "Get the path of the VERSION of the MODIFIED-FILE (a `lgtm--modified-file-ref')."
-  (pcase version
-    ('lgtm-file-version-current (lgtm--modified-file-ref-current-file-name modified-file))
-    ('lgtm-file-version-base (lgtm--modified-file-ref-base-file-name modified-file))
-    (_ (error "Invalid version for file `%s'" modified-file))))
-
 ;;; * Repositories
 
 (defun lgtm--repository-ref-matches (repository repository-ref)
