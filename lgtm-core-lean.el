@@ -854,6 +854,25 @@ behaviour is unspecified: `unreachable' branches were dropped."
     (lgtm--modified-file-state-reset-file-state s)))))
     (lgtm--modified-file-manager--create new-state (lgtm--modified-file-manager-modified-files file-state))))
 
+(defun lgtm--modified-file-manager-modified-file-comment-count (state file-ref)
+  "Count the number of comments attached to FILE-REF in STATE.
+
+Guarantee: the theorem `ModifiedFileManager.modifiedFileCommentCount.progress'
+proves that it does not get stuck and returns a value, assuming:
+
+- Model.Declares td gs
+- State.WellFormed td STATE
+- STATE.field? \"fileManager\" = some fm
+- fm.field? \"modifiedFiles\" = some (Value.list refs)
+- FILE-REF ∈ refs
+
+There, td and gs are the model's types and functions, and any other variable
+that is not a parameter stands for some value. Outside these preconditions the
+behaviour is unspecified: `unreachable' branches were dropped."
+  (let* ((file-state (let* ((s (lgtm--hash-map-get (lgtm--modified-file-manager-state (lgtm--state-file-manager state)) file-ref)))
+    s)))
+    (+ (lgtm--comment-threads-comment-count (lgtm--modified-file-state-base-threads file-state)) (lgtm--comment-threads-comment-count (lgtm--modified-file-state-current-threads file-state)))))
+
 (defun lgtm--modified-file-state-threads-for (modified-file-state v)
   "Extracted from the LGTM model function `ModifiedFileState.threadsFor'."
   (pcase v

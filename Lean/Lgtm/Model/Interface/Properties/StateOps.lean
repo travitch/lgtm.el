@@ -125,7 +125,8 @@ theorem State.WellFormed.withActiveFile {td : TypeDecls} {sfvs : FieldValues} {a
     fun fr fm kvs h1 h2 => ?_,
     fun cm fm kvs h1 h2 => hWF.filePoolsCovered cm fm kvs (hcm ▸ h1) (hfm ▸ h2),
     fun fm kvs h1 => hWF.selectionsValid fm kvs (hfm ▸ h1),
-    fun cm t h => hWF.topLevelRootsRegistered cm t (hcm ▸ h)⟩
+    fun cm t h => hWF.topLevelRootsRegistered cm t (hcm ▸ h),
+    fun fm kvs refs r h => hWF.filesTracked fm kvs refs r (hfm ▸ h)⟩
   rw [har] at h1
   exact htracked fr fm kvs (Option.some.inj h1) (hfm ▸ h2)
 
@@ -250,7 +251,8 @@ theorem State.WellFormed.withEdited {td : TypeDecls} {sfvs : FieldValues} {c t :
     fun fr fm kvs h1 h2 => hWF.activeFileTracked fr fm kvs (har ▸ h1) (hfm ▸ h2),
     fun cm fm kvs h1 h2 => hWF.filePoolsCovered cm fm kvs (hcm ▸ h1) (hfm ▸ h2),
     fun fm kvs h1 => hWF.selectionsValid fm kvs (hfm ▸ h1),
-    fun cm t h => hWF.topLevelRootsRegistered cm t (hcm ▸ h)⟩
+    fun cm t h => hWF.topLevelRootsRegistered cm t (hcm ▸ h),
+    fun fm kvs refs r h => hWF.filesTracked fm kvs refs r (hfm ▸ h)⟩
   · obtain rfl : c' = c := by simpa [hcbe] using hc'.symm
     rw [hthrNew, hthr] at ht'
     obtain rfl := Option.some.inj ht'
@@ -517,13 +519,18 @@ theorem State.initial.apply_exists {td : TypeDecls} {gs : Globals} {configuratio
     .cons "configuration" hConfiguration (.cons "modifiedFiles" hFiles .nil)
   obtain ⟨vs, rfl, hvs⟩ := Value.eq_list_of_hasType hFiles
   have he := CommentThreads.empty.apply_eval (td := td) (gs := gs)
-  obtain ⟨acc, hfold, kvs, rfl, hkvs⟩ : ∃ acc, Eval.Yields td
+  -- the fold also binds every file it has visited
+  obtain ⟨acc, hfold, ⟨kvs, rfl, hkvs⟩, -, htrk⟩ : ∃ acc, Eval.Yields td
       (State.initial.callEnv gs [configuration, .list vs]) State.initial.fileStates acc ∧
-        State.initial.Acc td acc := Eval.Yields.exists_listFoldl
-    (P := fun _ acc => State.initial.Acc td acc)
-    (.varRef (by yields_lookup)) .hashmapEmpty .lam ⟨[], rfl, by simp⟩
+        State.initial.Acc td acc ∧ (∀ y ∈ vs, y.HasType td (.struct "ModifiedFileRef")) ∧
+        ∀ kvs, acc = .hashmap kvs → ∀ y ∈ vs, ∃ fs, KeyValues.lookup? kvs y = some (some fs) :=
+    Eval.Yields.exists_listFoldl
+    (P := fun d acc => State.initial.Acc td acc ∧
+      (∀ y ∈ d, y.HasType td (.struct "ModifiedFileRef")) ∧
+      ∀ kvs, acc = .hashmap kvs → ∀ y ∈ d, ∃ fs, KeyValues.lookup? kvs y = some (some fs))
+    (.varRef (by yields_lookup)) .hashmapEmpty .lam ⟨⟨[], rfl, by simp⟩, by simp, by simp⟩
     (fun d acc x hx hP => by
-      obtain ⟨kvs, rfl, hP⟩ := hP
+      obtain ⟨⟨kvs, rfl, hP⟩, hdTy, hT⟩ := hP
       have hxTy := hvs x hx
       obtain ⟨kvs', herase⟩ := KeyValues.erase?_of_comparable hd.comparableModifiedFileRef
         (fun p hp => (hP p hp).1) hxTy
@@ -540,11 +547,25 @@ theorem State.initial.apply_exists {td : TypeDecls} {gs : Globals} {configuratio
                     (by yields_lookup) .nil he)
                   (.cons "currentThreads" (.app_global (by yields_lookup using hDeclares.empty)
                     (by yields_lookup) .nil he) .nil)))))) herase, ?_⟩
-      refine ⟨_, rfl, fun p hp => ?_⟩
-      rcases List.mem_cons.mp hp with rfl | hp
-      · exact ⟨hxTy, ModifiedFileState.initialValue_hasType hd hxTy hnameTy,
-          ModifiedFileState.initialValue_reset⟩
-      · exact hP p (KeyValues.mem_of_erase? herase hp))
+      refine ⟨⟨_, rfl, fun p hp => ?_⟩, fun y hy => ?_, fun kvs2 hk y hy => ?_⟩
+      · rcases List.mem_cons.mp hp with rfl | hp
+        · exact ⟨hxTy, ModifiedFileState.initialValue_hasType hd hxTy hnameTy,
+            ModifiedFileState.initialValue_reset⟩
+        · exact hP p (KeyValues.mem_of_erase? herase hp)
+      · rcases List.mem_append.mp hy with hy | hy
+        · exact hdTy y hy
+        · obtain rfl := List.mem_singleton.mp hy
+          exact hxTy
+      · obtain rfl := Value.hashmap.inj hk
+        rcases List.mem_append.mp hy with hy | hy
+        · obtain ⟨w, hw⟩ := hT kvs rfl y hy
+          exact KeyValues.lookup?_put_of_lookup? hd.comparableModifiedFileRef
+            (fun p hp => (hP p hp).1) (hdTy y hy) hxTy herase hw
+        · obtain rfl := List.mem_singleton.mp hy
+          obtain ⟨b, hb⟩ := hd.comparableModifiedFileRef y y hxTy hxTy
+          cases b
+          · exact absurd rfl (Value.ne_of_beq? hb)
+          · exact ⟨_, KeyValues.lookup?_cons_self hb⟩)
   have happ : State.initial.Apply td gs [configuration, .list vs] (.struct "State"
       [("configuration", configuration), ("activeReviewedFile", .option none),
         ("commentBeingEdited", .option none),
@@ -583,7 +604,7 @@ theorem State.initial.apply_exists {td : TypeDecls} {gs : Globals} {configuratio
   refine ⟨_, happ, hsTy, fun cm h => ?_, fun cm t h1 h2 => ?_, fun fm kvs2 h1 h2 p hp t ht => ?_,
     fun c t pid hc => ?_, fun c t ref hc => ?_, fun ar fm kvs2 ha => ?_,
     fun cm fm kvs2 hcm h1 h2 p hp t ht => ?_, fun fm kvs2 h1 h2 p hp sel v t hsel _ _ => ?_,
-    fun cm t h1 h2 => ?_⟩
+    fun cm t h1 h2 => ?_, fun fm kvs2 refs r h1 h2 h3 hr => ?_⟩
   · obtain rfl := Option.some.inj (hcmF.symm.trans h)
     refine ⟨hcmTy, fun ref c hget => ?_⟩
     simp [CommentManager.get?, Value.lookupField?, Value.field?, List.lookup,
@@ -604,6 +625,11 @@ theorem State.initial.apply_exists {td : TypeDecls} {gs : Globals} {configuratio
   · obtain rfl := Option.some.inj (hcmF.symm.trans h1)
     obtain rfl : t = threadsValue [] [] [] := by simpa [Value.field?, List.lookup] using h2.symm
     exact CommentThreads.rootsRegistered_empty
+  · obtain rfl := hfmEq fm kvs2 h1 h2
+    simp only [Value.field?, List.lookup] at h1
+    obtain rfl := Option.some.inj h1.symm
+    obtain rfl : vs = refs := by simpa [Value.field?, List.lookup] using h3
+    exact htrk _ rfl r hr
 
 /-- `State.initial` never goes wrong and always answers, given a `Configuration` and a list of
 files. -/

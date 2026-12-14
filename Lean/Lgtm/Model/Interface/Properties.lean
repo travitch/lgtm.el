@@ -96,7 +96,8 @@ theorem cancelCommentCreation.preserves_wellFormed {td : TypeDecls} {gs : Global
     fun fr fm kvs h1 h2 => hWF.activeFileTracked fr fm kvs (har ▸ h1) (hfm ▸ h2),
     fun cm fm kvs h1 h2 => hWF.filePoolsCovered cm fm kvs (hcm ▸ h1) (hfm ▸ h2),
     fun fm kvs h1 => hWF.selectionsValid fm kvs (hfm ▸ h1),
-    fun cm t h => hWF.topLevelRootsRegistered cm t (hcm ▸ h)⟩
+    fun cm t h => hWF.topLevelRootsRegistered cm t (hcm ▸ h),
+    fun fm kvs refs r h => hWF.filesTracked fm kvs refs r (hfm ▸ h)⟩
 
 /-! # Progress and typing for `completeCommentWithContent`
 
@@ -626,10 +627,13 @@ theorem completeCommentWithContent.preserves_wellFormed {td : TypeDecls} {gs : G
       State.FilePoolsCovered s' → State.SelectionsValid s' →
       (∀ cm t, s'.field? "commentManager" = some cm →
         cm.field? "topLevelThreads" = some t → CommentThreads.RootsRegistered t) →
+      (∀ fm kvs refs r, s'.field? "fileManager" = some fm →
+        fm.field? "state" = some (.hashmap kvs) → fm.field? "modifiedFiles" = some (.list refs) →
+        r ∈ refs → ∃ fs, KeyValues.lookup? kvs r = some (some fs)) →
       State.WellFormed td s' := by
-    intro s' hTy hcbe hcm htl hfiles hact hcov hsel hroots
+    intro s' hTy hcbe hcm htl hfiles hact hcov hsel hroots htracked
     refine ⟨hTy, hcm, htl, hfiles, fun c t pid hc => ?_, fun c t ref hc => ?_, hact, hcov, hsel,
-      hroots⟩ <;>
+      hroots, htracked⟩ <;>
       (rw [hcbe] at hc; cases hc)
   rcases hfin with ⟨hlocF, s', happ, hr⟩ |
     ⟨loc, fileRef, fm, kvs, fs, hlocF, hfrF, hfmF, hfsF, hlk, s', happ, hr⟩
@@ -657,6 +661,8 @@ theorem completeCommentWithContent.preserves_wellFormed {td : TypeDecls} {gs : G
       (fun cm fm kvs hcm hfm hkvs p hp t ht => ?_)
       (fun fm kvs hfm => hWF.selectionsValid fm kvs (by simpa [Value.field?, List.lookup] using hfm))
       (fun cm t hcm ht => ?_)
+      (fun fm kvs refs r hfm => hWF.filesTracked fm kvs refs r
+        (by simpa [Value.field?, List.lookup] using hfm))
     rotate_right 2
     · -- the file pools are untouched, and the manager only grew
       simp only [Value.field?, FieldValues.lookup_update, hcmL, List.lookup] at hcm
@@ -725,7 +731,7 @@ theorem completeCommentWithContent.preserves_wellFormed {td : TypeDecls} {gs : G
       (fun cm t hcm ht => ?_) (fun fm kvs hfm hkvs => ?_) (fun ar fm kvs ha hfm hkvs => ?_)
       (fun cm fm kvs hcm hfm hkvs p hp t ht => ?_)
       (fun fm kvs hfm hkvs p hp sel v t hselF hv hpl => ?_)
-      (fun cm t hcm ht => ?_)
+      (fun cm t hcm ht => ?_) (fun fm kvs refs r hfm hkvs hmf hrm => ?_)
     · simp only [Value.field?, FieldValues.lookup_update, hcmL, List.lookup] at hcm
       obtain rfl := Option.some.inj hcm.symm
       exact CommentManager.WellFormed.put hd (hWF.commentManager _ hcmF) hcF hrefTy hrefF herase hwTy
@@ -842,6 +848,21 @@ theorem completeCommentWithContent.preserves_wellFormed {td : TypeDecls} {gs : G
     · simp only [Value.field?, FieldValues.lookup_update, hcmL, List.lookup] at hcm
       obtain rfl := Option.some.inj hcm.symm
       exact hWF.topLevelRootsRegistered _ t hcmF (by simpa [Value.field?, List.lookup] using ht)
+    · -- the put into the file map keeps every modified file's binding
+      simp only [Value.field?, FieldValues.lookup_update, hfmL, List.lookup] at hfm
+      obtain rfl := Option.some.inj hfm.symm
+      simp [Value.field?, List.lookup, hfsL] at hkvs
+      subst hkvs
+      have hmf0 : (Value.struct "ModifiedFileManager" ffvs).field? "modifiedFiles" =
+          some (.list refs) := by
+        simpa [Value.field?, FieldValues.lookup_update, List.lookup] using hmf
+      obtain ⟨w, hw⟩ := hWF.filesTracked _ fkvs refs r hfmF hfsF hmf0 hrm
+      obtain ⟨ffvs2, fkvs2, hfmF2, hfsF2, hfkeys, -⟩ := State.fileManagerFields hd hstate
+      obtain rfl : ffvs2 = ffvs := by simpa [hfmF] using hfmF2.symm
+      obtain rfl : fkvs2 = fkvs := by simpa [hfsL] using hfsF2.symm
+      have hrTy := State.modifiedFiles_hasType hd hstate hfmF hmf0 r hrm
+      exact KeyValues.lookup?_put_of_lookup? hd.comparableModifiedFileRef hfkeys hrTy hfrTy
+        hferase hw
 
 /-- If completeCommentWithContent returns `ok` (is successful), the comment manager in the new state
 contains the returned comment, and it carries the content that was given. -/
@@ -1128,6 +1149,47 @@ theorem topLevelThreads.progress {td : TypeDecls} {gs : Globals} {manager thread
       (Eval.Yields.app_global (by yields_lookup using hDeclares.toThreadsOrdered) (by yields_lookup)
         (.cons (.structGet (.varRef (by yields_lookup)) hField)
           (.cons (.varRef (by yields_lookup)) .nil)) happ)
+  refine ⟨?_, _, happly⟩
+  cases happly with
+  | EApply _ _ hbody => exact Eval.not_stuck hbody
+
+/-- `modifiedFileCommentCount` never goes wrong and always answers on a well-formed STATE, for
+any FILE-REF among its modified files. -/
+@[lgtm_progress, lgtm_result]
+theorem ModifiedFileManager.modifiedFileCommentCount.progress {td : TypeDecls} {gs : Globals}
+    {state fileRef fm : Value} {refs : List Value}
+    (hDeclares : Model.Declares td gs)
+    (hWF : State.WellFormed td state)
+    (hfm : state.field? "fileManager" = some fm)
+    (hmf : fm.field? "modifiedFiles" = some (.list refs))
+    (hmem : fileRef ∈ refs) :
+    ¬Stuck td (ModifiedFileManager.modifiedFileCommentCount.callEnv gs [state, fileRef])
+        ModifiedFileManager.modifiedFileCommentCount.body ∧
+      ∃ v, ModifiedFileManager.modifiedFileCommentCount.Apply td gs [state, fileRef] v := by
+  have hd := hDeclares.toDeclaresTypes
+  obtain ⟨ffvs, kvs, hfmF, hState, -, hvs⟩ := State.fileManagerFields hd hWF.hasType
+  obtain rfl := Option.some.inj (hfmF.symm.trans hfm)
+  have hFileRef := State.modifiedFiles_hasType hd hWF.hasType hfmF hmf fileRef hmem
+  obtain ⟨fs, hTracked⟩ := hWF.filesTracked _ kvs refs fileRef hfmF hState hmf hmem
+  obtain ⟨k', hmem'⟩ := KeyValues.mem_of_lookup? hTracked
+  have hfs := hvs _ hmem'
+  obtain ⟨b, hb, hbt⟩ := Value.hasType_field hfs hd.modifiedFileState (f := "baseThreads")
+    (t := .struct "CommentThreads") rfl
+  obtain ⟨c, hc, hct⟩ := Value.hasType_field hfs hd.modifiedFileState (f := "currentThreads")
+    (t := .struct "CommentThreads") rfl
+  obtain ⟨nb, hnb⟩ := CommentThreads.commentCount.apply_exists (gs := gs) hd hbt
+  obtain ⟨nc, hnc⟩ := CommentThreads.commentCount.apply_exists (gs := gs) hd hct
+  have happly : ModifiedFileManager.modifiedFileCommentCount.Apply td gs [state, fileRef]
+      (.int (nb + nc)) :=
+    .EApply _ (.cons "state" hWF.hasType (.cons "fileRef" hFileRef .nil))
+      (Eval.Yields.let_ (.optionMatch_some (.hashmapGet
+          (.structGet (.structGet (.varRef (by yields_lookup)) hfmF) hState)
+          (.varRef (by yields_lookup)) hTracked) (.varRef (by yields_lookup)))
+        (.plus
+          (Eval.Yields.app_global (by yields_lookup using hDeclares.commentCount) (by yields_lookup)
+            (.cons (.structGet (.varRef (by yields_lookup)) hb) .nil) hnb)
+          (Eval.Yields.app_global (by yields_lookup using hDeclares.commentCount) (by yields_lookup)
+            (.cons (.structGet (.varRef (by yields_lookup)) hc) .nil) hnc)))
   refine ⟨?_, _, happly⟩
   cases happly with
   | EApply _ _ hbody => exact Eval.not_stuck hbody

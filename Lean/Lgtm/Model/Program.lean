@@ -132,6 +132,7 @@ structure Model.Declares (td : TypeDecls) (gs : Globals) : Prop extends Model.De
     some assignCommitsToRepositoryHistories.lastIndex
   assignCommitsToRepositoryHistories : gs.lookup "assignCommitsToRepositoryHistories" =
     some assignCommitsToRepositoryHistories
+  commentCount : gs.lookup "CommentThreads.commentCount" = some CommentThreads.commentCount
 
 theorem Model.declares_modelProgram :
     Model.Declares modelProgram.typeDecls modelProgram.globals :=
@@ -139,6 +140,6 @@ theorem Model.declares_modelProgram :
     rfl⟩,
     rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
     rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 end

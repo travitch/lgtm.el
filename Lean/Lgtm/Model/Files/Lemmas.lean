@@ -73,3 +73,13 @@ theorem ModifiedFileState.threadsFor.apply_eval {td : TypeDecls} {gs : Globals} 
       (f := "currentThreads") (t := .struct "CommentThreads") rfl
     exact ⟨t, .EApply _ hargs (Eval.Yields.indMatch (.varRef (by yields_lookup)) rfl
       (.structGet (.varRef (by yields_lookup)) ht)), .inr ⟨rfl, ht⟩⟩
+
+/-- `commentCount` answers with an `int` on any `CommentThreads` value. -/
+theorem CommentThreads.commentCount.apply_exists {td : TypeDecls} {gs : Globals} {threads : Value}
+    (hd : Model.DeclaresTypes td) (ht : threads.HasType td (.struct "CommentThreads")) :
+    ∃ n, CommentThreads.commentCount.Apply td gs [threads] (.int n) := by
+  obtain ⟨w, hw, hwt⟩ := Value.hasType_field ht hd.commentThreads (f := "commentTreeNodes")
+    (t := .hashmap (.struct "CommentRef") (.struct "CommentThread")) rfl
+  obtain ⟨kvs, rfl⟩ := Value.eq_hashmap_of_hasType hwt
+  exact ⟨_, .EApply _ (.cons "threads" ht .nil)
+    (Eval.Yields.listLength (.hashmapToList (.structGet (.varRef (by yields_lookup)) hw)))⟩

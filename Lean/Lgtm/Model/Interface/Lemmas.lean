@@ -84,6 +84,21 @@ theorem State.fileManagerFields {td : TypeDecls} {state : Value}
   cases hmTy with
   | hashmap hkeys hvals => exact ⟨ffvs, kvs, hfmF, hmF, hkeys, hvals⟩
 
+/-- The modified files of a `State` are `ModifiedFileRef`s. -/
+theorem State.modifiedFiles_hasType {td : TypeDecls} {state fm : Value} {refs : List Value}
+    (hd : Model.DeclaresTypes td) (hstate : state.HasType td (.struct "State"))
+    (h1 : state.field? "fileManager" = some fm) (h2 : fm.field? "modifiedFiles" = some (.list refs)) :
+    ∀ r ∈ refs, r.HasType td (.struct "ModifiedFileRef") := by
+  obtain ⟨fm', hfmF, hfmTy⟩ := Value.hasType_field hstate hd.state
+    (f := "fileManager") (t := .struct "ModifiedFileManager") rfl
+  obtain rfl := Option.some.inj (hfmF.symm.trans h1)
+  obtain ⟨w, hw, hwTy⟩ := Value.hasType_field hfmTy hd.modifiedFileManager
+    (f := "modifiedFiles") (t := .list (.struct "ModifiedFileRef")) rfl
+  obtain rfl := Option.some.inj (hw.symm.trans h2)
+  intro r hr
+  cases hwTy with
+  | list h => exact h r hr
+
 /-- `finalizeTopLevel` checks against the model's tables. -/
 theorem completeCommentWithContent.finalizeTopLevel.wellTyped :
     completeCommentWithContent.finalizeTopLevel.WellTyped modelProgram.typeDecls
@@ -2109,12 +2124,13 @@ theorem FileThreadsBootstrapState.toModifiedFileManager.apply_exists {td : TypeD
     (hfm : fm.HasType td (.struct "ModifiedFileManager")) :
     ∃ mf, FileThreadsBootstrapState.toModifiedFileManager.Apply td gs
       [.struct "FileThreadsBootstrapState" [("state", .hashmap S)], fm]
-      (.struct "ModifiedFileManager" [("state", .hashmap S), ("modifiedFiles", mf)]) := by
+      (.struct "ModifiedFileManager" [("state", .hashmap S), ("modifiedFiles", mf)]) ∧
+      fm.field? "modifiedFiles" = some mf := by
   obtain ⟨mf, hmfF, -⟩ := Value.hasType_field hfm hDeclares.modifiedFileManager
     (f := "modifiedFiles") (t := .list (.struct "ModifiedFileRef")) rfl
   exact ⟨mf, .EApply _ (.cons "bootstrapState" hS (.cons "fileManager" hfm .nil))
     (Eval.Yields.structNew (.cons "state" (.structGet (.varRef (by yields_lookup)) rfl)
-      (.cons "modifiedFiles" (.structGet (.varRef (by yields_lookup)) hmfF) .nil)))⟩
+      (.cons "modifiedFiles" (.structGet (.varRef (by yields_lookup)) hmfF) .nil))), hmfF⟩
 
 /-- Rebinding a file's selection to none and one of its pools to a good one keeps it good. -/
 theorem ModifiedFileState.Good.update {td : TypeDecls} {cm threads : Value} {mfvs : FieldValues}
@@ -2186,6 +2202,7 @@ theorem addRemoteComments.result_wellFormed {td : TypeDecls} {sfvs ffvs : FieldV
     (hfmF : (Value.struct "State" sfvs).field? "fileManager" =
       some (.struct "ModifiedFileManager" ffvs))
     (hkvsF : ffvs.lookup "state" = some (.hashmap kvs))
+    (hmfF : (Value.struct "ModifiedFileManager" ffvs).field? "modifiedFiles" = some mf)
     (hkeys : kvs.map Prod.fst = kvs'.map Prod.fst)
     (hkeep1 : ∀ k fs, k.HasType td (.struct "ModifiedFileRef") →
       KeyValues.lookup? kvs' k = some (some fs) → ∃ fs', KeyValues.lookup? S1 k = some (some fs'))
@@ -2289,7 +2306,7 @@ theorem addRemoteComments.result_wellFormed {td : TypeDecls} {sfvs ffvs : FieldV
   refine ⟨hsTy, fun cm h => ?_, fun cm t h1 h2 => ?_, fun fm kvs2 h1 h2 p hp t ht => ?_,
     fun c t pid hc => ?_, fun c t ref hc => ?_, fun ar fm kvs2 ha h1 h2 => ?_,
     fun cm fm kvs2 hcm h1 h2 p hp t ht => ?_, fun fm kvs2 h1 h2 p hp sel v t hsel _ _ => ?_,
-    fun cm t h1 h2 => ?_⟩
+    fun cm t h1 h2 => ?_, fun fm kvs2 refs r h1 h2 h3 hr => ?_⟩
   · obtain rfl := hcmEq cm h
     refine ⟨hcmTy, fun ref c hget => ?_⟩
     have hl : KeyValues.lookup? M ref = some (some c) := by
@@ -2329,6 +2346,15 @@ theorem addRemoteComments.result_wellFormed {td : TypeDecls} {sfvs ffvs : FieldV
   · obtain rfl := hcmEq cm h1
     obtain rfl : t = tl := by simpa [Value.field?, List.lookup] using h2.symm
     exact hasm.rootsRegistered
+  · obtain rfl := hfmEq fm kvs2 h1 h2
+    rw [hfmS] at h1
+    obtain rfl := Option.some.inj h1
+    obtain rfl : mf = .list refs := by simpa [Value.field?, List.lookup] using h3
+    obtain ⟨w, hw⟩ := hWF.filesTracked _ kvs refs r hfmF hkvsF hmfF hr
+    have hrTy := State.modifiedFiles_hasType hd hstate hfmF hmfF r hr
+    obtain ⟨w1, h1'⟩ := KeyValues.lookup?_some_of_keys hkeys hw
+    obtain ⟨w2, h2'⟩ := hkeep1 r w1 hrTy h1'
+    exact hkeep2 r w2 hrTy h2'
 
 /-- After `getRemoteConversationsFunction` answers, the rest of the body answers, and preserves
 well-formedness on success. -/
@@ -2464,7 +2490,7 @@ theorem addRemoteComments.exists_of_call {td : TypeDecls} {gs : Globals} {state 
         List.mem_singleton] at hp
       subst hp
       exact .hashmap hS2k hS2v
-  obtain ⟨mf, hfm2⟩ :=
+  obtain ⟨mf, hfm2, hmfF⟩ :=
     FileThreadsBootstrapState.toModifiedFileManager.apply_exists hDeclares hS2Ty hfmTy
   have hfm2Ty : (Value.struct "ModifiedFileManager" [("state", .hashmap S2),
       ("modifiedFiles", mf)]).HasType td (.struct "ModifiedFileManager") :=
@@ -2489,8 +2515,8 @@ theorem addRemoteComments.exists_of_call {td : TypeDecls} {gs : Globals} {state 
                         (.cons (.structGet (.varRef (by yields_lookup)) hfmF) .nil)) hfm2) .nil))))
             (.exceptOk (.varRef (by yields_lookup))))))), fun hWF s hs => ?_⟩
   obtain rfl : _ = s := by simpa using hs
-  exact addRemoteComments.result_wellFormed hd hstate hWF hcmTy hM hasm hfm2Ty hfmF hkvsF hkeys
-    hkeep1 hkeep2 hS2P
+  exact addRemoteComments.result_wellFormed hd hstate hWF hcmTy hM hasm hfm2Ty hfmF hkvsF hmfF
+    hkeys hkeep1 hkeep2 hS2P
 
 /-- `addRemoteComments` answers on a `State`, given a `getRemoteConversationsFunction` that always
 answers. -/
@@ -2830,7 +2856,8 @@ theorem State.withFileSelection.wellFormed {td : TypeDecls} {gs : Globals}
     fun fm kvs h1 h2 p hp t ht => ?_, fun c t pid hc ht hp => ?_, fun c t ref hc ht hr => ?_,
     fun ar fm kvs ha h1 h2 => ?_, fun cm fm kvs hcm h1 h2 p hp t ht => ?_,
     fun fm kvs h1 h2 p hp s v t hs hv hpl => ?_,
-    fun cm t hcm ht => hWF.topLevelRootsRegistered cm t (hother "commentManager" (by decide) ▸ hcm) ht⟩
+    fun cm t hcm ht => hWF.topLevelRootsRegistered cm t (hother "commentManager" (by decide) ▸ hcm) ht,
+    fun fm kvs refs r h1 h2 h3 hr => ?_⟩
   · obtain rfl := hfm fm kvs h1 h2
     obtain ⟨q, hq, hqt⟩ := hpoolNew p hp t ht
     exact hWF.files _ fkvs hfmF hfsF q hq t hqt
@@ -2861,6 +2888,15 @@ theorem State.withFileSelection.wellFormed {td : TypeDecls} {gs : Globals}
       simpa only [hpools _ (by decide : "baseThreads" ≠ "selectedComment"),
         hpools _ (by decide : "currentThreads" ≠ "selectedComment")] using hpl
     · exact hWF.selectionsValid _ fkvs hfmF hfsF p hq s v t hs hv hpl
+  · obtain rfl := hfm fm kvs h1 h2
+    simp only [Value.field?, FieldValues.lookup_update, hfmL, List.lookup] at h1
+    obtain rfl := Option.some.inj h1.symm
+    have h3' : (Value.struct "ModifiedFileManager" ffvs).field? "modifiedFiles" =
+        some (.list refs) := by
+      simpa [Value.field?, FieldValues.lookup_update, List.lookup] using h3
+    obtain ⟨w, hw⟩ := hWF.filesTracked _ fkvs refs r hfmF hfsF h3' hr
+    have hrTy := State.modifiedFiles_hasType hd hstate hfmF h3' r hr
+    exact KeyValues.lookup?_put_of_lookup? hd.comparableModifiedFileRef hfkeys hrTy hfrTy herase hw
 
 /-- A file state has one pool per version. -/
 theorem ModifiedFileState.pool_unique {fs v t t' : Value}

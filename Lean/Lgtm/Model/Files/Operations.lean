@@ -27,8 +27,9 @@ public import Lgtm.Model.CommentThreads.Operations
                           , state = newState
                           }
 
-@[lgtm] def ModifiedFileManager.modifiedFileCommentCount (manager : struct ModifiedFileManager) (fileRef : struct ModifiedFileRef) : int :=
-  let fileState := match manager.state[fileRef] with
+/-- Count the number of comments attached to FILE-REF in STATE. -/
+@[lgtm, private_api] def ModifiedFileManager.modifiedFileCommentCount(state : struct State) (fileRef : struct ModifiedFileRef) : int :=
+  let fileState := match state.fileManager.state[fileRef] with
     | none => unreachable "All modified files are required to be present in the ModifiedFileManager"
     | some(s) => s;
   CommentThreads.commentCount(fileState.baseThreads) + CommentThreads.commentCount(fileState.currentThreads)

@@ -313,7 +313,7 @@ Returns the thread."
     (should (null (lgtm--state-comment-being-edited state2)))
     (should (equal "hello" (lgtm-comment-content (lgtm--comment-manager-get (lgtm--state-comment-manager state2)
                                                                             (make-lgtm-comment-ref :id "new")))))
-    (should (equal 1 (lgtm--modified-file-comment-count state2 file)))
+    (should (equal 1 (lgtm--modified-file-manager-modified-file-comment-count state2 file)))
     (should (equal (make-lgtm-comment-ref :id "new") (lgtm--selected-comment-comment selection)))
     (should (null (lgtm--modified-file-state-selected-comment (lgtm--file-state (lgtm--clear-selection state3) file))))))
 

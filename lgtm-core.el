@@ -165,12 +165,6 @@ symbol) and the MODIFIED-FILE to which the comment is attached."
              :end-line (save-excursion (goto-char end-position) (line-number-at-pos))
              :end-column (save-excursion (goto-char end-position) (current-column))))))
 
-(defun lgtm--modified-file-comment-count (state modified-file)
-  "Count the number of comments attached to the given MODIFIED-FILE in STATE."
-  (let ((modified-file-state (lgtm--file-state state modified-file)))
-    (+ (lgtm--comment-threads-comment-count (lgtm--modified-file-state-base-threads modified-file-state))
-       (lgtm--comment-threads-comment-count (lgtm--modified-file-state-current-threads modified-file-state)))))
-
 (defun lgtm--comment-start-point (buffer comment)
   "Return the start point of COMMENT in the BUFFER."
   (with-current-buffer buffer
@@ -437,7 +431,7 @@ The STATE is required here to access saved review comments."
   (let* ((review-state-backend (lgtm-configuration-review-state-backend (lgtm--state-configuration state)))
          (current-filename (lgtm--modified-file-ref-current-file-name modified-file))
          (base-filename (lgtm--modified-file-ref-base-file-name modified-file))
-         (comment-count (lgtm--modified-file-comment-count state modified-file))
+         (comment-count (lgtm--modified-file-manager-modified-file-comment-count state modified-file))
          (comment-count-string (lgtm--format-comment-count comment-count))
          (modification-type (lgtm--modified-file-ref-modification-type modified-file))
          (modification-type-string (lgtm--format-file-modification-type modification-type))

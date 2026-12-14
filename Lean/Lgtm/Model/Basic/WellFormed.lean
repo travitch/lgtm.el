@@ -211,6 +211,10 @@ structure State.WellFormed (td : TypeDecls) (state : Value) : Prop where
   /-- Every root the top-level pool records has a node. -/
   topLevelRootsRegistered : ∀ cm t, state.field? "commentManager" = some cm →
     cm.field? "topLevelThreads" = some t → CommentThreads.RootsRegistered t
+  /-- Every modified file has a state in the file manager. -/
+  filesTracked : ∀ fm kvs refs fileRef, state.field? "fileManager" = some fm →
+    fm.field? "state" = some (.hashmap kvs) → fm.field? "modifiedFiles" = some (.list refs) →
+    fileRef ∈ refs → ∃ fs, KeyValues.lookup? kvs fileRef = some (some fs)
 
 /-- Proves `childEdgeWf` from a rank function that decreases along every edge. -/
 theorem CommentThreads.wellFounded_childEdge_of_rank {threads : Value} (rank : Value → Nat)
