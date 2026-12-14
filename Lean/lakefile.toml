@@ -1,0 +1,25 @@
+name = "Lgtm"
+version = "0.1.0"
+defaultTargets = ["extract", "checkaxioms"]
+testDriver = "extracttest"
+
+[[lean_lib]]
+name = "Lgtm"
+
+[[lean_exe]]
+name = "checkaxioms"
+root = "CheckAxioms"
+needs = ["Lgtm"]
+
+[[require]]
+name = "lean-fmt"
+scope = "jcreinhold"
+rev = "v4.35.0"
+
+[[lean_exe]]
+name = "extract"
+root = "ExtractMain"
+
+[[lean_exe]]
+name = "extracttest"
+root = "ExtractTest"

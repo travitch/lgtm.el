@@ -1,0 +1,31 @@
+import Lgtm.Model.Program
+import Lgtm.Extract
+import Lgtm.Extract.ModelGuarantees
+
+/-! `lake exe extract [--unreachable-as-error] [OUT]`: write the extracted model to `OUT`
+(default `lgtm-core-lean.el`). -/
+
+def usage : String := "usage: lake exe extract [--unreachable-as-error] [OUT]"
+
+/-- Relative to the package root. -/
+def preludeSource : System.FilePath := "Lgtm" / "Extract" / "prelude.el"
+
+def main (args : List String) : IO UInt32 := do
+  let (flags, rest) := args.partition (·.startsWith "--")
+  if flags.any (· != "--unreachable-as-error") || rest.length > 1 then
+    IO.eprintln usage
+    return 2
+  -- [ref:prelude_stale_include_str]
+  if ← preludeSource.pathExists then
+    if (← IO.FS.readFile preludeSource) != Extract.prelude then
+      IO.eprintln s!"the embedded prelude is older than {preludeSource}; remove \
+        .lake/build/lib/lean/Lgtm/Extract/Program.trace and rebuild"
+      return 1
+  let opts : Extract.ExtractOptions := { unreachableAsError := flags.contains "--unreachable-as-error" }
+  let out := rest.headD Extract.fileName
+  try
+    Extract.writeExtraction opts modelGuarantees modelProgram out
+    return 0
+  catch e =>
+    IO.eprintln e
+    return 1

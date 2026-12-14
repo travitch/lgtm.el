@@ -9,6 +9,7 @@
 
 (files "lgtm.el"
        "lgtm-core.el"
+       "lgtm-core-lean.el"
        "lgtm-github.el")
 
 (script "test" "echo \"Error: no test specified\" && exit 1")
