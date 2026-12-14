@@ -704,18 +704,79 @@ This reads the STATE and MODIFIED-FILE to set up ediff windows."
 
     ;; Set bindings for the ediff control pane
     (with-selected-window (lgtm--ediff-control-window)
-      (lgtm-ediff-mode))
+      (lgtm-ediff-mode)
+      ;; Ediff rebuilds its window layout in response to many commands (e.g.,
+      ;; `ediff-recenter'); re-hide the empty pane whenever that happens.  This
+      ;; must be added after `lgtm-ediff-mode', as changing the major mode
+      ;; clears buffer-local hooks.
+      (add-hook 'ediff-after-setup-windows-hook #'lgtm--hide-empty-ediff-pane nil t))
 
     (lgtm--init-comment-overlays lgtm--current-state modified-file)
     (lgtm--restore-saved-buffer-locations lgtm--ui-state modified-file)
 
-    ;; If there is going to be an empty buffer, just suppress it.  These don't add any information
-    ;; and just take up screen space.
-    (pcase (lgtm--modified-file-ref-modification-type modified-file)
-      ('lgtm-modification-type-added (with-selected-window (get-buffer-window base-revision-buffer)
-                                       (delete-window)))
-      ('lgtm-modification-type-deleted (with-selected-window (get-buffer-window current-revision-buffer)
-                                         (delete-window))))))
+    (with-selected-window (lgtm--ediff-control-window)
+      (lgtm--hide-empty-ediff-pane))))
+
+(defun lgtm--hide-empty-ediff-pane ()
+  "Delete the ediff pane for the empty side of an added or deleted file.
+
+These panes don't add any information and just take up screen space.  This
+must be called with the ediff control buffer current."
+  (when-let* ((modified-file (lgtm--state-active-reviewed-file lgtm--current-state))
+              (window (pcase (lgtm--modified-file-ref-modification-type modified-file)
+                        ('lgtm-modification-type-added ediff-window-A)
+                        ('lgtm-modification-type-deleted ediff-window-B))))
+    (when (and (window-live-p window)
+               (not (one-window-p t (window-frame window))))
+      (delete-window window))))
+
+(defun lgtm--ediff-visible-window ()
+  "Return the only live review window if lgtm hid one ediff pane, else nil.
+
+See `lgtm--hide-empty-ediff-pane'."
+  (unless (and (window-live-p ediff-window-A) (window-live-p ediff-window-B))
+    (seq-find #'window-live-p (list ediff-window-A ediff-window-B))))
+
+(defun lgtm--ediff-scroll-amount (arg default-amount)
+  "Compute a scroll amount from prefix ARG the same way ediff does.
+
+An explicit numeric ARG is used as is; otherwise use DEFAULT-AMOUNT, halved
+if ARG is `-'."
+  (cond ((and arg (not (eq arg '-))) (prefix-numeric-value arg))
+        (arg (/ default-amount 2))
+        (t default-amount)))
+
+(defun lgtm-ediff-scroll-vertically (&optional arg)
+  "Like `ediff-scroll-vertically', but respects panes hidden by lgtm.
+
+The ediff command re-creates hidden windows, so when one pane is hidden this
+scrolls the remaining window directly.  ARG is interpreted as in
+`ediff-scroll-vertically'."
+  (interactive "P")
+  (ediff-barf-if-not-control-buffer)
+  (if-let* ((window (lgtm--ediff-visible-window)))
+      (let ((amount (lgtm--ediff-scroll-amount
+                     arg (- (/ (window-height window) 2) 1 next-screen-context-lines))))
+        (with-selected-window window
+          (ignore-errors
+            (funcall (if (memq last-command-event '(?v ?\C-v)) #'scroll-up #'scroll-down)
+                     amount))))
+    (ediff-scroll-vertically arg)))
+
+(defun lgtm-ediff-scroll-horizontally (&optional arg)
+  "Like `ediff-scroll-horizontally', but respects panes hidden by lgtm.
+
+ARG is interpreted as in `ediff-scroll-horizontally'."
+  (interactive "P")
+  (ediff-barf-if-not-control-buffer)
+  (if-let* ((window (lgtm--ediff-visible-window)))
+      (let ((amount (lgtm--ediff-scroll-amount arg (- (/ (window-width window) 2) 3))))
+        (with-selected-window window
+          ;; Call interactively so that the window's min_hscroll is set;
+          ;; otherwise automatic hscrolling undoes the scroll.
+          (let ((current-prefix-arg amount))
+            (call-interactively (if (eq last-command-event ?<) #'scroll-left #'scroll-right)))))
+    (ediff-scroll-horizontally arg)))
 
 ;; These commands are not named `lgtm-select-*': those are the model operations.
 
@@ -977,8 +1038,13 @@ The backend-specific entrypoint is expected to pass in the necessary CONF."
     (define-key map (kbd "C-M-p") #'lgtm-previous-comment)
     (define-key map (kbd "R") #'lgtm-reply-to-selected-comment)
     (define-key map (kbd "0") #'lgtm-clear-selected-comment)
-    (define-key map (kbd "v") #'ediff-scroll-vertically)
-    (define-key map (kbd "V") #'ediff-scroll-vertically)
+    (define-key map (kbd "v") #'lgtm-ediff-scroll-vertically)
+    (define-key map (kbd "V") #'lgtm-ediff-scroll-vertically)
+    (define-key map (kbd "C-v") #'lgtm-ediff-scroll-vertically)
+    (define-key map (kbd "M-v") #'lgtm-ediff-scroll-vertically)
+    (define-key map (kbd "^") #'lgtm-ediff-scroll-vertically)
+    (define-key map (kbd "<") #'lgtm-ediff-scroll-horizontally)
+    (define-key map (kbd ">") #'lgtm-ediff-scroll-horizontally)
 
     map))
 
