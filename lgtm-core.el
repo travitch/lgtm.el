@@ -52,6 +52,11 @@
 
 ;;; Customizable
 
+(defgroup lgtm nil
+  "Code review interface for Emacs."
+  :group 'tools
+  :prefix "lgtm-")
+
 (defcustom lgtm-comment-mode-hook nil
   "A list of hooks invoked when the comment mode is entered.
 
@@ -108,11 +113,13 @@ This is defined as a number of lines.  The default is 50."
 
 (defface lgtm-default-comment-face
   '((t :extend t :background "powder blue"))
-  "Face used to highlight comments that are not selected.")
+  "Face used to highlight comments that are not selected."
+  :group 'lgtm)
 
 (defface lgtm-selected-comment-face
   '((t :extend t :background "light goldenrod"))
-  "Face used to highlight comments that are selected.")
+  "Face used to highlight comments that are selected."
+  :group 'lgtm)
 
 ;;; Model boundary helpers
 
