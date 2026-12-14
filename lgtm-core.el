@@ -146,14 +146,6 @@ OP must be a model operation returning a new state."
     (`[lgtm-comment-location-file-location ,floc] floc)
     (_ nil)))
 
-;;; * Repositories
-
-(defun lgtm--repository-ref-matches (repository repository-ref)
-  "Return non-nil if REPOSITORY-REF refers to REPOSITORY."
-  (and (equal (lgtm-repository-name repository) (lgtm--repository-ref-name repository-ref))
-       (equal (lgtm-repository-path repository) (lgtm--repository-ref-path repository-ref))
-       (equal (lgtm-repository-base-revision repository) (lgtm--repository-ref-base-revision repository-ref))))
-
 ;;; * Comments
 
 (defun lgtm-comment-location-at-point (modified-file buffer-version)

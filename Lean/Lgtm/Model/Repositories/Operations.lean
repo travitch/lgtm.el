@@ -86,9 +86,15 @@ commit after it there: `assignCommitsToRepositoryHistories.BaseRevisionExists`, 
               | none => true
               | some(idx) => (match entry.1[idx + 1] with | none => false | some(_base) => true))))
 
+/-- Return true if REPOSITORY-REF refers to REPOSITORY. -/
+@[lgtm, private_api] def repositoryRefMatches (repository : struct Repository) (repositoryRef : struct RepositoryRef) : bool :=
+  repository.name == repositoryRef.name &&
+    repository.path == repositoryRef.path &&
+    repository.baseRevision == repositoryRef.baseRevision
+
 def Model.Repositories.structDecls : List StructDecl := [RepositoryErrors]
 
 def Model.Repositories.funcDecls : List FuncDecl :=
-  [assignCommitsToRepositoryHistories, assignCommitsToRepositoryHistories.baseRevisionExists]
+  [assignCommitsToRepositoryHistories, assignCommitsToRepositoryHistories.baseRevisionExists, repositoryRefMatches]
 
 end

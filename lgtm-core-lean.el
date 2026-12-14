@@ -1054,6 +1054,10 @@ behaviour is unspecified: `unreachable' branches were dropped."
           (lgtm-repository-name r)) #'lgtm--cmp-string))
         (vector 'lgtm-except-error (lgtm--repository-errors--create commits-without-repository repositories-without-commits)))))
 
+(defun lgtm--repository-ref-matches (repository repository-ref)
+  "Return true if REPOSITORY-REF refers to REPOSITORY."
+  (and (and (equal (lgtm-repository-name repository) (lgtm--repository-ref-name repository-ref)) (equal (lgtm-repository-path repository) (lgtm--repository-ref-path repository-ref))) (equal (lgtm-repository-base-revision repository) (lgtm--repository-ref-base-revision repository-ref))))
+
 (defun lgtm--complete-comment-with-content-finalize-top-level (state0 comment0)
   "Extracted from the LGTM model function
 `completeCommentWithContent.finalizeTopLevel'."

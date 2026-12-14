@@ -116,11 +116,6 @@ tables built from them are read by `rfl`. -/
   baseRevision : struct GitRevision
   commits : list (tuple(struct GitRevision, string))
 
--- TODO: Need boolean conjunction
---
--- @[lgtm] def repositoryRefMatches (repository : struct Repository)
---   (ref : struct RepositoryRef) : bool
-
 @[lgtm] structure ModifiedFileState where
   ref : struct ModifiedFileRef
   fileRef : struct FileRef
