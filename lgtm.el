@@ -62,21 +62,33 @@ username from the CONFIG."
 
 ;;;; Private
 
-(defconst lgtm--comment-editor-buffer-name "*lgtm-comment*" "The name of the buffer that is used for editing comments.")
-(defconst lgtm--overview-buffer-name "*lgtm*" "The name of the buffer that the overview UI is rendered in.")
-(defvar lgtm--current-state nil
-  "The model `lgtm--state' of the current review.
-Only replaced, never mutated; see the rule in `lgtm-core'.")
-(defvar lgtm--posframe-comment-buffer " *lgtm-posframe-comment-buffer"
-  "The frame used to render the content for comment popups.")
-
 ;; UI-only state, kept out of the model.
 (cl-defstruct lgtm--ui-state
   (base-revision-buffer nil :documentation "The buffer containing the base revision contents of the
 file currently being reviewed.")
   (current-revision-buffer nil :documentation "The buffer containing the current revision contents of the
 file currently being reviewed.")
-  (review-file-buffers '() :documentation "The buffers created to review individual files in the changeset.
+  (draft-review-id nil :documentation "This is an opaque identifier for the review.
+
+This is used as a handle to the state for the current review state on the
+server. This field is lazily populated when the first operation that
+requires it is executed.")
+  (file-locations (make-hash-table :test 'equal) :documentation "Saved cursor positions per file.
+Maps a `lgtm--modified-file-ref' to (BASE-LOCATION . CURRENT-LOCATION).")
+  (control-buffer nil :documentation "The ediff control buffer of the active file review, or nil.
+Set by `lgtm--initialize-ediff-view' and cleared when the file review is
+closed.  See `lgtm--ediff-control-window'.")
+  (comment-buffer nil :documentation "This review's comment editor buffer, or nil.
+Created on demand by `lgtm--edit-comment'.")
+  (posframe-buffer nil :documentation "The name of the buffer that this review renders comment
+thread popups (posframes) into.  Set by `lgtm--make-review-buffer'."))
+
+;; A review, owned by its top-level (overview) buffer.
+(cl-defstruct lgtm--review
+  (state nil :documentation "The model `lgtm--state'.  Replaced, never mutated.
+See the rule in `lgtm-core'.")
+  (ui nil :documentation "The `lgtm--ui-state' of this review.")
+  (owned-buffers '() :documentation "Buffers created by this review; killed on cleanup.
 
 We track these buffers so that we can clean them up when shutting down lgtm to
 avoid endlessly accumulating review buffers.  Note that we try to clean up
@@ -84,25 +96,262 @@ buffers incrementally when ediff views are closed, but we also do a pass at
 the end in case any buffers are missed.
 
 [tag:buffer-cleanup]")
-  (draft-review-id nil :documentation "This is an opaque identifier for the review.
+  (borrowed-buffers '() :documentation "Buffers that existed before the review adopted them.
+They are restored on cleanup instead of killed; see `lgtm--release-buffer'.")
+  (window-config nil :documentation "Window configuration saved before entering ediff, or nil.
+See [ref:ediff-window-config]."))
 
-This is used as a handle to the state for the current review state on the
-server. This field is lazily populated when the first operation that
-requires it is executed.")
-  (file-locations (make-hash-table :test 'equal) :documentation "Saved cursor positions per file.
-Maps a `lgtm--modified-file-ref' to (BASE-LOCATION . CURRENT-LOCATION)."))
+(defvar-local lgtm--review nil
+  "The `lgtm--review' owned by this top-level review buffer, or nil.")
+;; `lgtm--render-review-overview-ui' calls `lgtm-mode' on every redraw, which
+;; runs `kill-all-local-variables'.
+(put 'lgtm--review 'permanent-local t)
 
-(defvar lgtm--ui-state nil "The mutable UI state of the current review.")
+(defvar-local lgtm--review-buffer nil
+  "The top-level review buffer that this buffer belongs to.")
+;; The major mode of an adopted buffer often changes after it is adopted.
+(put 'lgtm--review-buffer 'permanent-local t)
 
-(defun lgtm--get-selected-buffer-tag ()
-  "Get the file version of the active buffer.
+(defvar-local lgtm--saved-read-only nil
+  "The value of `buffer-read-only' before an lgtm review borrowed this buffer.
+
+This is set (buffer-locally) when a review first borrows the buffer, and
+restored and killed when the last review using it releases it.  Whether
+the variable is local tells whether a value has been saved, as nil is a
+valid saved value.  See `lgtm--release-buffer'.")
+;; The major mode of a file buffer may change while it is borrowed (e.g., on
+;; `revert-buffer').
+(put 'lgtm--saved-read-only 'permanent-local t)
+
+(defun lgtm--adopt-buffer (review-buffer buffer &optional borrowed)
+  "Attach BUFFER to the review owned by REVIEW-BUFFER and return BUFFER.
+
+If BORROWED is non-nil, BUFFER existed before the review (e.g., a file
+the user already had open).  Cleanup releases a borrowed buffer instead
+of killing it; see `lgtm--release-buffer'.  The state of a borrowed
+buffer that lgtm changes is saved here, before lgtm changes it, unless an
+earlier borrow already saved it.
+
+If the review already adopted BUFFER, BUFFER keeps its classification
+as owned or borrowed, and BORROWED is ignored."
+  (let ((review (buffer-local-value 'lgtm--review review-buffer)))
+    (with-current-buffer buffer
+      (setq lgtm--review-buffer review-buffer))
+    (cond
+     ((or (memq buffer (lgtm--review-owned-buffers review))
+          (memq buffer (lgtm--review-borrowed-buffers review))))
+     (borrowed
+      (with-current-buffer buffer
+        (unless (local-variable-p 'lgtm--saved-read-only)
+          (setq lgtm--saved-read-only buffer-read-only)))
+      (push buffer (lgtm--review-borrowed-buffers review)))
+     (t
+      (push buffer (lgtm--review-owned-buffers review))))
+    buffer))
+
+(defun lgtm--review-root (&optional buffer)
+  "Return the live top-level review buffer for BUFFER (default: current).
+Signal a `user-error' if BUFFER is not part of a live review."
+  (with-current-buffer (or buffer (current-buffer))
+    (let ((root (if lgtm--review (current-buffer) lgtm--review-buffer)))
+      (unless (and (buffer-live-p root) (buffer-local-value 'lgtm--review root))
+        (user-error "Not in an lgtm review buffer"))
+      root)))
+
+(defun lgtm--current-review (&optional buffer)
+  "Return the `lgtm--review' that BUFFER (default: current) belongs to."
+  (buffer-local-value 'lgtm--review (lgtm--review-root buffer)))
+
+(defun lgtm--review-title (state)
+  "Return a short title naming the review of STATE, for buffer names.
+
+This is the changeset title, falling back to the changeset URL and then
+to \"review\" if neither is a non-empty string.  STATE may be nil."
+  (let ((config (and state (lgtm--state-configuration state))))
+    (or (seq-find (lambda (s) (and (stringp s) (not (string-empty-p s))))
+                  (and config (list (lgtm-configuration-changeset-title config)
+                                    (lgtm-configuration-changeset-url config))))
+        "review")))
+
+(defun lgtm--make-review-buffer (state &optional name)
+  "Create a top-level review buffer holding a new review of STATE.
+
+The buffer is named NAME, defaulting to a unique name derived from the
+title of STATE (see `lgtm--review-title').  A buffer that already has
+the name NAME is never reused.  This also creates the review's posframe
+buffer and installs the cleanup hook `lgtm--kill-review-buffer'.
+Return the buffer."
+  (let* ((title (lgtm--review-title state))
+         (buffer (generate-new-buffer (or name (format "*lgtm: %s*" title))))
+         (posframe-buffer (generate-new-buffer (format " *lgtm-posframe: %s*" title))))
+    (with-current-buffer buffer
+      (setq lgtm--review
+            (make-lgtm--review :state state
+                               :ui (make-lgtm--ui-state :posframe-buffer (buffer-name posframe-buffer))))
+      (add-hook 'kill-buffer-hook #'lgtm--kill-review-buffer nil t))
+    ;; The posframe buffer is rendered by `lgtm--add-comment-overlays'; it is
+    ;; created here so that it is cleaned up with the review.
+    (lgtm--adopt-buffer buffer posframe-buffer)
+    buffer))
+
+(defun lgtm--review-buffers ()
+  "Return the live top-level review buffers, most recently used first."
+  (seq-filter (lambda (buffer) (buffer-local-value 'lgtm--review buffer))
+              (buffer-list)))
+
+(defun lgtm--find-review-buffer (changeset-url)
+  "Return the live top-level review buffer reviewing CHANGESET-URL, or nil.
+
+A nil CHANGESET-URL never matches."
+  (when changeset-url
+    (seq-find (lambda (buffer)
+                (when-let* ((state (lgtm--review-state (buffer-local-value 'lgtm--review buffer)))
+                            ((lgtm--state-configuration state)))
+                  (equal changeset-url
+                         (lgtm-configuration-changeset-url (lgtm--state-configuration state)))))
+              (lgtm--review-buffers))))
+
+(defun lgtm--other-reviews-using (review buffer)
+  "Return the live top-level buffers of reviews other than REVIEW using BUFFER.
+
+A review uses BUFFER if it has adopted it, as owned or borrowed."
+  (seq-filter (lambda (root)
+                (let ((other (buffer-local-value 'lgtm--review root)))
+                  (and (not (eq other review))
+                       (or (memq buffer (lgtm--review-owned-buffers other))
+                           (memq buffer (lgtm--review-borrowed-buffers other))))))
+              (lgtm--review-buffers)))
+
+(defun lgtm--restore-borrowed-buffer (buffer)
+  "Undo what lgtm changed in BUFFER, a borrowed buffer no review uses anymore.
+
+This disables `lgtm-minor-mode', deletes the comment overlays, restores
+`buffer-read-only' and removes the lgtm buffer-local variables."
+  (with-current-buffer buffer
+    (lgtm-minor-mode -1)
+    ;; The overlays would otherwise outlive the review: they used to go away
+    ;; only because the buffer was killed.
+    (save-restriction
+      (widen)
+      (dolist (ov (overlays-in (point-min) (point-max)))
+        (when (overlay-get ov 'lgtm-overlay-type)
+          (delete-overlay ov))))
+    (when (local-variable-p 'lgtm--saved-read-only)
+      ;; lgtm made the buffer read-only with `read-only-mode', so undo that
+      ;; with `read-only-mode' too.  Unlike setting `buffer-read-only', this
+      ;; also leaves `view-mode' (entered when `view-read-only' is set) and
+      ;; runs `read-only-mode-hook', as toggling it by hand would.
+      (read-only-mode (if lgtm--saved-read-only 1 -1))
+      (kill-local-variable 'lgtm--saved-read-only))
+    (kill-local-variable 'lgtm--review-buffer)))
+
+(defun lgtm--release-buffer (review buffer)
+  "Detach BUFFER from REVIEW.  Kill it if owned, restore it if borrowed.
+
+BUFFER is removed from both buffer lists of REVIEW.  What happens to a
+live BUFFER then depends on whether another live review also uses it,
+which happens when two reviews of the same checkout open the same file:
+
+- If no other review uses BUFFER, an owned BUFFER is killed (killing a
+  modified file buffer asks for confirmation as usual), and a borrowed
+  BUFFER is restored with `lgtm--restore-borrowed-buffer'.  It is never
+  killed, so unsaved changes in it are kept.
+- Otherwise BUFFER is handed over to one of the other reviews and left
+  as it is: `lgtm-minor-mode', the comment overlays and the read-only
+  state stay, because that review may still be showing BUFFER.  If
+  `lgtm--review-buffer' pointed at REVIEW, it is pointed at the other
+  review.  If REVIEW owned BUFFER, the other review becomes its owner, so
+  that BUFFER is killed when the last review using it releases it.
+
+A BUFFER that REVIEW never adopted is left alone."
+  (let ((owned (memq buffer (lgtm--review-owned-buffers review)))
+        (borrowed (memq buffer (lgtm--review-borrowed-buffers review))))
+    (setf (lgtm--review-owned-buffers review) (delq buffer (lgtm--review-owned-buffers review))
+          (lgtm--review-borrowed-buffers review) (delq buffer (lgtm--review-borrowed-buffers review)))
+    (when (and (or owned borrowed) (buffer-live-p buffer))
+      (if-let* ((others (lgtm--other-reviews-using review buffer)))
+          (let* ((pointer (buffer-local-value 'lgtm--review-buffer buffer))
+                 (heir (if (memq pointer others) pointer (car others)))
+                 (heir-review (buffer-local-value 'lgtm--review heir)))
+            (with-current-buffer buffer
+              (setq lgtm--review-buffer heir))
+            (when owned
+              (setf (lgtm--review-borrowed-buffers heir-review)
+                    (delq buffer (lgtm--review-borrowed-buffers heir-review)))
+              (cl-pushnew buffer (lgtm--review-owned-buffers heir-review))))
+        (if owned
+            (kill-buffer buffer)
+          (lgtm--restore-borrowed-buffer buffer))))))
+
+(defun lgtm--kill-review-buffer ()
+  "Clean up the review owned by the current buffer, which is being killed.
+
+This is installed buffer-locally on `kill-buffer-hook' of every top-level
+review buffer (see `lgtm--make-review-buffer'), so `lgtm-shutdown' and
+killing the buffer directly (e.g., with \\[kill-buffer]) share one path.
+It quits ediff if a file review is active, releases every buffer the
+review adopted, and finally runs the backend shutdown hook.
+
+Errors are demoted to messages so that a failing step neither prevents
+the remaining cleanup nor aborts the `kill-buffer'."
+  (when-let* ((review lgtm--review))
+    ;; Detach the review first.  This makes the cleanup run at most once, even
+    ;; if a step below re-enters this hook, and makes commands invoked from
+    ;; child buffers during the cleanup see that the review is gone.
+    (setq lgtm--review nil)
+    (let* ((ui-state (lgtm--review-ui review))
+           (state (lgtm--review-state review))
+           (config (and state (lgtm--state-configuration state)))
+           (shutdown-hook (and config (lgtm-configuration-shutdown-hook config)))
+           (control-buffer (lgtm--ui-state-control-buffer ui-state)))
+      (when-let* ((posframe-buffer (lgtm--ui-state-posframe-buffer ui-state)))
+        (with-demoted-errors "lgtm: error deleting the comment posframe: %S"
+          (posframe-delete-frame posframe-buffer)))
+      ;; Let ediff tear down its session state before its buffers go away.
+      ;; The saved window configuration is not restored: it shows the review
+      ;; buffer that is being killed.
+      (when (buffer-live-p control-buffer)
+        (with-demoted-errors "lgtm: error quitting ediff: %S"
+          (with-current-buffer control-buffer
+            (let ((ediff-keep-variants t))
+              (ediff-really-quit nil)))))
+      (setf (lgtm--ui-state-control-buffer ui-state) nil
+            (lgtm--review-window-config review) nil)
+      ;; See [ref:buffer-cleanup].  Iterate over a copy: releasing a buffer
+      ;; removes it from these lists.
+      (dolist (buffer (append (lgtm--review-owned-buffers review)
+                              (lgtm--review-borrowed-buffers review)
+                              nil))
+        (with-demoted-errors "lgtm: error releasing a review buffer: %S"
+          (lgtm--release-buffer review buffer)))
+      ;; Run the backend hook last; it may delete the files that the released
+      ;; buffers were visiting.
+      (when shutdown-hook
+        (with-demoted-errors "lgtm: error in the backend shutdown hook: %S"
+          (funcall shutdown-hook))))))
+;; `lgtm--render-review-overview-ui' calls `lgtm-mode' on every redraw, which
+;; runs `kill-all-local-variables'.  That keeps a function in the buffer-local
+;; value of a hook only if the function has this property.  Marking the
+;; function (rather than re-adding the hook after every redraw) keeps the hook
+;; installed no matter how the major mode of the top-level buffer is reset.
+(put 'lgtm--kill-review-buffer 'permanent-local-hook t)
+
+(defun lgtm--prune-dead-buffers (review)
+  "Forget the owned and borrowed buffers of REVIEW that have been killed."
+  (setf (lgtm--review-owned-buffers review)
+        (seq-filter #'buffer-live-p (lgtm--review-owned-buffers review))
+        (lgtm--review-borrowed-buffers review)
+        (seq-filter #'buffer-live-p (lgtm--review-borrowed-buffers review))))
+
+(defun lgtm--get-selected-buffer-tag (review)
+  "Get the file version of the active buffer in REVIEW.
 
 This returns the version corresponding to the buffer the point is
 currently in: `lgtm-file-version-base' or `lgtm-file-version-current'.
 
 This returns nil if no file is actively being reviewed."
-  (if (lgtm--state-active-reviewed-file lgtm--current-state)
-      (if (eq (current-buffer) (lgtm--ui-state-base-revision-buffer lgtm--ui-state))
+  (if (lgtm--state-active-reviewed-file (lgtm--review-state review))
+      (if (eq (current-buffer) (lgtm--ui-state-base-revision-buffer (lgtm--review-ui review)))
           'lgtm-file-version-base
         'lgtm-file-version-current)
     nil))
@@ -115,30 +364,50 @@ This returns nil if no file is actively being reviewed."
 Sends the comment with the buffer contents to the server, adds it to the
 review state and then updates the UI."
   (interactive)
-  (unless (lgtm-configuration-create-review-comment-function (lgtm--state-configuration lgtm--current-state))
-    (user-error "No create comment function defined, cannot send comment to server"))
-  (let* ((new-content (buffer-substring-no-properties (point-min) (point-max)))
-         (result (lgtm--except-value (lgtm-complete-comment-with-content lgtm--current-state new-content)))
-         (current-comment (aref result 1)))
-    (setq lgtm--current-state (aref result 0))
+  ;; Resolve the review before the comment buffer is killed below.
+  (let* ((review-buffer (lgtm--review-root))
+         (review (buffer-local-value 'lgtm--review review-buffer))
+         (comment-buffer (current-buffer)))
+    (unless (lgtm-configuration-create-review-comment-function (lgtm--state-configuration (lgtm--review-state review)))
+      (user-error "No create comment function defined, cannot send comment to server"))
+    (let* ((new-content (buffer-substring-no-properties (point-min) (point-max)))
+           (result (lgtm--except-value (lgtm-complete-comment-with-content (lgtm--review-state review) new-content)))
+           (current-comment (aref result 1)))
+      (setf (lgtm--review-state review) (aref result 0))
 
-    ;; Note: we only update overlays *if* this is a comment attached to a file. If this is a
-    ;; top-level comment, there are no overlays to update.
-    (let ((modified-file (lgtm--state-active-reviewed-file lgtm--current-state)))
-      (when (and (lgtm--comment-file-location current-comment) modified-file)
-        (lgtm--init-comment-overlays lgtm--current-state modified-file))))
+      ;; Note: we only update overlays *if* this is a comment attached to a file. If this is a
+      ;; top-level comment, there are no overlays to update.
+      (let ((modified-file (lgtm--state-active-reviewed-file (lgtm--review-state review))))
+        (when (and (lgtm--comment-file-location current-comment) modified-file)
+          (lgtm--init-comment-overlays review modified-file))))
 
-  (quit-restore-window (get-buffer-window lgtm--comment-editor-buffer-name) 'kill)
-  (when (get-buffer-window lgtm--overview-buffer-name)
-    (lgtm-redraw)))
+    (lgtm--kill-comment-buffer review comment-buffer)
+    (when (get-buffer-window review-buffer)
+      (lgtm-redraw review-buffer))))
 
 (defun lgtm-quit-comment ()
   "Quit review comment.
 
 The comment being edited is discarded."
   (interactive)
-  (setq lgtm--current-state (lgtm--except-value (lgtm-cancel-comment-creation lgtm--current-state)))
-  (quit-restore-window (get-buffer-window lgtm--comment-editor-buffer-name) 'kill))
+  (let ((review (lgtm--current-review))
+        (comment-buffer (current-buffer)))
+    (setf (lgtm--review-state review)
+          (lgtm--except-value (lgtm-cancel-comment-creation (lgtm--review-state review))))
+    (lgtm--kill-comment-buffer review comment-buffer)))
+
+(defun lgtm--kill-comment-buffer (review comment-buffer)
+  "Close COMMENT-BUFFER, the comment editor of REVIEW, and kill it.
+
+The window showing COMMENT-BUFFER, if any, is quit as well."
+  (when-let* ((window (get-buffer-window comment-buffer)))
+    (quit-restore-window window 'kill))
+  (when (buffer-live-p comment-buffer)
+    (kill-buffer comment-buffer))
+  (let ((ui-state (lgtm--review-ui review)))
+    (when (eq comment-buffer (lgtm--ui-state-comment-buffer ui-state))
+      (setf (lgtm--ui-state-comment-buffer ui-state) nil)))
+  (lgtm--prune-dead-buffers review))
 
 (defun lgtm--insert-top-level-comment-summary (comment)
   "Insert a string summary of the COMMENT."
@@ -210,17 +479,20 @@ If provided, FACE-PROPERTY is attached to the face property of the text."
     (insert-buffer-substring temp-buffer)
     (kill-buffer temp-buffer)))
 
-(defun lgtm--render-review-overview-ui ()
-  "The internal function to draw the main UI.
+(defun lgtm--render-review-overview-ui (review-buffer)
+  "The internal function to draw the main UI into REVIEW-BUFFER.
 
-This function attempts to preserve the location of the point in cases
-where the entire buffer is being redrawn."
-  (with-current-buffer (get-buffer-create lgtm--overview-buffer-name)
+The review is read from the `lgtm--review' of REVIEW-BUFFER.  This
+function attempts to preserve the location of the point in cases where
+the entire buffer is being redrawn."
+  (with-current-buffer review-buffer
+    ;; `lgtm--review' is permanent-local, so it survives `kill-all-local-variables'.
     (lgtm-mode)
-    (let ((inhibit-read-only t)
-          (saved-point (point))
-          (config (lgtm--state-configuration lgtm--current-state))
-          (file-manager (lgtm--state-file-manager lgtm--current-state)))
+    (let* ((inhibit-read-only t)
+           (saved-point (point))
+           (state (lgtm--review-state lgtm--review))
+           (config (lgtm--state-configuration state))
+           (file-manager (lgtm--state-file-manager state)))
       (erase-buffer)
 
       (magit-insert-section (magit-section "Overview")
@@ -256,14 +528,14 @@ where the entire buffer is being redrawn."
                 (seq-doseq (modified-file modified-files)
 
                   (magit-insert-section (item modified-file t)
-                    (magit-insert-heading (insert (lgtm--format-modified-file lgtm--current-state modified-file)))
+                    (magit-insert-heading (insert (lgtm--format-modified-file state modified-file)))
                     (magit-insert-section-body
                       (lgtm--render-highlighted-diff (lgtm--format-modified-file-diff modified-file))
                       (insert "\n\n"))))))))
 
         (magit-insert-section-body (insert "\n\n")))
 
-      (let* ((comment-manager (lgtm--state-comment-manager lgtm--current-state))
+      (let* ((comment-manager (lgtm--state-comment-manager state))
              (unpublished-comments (lgtm--top-level-unpublished-comments comment-manager))
              (unpublished-comment-count (length unpublished-comments)))
 
@@ -293,10 +565,12 @@ where the entire buffer is being redrawn."
 
     (pop-to-buffer (current-buffer))))
 
-(defun lgtm-redraw ()
-  "Re-render the top-level UI."
+(defun lgtm-redraw (&optional review-buffer)
+  "Re-render the top-level UI of REVIEW-BUFFER.
+
+REVIEW-BUFFER defaults to the top-level buffer of the current review."
   (interactive)
-  (lgtm--render-review-overview-ui))
+  (lgtm--render-review-overview-ui (or review-buffer (lgtm--review-root))))
 
 (defun lgtm--populate-file-contents-at-revision (repository-ref revision file)
   "Populate the current buffer with file contents from git.
@@ -315,26 +589,40 @@ REVISION from git REPOSITORY-REF."
       (funcall
        (with-current-buffer current-buffer major-mode)))))
 
-(defun lgtm--setup-review-buffers (ui-state modified-file)
-  "Create the old/new file buffers for MODIFIED-FILE, storing in UI-STATE.
+(defun lgtm--setup-review-buffers (review-buffer modified-file)
+  "Create the old/new file buffers for MODIFIED-FILE in REVIEW-BUFFER's review.
+
+The buffers are adopted by the review owned by REVIEW-BUFFER and stored
+in its UI state.
 
 This function requires the current revision to be present on disk.  It
 uses the on-disk files to back the buffers for the current revision.  It
 creates in-memory buffers for the base revision, which it extracts from
 the git history.  By using files on disk for the current revision, it
 enables development tools (e.g., LSPs) to be used during reviews."
-  (let* ((repository-ref (lgtm--modified-file-ref-repository-ref modified-file))
+  (let* ((ui-state (lgtm--review-ui (buffer-local-value 'lgtm--review review-buffer)))
+         (repository-ref (lgtm--modified-file-ref-repository-ref modified-file))
          (repository-path (lgtm--repository-ref-path repository-ref))
          (current-revision-file-name (lgtm--modified-file-ref-current-file-name modified-file))
          (current-revision-file-path (format "%s/%s" repository-path current-revision-file-name))
-         (current-revision-buffer (find-file-noselect current-revision-file-path))
+         ;; A buffer that already visits the file was opened by the user or by
+         ;; another review, so this review borrows it rather than owning it.
+         ;; `find-buffer-visiting' finds it under the same rules as
+         ;; `find-file-noselect' (e.g., through a symlink, which
+         ;; `get-file-buffer' misses).  A new buffer that `find-file-noselect'
+         ;; creates anyway is owned.
+         (existing-buffer (find-buffer-visiting current-revision-file-path))
+         (visiting-buffer (find-file-noselect current-revision-file-path))
+         ;; Adopt these buffers so that we can clean them up later.  A buffer
+         ;; that this review already adopted keeps its classification.
+         ;;
+         ;; See [ref:buffer-cleanup]
+         (current-revision-buffer (lgtm--adopt-buffer review-buffer visiting-buffer
+                                                      (eq visiting-buffer existing-buffer)))
          (base-revision-file-name (lgtm--modified-file-ref-base-file-name modified-file))
          (base-revision-buffer-name (format "<base>%s" (file-name-nondirectory base-revision-file-name)))
-         (base-revision-buffer (get-buffer-create base-revision-buffer-name)))
-
-    ;; Save these buffers so that we can clean them up later
-    (push base-revision-buffer (lgtm--ui-state-review-file-buffers ui-state))
-    (push current-revision-buffer (lgtm--ui-state-review-file-buffers ui-state))
+         ;; Always a new buffer: another review may show the same file.
+         (base-revision-buffer (lgtm--adopt-buffer review-buffer (generate-new-buffer base-revision-buffer-name))))
 
     (with-current-buffer current-revision-buffer
       (read-only-mode)
@@ -355,7 +643,45 @@ enables development tools (e.g., LSPs) to be used during reviews."
     (with-current-buffer base-revision-buffer
       (lgtm-minor-mode))))
 
-;; Public
+(defun lgtm--close-review-file (review-buffer)
+  "Close down the ediff UI for the active file review of REVIEW-BUFFER.
+
+This jumps to the control pane first, as quitting ediff outside
+of the control pane fails."
+  (let* ((review (buffer-local-value 'lgtm--review review-buffer))
+         (ui-state (lgtm--review-ui review)))
+    (lgtm--select-ediff-control-window ui-state)
+    ;; `ediff-buffers' sessions keep their variants, so quitting does not kill
+    ;; the revision buffers; `lgtm--release-buffer' decides that below.  Drop
+    ;; any prefix argument, which would make `ediff-quit' kill them.
+    (cl-letf (((symbol-function #'y-or-n-p) (lambda (&rest _args) t)))
+      (let ((current-prefix-arg nil))
+        (call-interactively #'ediff-quit)))
+    ;; Quitting ediff killed the control buffer.
+    (setf (lgtm--ui-state-control-buffer ui-state) nil)
+
+    (setf (lgtm--review-state review)
+          (lgtm--except-value (lgtm--set-active-reviewed-file (lgtm--review-state review) nil)))
+    (posframe-delete-frame (lgtm--ui-state-posframe-buffer ui-state))
+
+    ;; Try our best to incrementally clean up buffers.  Quitting ediff
+    ;; already killed the control buffer.  The current revision buffer may
+    ;; be borrowed, in which case releasing it restores it instead.
+    ;;
+    ;; See [ref:buffer-cleanup]
+    (lgtm--release-buffer review (lgtm--ui-state-base-revision-buffer ui-state))
+    (lgtm--release-buffer review (lgtm--ui-state-current-revision-buffer ui-state))
+    (lgtm--prune-dead-buffers review)
+
+    ;; Restore the window configuration from before `ediff-buffers' ran.
+    ;;
+    ;; See [ref:ediff-window-config]
+    (when-let* ((window-config (lgtm--review-window-config review)))
+      (set-window-configuration window-config)
+      (setf (lgtm--review-window-config review) nil))
+
+    ;; Return to the top-level UI
+    (lgtm--render-review-overview-ui review-buffer)))
 
 (defun lgtm-close-review-file ()
   "Close down the ediff UI for any active file review.
@@ -363,27 +689,8 @@ enables development tools (e.g., LSPs) to be used during reviews."
 This jumps to the control pane first, as quitting ediff outside
 of the control pane fails."
   (interactive)
-  (lgtm-jump-to-ediff-control-pane)
-  (cl-letf (((symbol-function #'y-or-n-p) (lambda (&rest _args) t)))
-    (call-interactively #'ediff-quit))
-
-  (setq lgtm--current-state
-        (lgtm--except-value (lgtm--set-active-reviewed-file lgtm--current-state nil)))
-  (posframe-delete-frame lgtm--posframe-comment-buffer)
-
-  ;; Try our best to incrementally clean up buffers
-  ;;
-  ;; See [ref:buffer-cleanup]
-  (kill-buffer (lgtm--ui-state-base-revision-buffer lgtm--ui-state))
-  (kill-buffer (lgtm--ui-state-current-revision-buffer lgtm--ui-state))
-
-  ;; Restore the window configuration from before `ediff-buffers' ran.
-  ;;
-  ;; See [ref:ediff-window-save-register]
-  (jump-to-register ?±)
-
-  ;; Return to the top-level UI
-  (lgtm--render-review-overview-ui))
+  ;; Resolve the review first: quitting ediff kills the control buffer.
+  (lgtm--close-review-file (lgtm--review-root)))
 
 
 (defun lgtm-submit-comments ()
@@ -392,7 +699,8 @@ of the control pane fails."
 After local comments are successfully submitted, they are deleted
 from the local cache."
   (interactive)
-  (let* ((conf (lgtm--state-configuration lgtm--current-state))
+  (let* ((review (lgtm--current-review))
+         (conf (lgtm--state-configuration (lgtm--review-state review)))
          (submit-review-function (lgtm-configuration-submit-review-function conf)))
     (if (and submit-review-function (y-or-n-p "Publish review comments?"))
         (let ((error-result (funcall submit-review-function)))
@@ -400,21 +708,35 @@ from the local cache."
             (error "Failed to submit review: `%s'" error-result)))
       (warn "No function is defined to submit the review"))))
 
-(defun lgtm--edit-comment (edit-banner-text comment)
-  "Open the comment editor for the new COMMENT.
+(defun lgtm--edit-comment (review-buffer edit-banner-text comment)
+  "Open the comment editor for the new COMMENT in REVIEW-BUFFER's review.
 
 This updates the state to mark COMMENT as the comment being edited.
 Doing so here ensures that no call can forget to update the current comment.
 
 The EDIT-BANNER-TEXT is displayed as an overlay to show the user what editing
 context they are in."
-  (setq lgtm--current-state
-        (lgtm--except-value (lgtm--begin-comment-creation lgtm--current-state comment)))
-  (let* ((current-comment comment)
-         (buffer (get-buffer-create lgtm--comment-editor-buffer-name)))
+  (let* ((review (buffer-local-value 'lgtm--review review-buffer))
+         (ui-state (lgtm--review-ui review))
+         (current-comment comment)
+         (existing-buffer (lgtm--ui-state-comment-buffer ui-state))
+         ;; Each review has its own comment editor, which is reused while it is
+         ;; live.  Adopt the buffer before changing its major mode below; the
+         ;; back-pointer is permanent-local, so it survives the mode change.
+         (buffer (if (buffer-live-p existing-buffer)
+                     existing-buffer
+                   (lgtm--adopt-buffer
+                    review-buffer
+                    (generate-new-buffer
+                     (format "*lgtm-comment: %s*" (lgtm--review-title (lgtm--review-state review))))))))
+    (setf (lgtm--review-state review)
+          (lgtm--except-value (lgtm--begin-comment-creation (lgtm--review-state review) comment)))
+    (setf (lgtm--ui-state-comment-buffer ui-state) buffer)
     (display-buffer buffer lgtm-comment-buffer-action)
     (with-current-buffer buffer
       (erase-buffer)
+      ;; Drop the banner of a previous edit in a reused buffer.
+      (delete-all-overlays)
 
       (when (eq 'simple lgtm-comment-editor-banner)
         (let ((ov (make-overlay (point-min) (point-min))))
@@ -436,9 +758,11 @@ context they are in."
 Top-level comments are associated with the review and not a range of code."
   (interactive)
   ;; Create a comment object with a new unique identifier
-  (let* ((config (lgtm--state-configuration lgtm--current-state))
+  (let* ((review-buffer (lgtm--review-root))
+         (review (buffer-local-value 'lgtm--review review-buffer))
+         (config (lgtm--state-configuration (lgtm--review-state review)))
          (comment (lgtm--make-new-comment config nil)))
-    (lgtm--edit-comment "Editing a top level comment" comment)))
+    (lgtm--edit-comment review-buffer "Editing a top level comment" comment)))
 
 (defun lgtm-mark-selected-modified-file-reviewed ()
   "Mark the modified file selected in the UI as having been reviewed.
@@ -447,30 +771,45 @@ Note that opening a modified file in the review UI does not automatically mark
 it as reviewed; explicit marking is required to change the state.  Files do not
 need to be explicitly marked as reviewed to submit a review."
   (interactive)
-  (let* ((selected-section (magit-section-at))
+  (let* ((review-buffer (lgtm--review-root))
+         (review (buffer-local-value 'lgtm--review review-buffer))
+         (selected-section (magit-section-at))
          (modified-file (magit-section-ident-value selected-section))
-         (conf (lgtm--state-configuration lgtm--current-state)))
+         (conf (lgtm--state-configuration (lgtm--review-state review))))
     (funcall (lgtm--file-review-state-backend-mark-reviewed (lgtm-configuration-review-state-backend conf)) modified-file)
     (let* ((selected-section (magit-section-at))
            (section-start-pos (marker-position (slot-value selected-section 'start))))
       (magit-section-hide selected-section)
-      (lgtm--render-review-overview-ui)
+      (lgtm--render-review-overview-ui review-buffer)
       (goto-char section-start-pos))))
 
 (defun lgtm-mark-selected-modified-file-unreviewed ()
   "Mark the modified file selected in the UI as having not been reviewed."
   (interactive)
-  (let* ((selected-section (magit-section-at))
+  (let* ((review-buffer (lgtm--review-root))
+         (review (buffer-local-value 'lgtm--review review-buffer))
+         (selected-section (magit-section-at))
          (modified-file (magit-section-ident-value selected-section))
-         (conf (lgtm--state-configuration lgtm--current-state)))
+         (conf (lgtm--state-configuration (lgtm--review-state review))))
     (funcall (lgtm--file-review-state-backend-mark-unreviewed (lgtm-configuration-review-state-backend conf)) modified-file)
-    (lgtm--render-review-overview-ui)))
+    (lgtm--render-review-overview-ui review-buffer)))
 
-(defun lgtm--ediff-control-window ()
-  "Return the window for the ediff control buffer."
-  (seq-find (lambda (it)
-              (with-selected-window it ediff-control-buffer))
-            (window-list)))
+(defun lgtm--ediff-control-window (ui-state)
+  "Return the window showing UI-STATE's ediff control buffer, or nil.
+
+Windows on all frames are considered.  This only looks at the control
+buffer of UI-STATE, so other ediff sessions are never picked up."
+  (when-let* ((buffer (lgtm--ui-state-control-buffer ui-state))
+              ((buffer-live-p buffer)))
+    (get-buffer-window buffer t)))
+
+(defun lgtm--select-ediff-control-window (ui-state)
+  "Select the window showing UI-STATE's ediff control buffer.
+
+Signal a `user-error' if there is no such window."
+  (if-let* ((window (lgtm--ediff-control-window ui-state)))
+      (select-window window)
+    (user-error "No ediff control window for this lgtm review")))
 
 (defun lgtm-next-hunk ()
   "Go to the next hunk."
@@ -498,7 +837,7 @@ non-nil, set them as the current states."
             (with-selected-window (get-buffer-window current-revision-buffer)
               (goto-char current-file-location)))
 
-          (with-selected-window (lgtm--ediff-control-window)
+          (with-selected-window (lgtm--ediff-control-window ui-state)
             (let ((last-command-event ?b))
               (ediff-jump-to-difference-at-point nil)))
 
@@ -509,7 +848,7 @@ non-nil, set them as the current states."
           (when base-file-location
             (with-selected-window (get-buffer-window base-revision-buffer)
               (goto-char base-file-location))))
-      (with-selected-window (lgtm--ediff-control-window)
+      (with-selected-window (lgtm--ediff-control-window ui-state)
         (lgtm-next-hunk)))))
 
 (defun lgtm--get-comment-overlays (comment)
@@ -575,17 +914,18 @@ Returns the inserted section."
             (lgtm--render-string-with-comment-mode content indent comment-face))
           (insert "\n\n"))))))
 
-(defun lgtm--render-comment-thread (selected-index threads thread target-buffer)
+(defun lgtm--render-comment-thread (comment-manager selected-index threads thread target-buffer)
   "Render THREAD of THREADS into TARGET-BUFFER using magit-sections.
 
-The SELECTED-INDEX is passed in so that the highlighted comment in the
-thread (if any) can be rendered distinctively.
+The comments are read from COMMENT-MANAGER.  The SELECTED-INDEX is passed
+in so that the highlighted comment in the thread (if any) can be rendered
+distinctively.
 
 Returns the position (as a `marker') of the selected comment in the
 thread.  There is an invariant that there is always a selected comment
 in each active thread, so this always returns non-nil."
   (let ((linear-comments (lgtm-comment-thread-linearize-with-depth
-                          threads (lgtm--state-comment-manager lgtm--current-state) 0 thread))
+                          threads comment-manager 0 thread))
         (selected-section nil))
     (with-current-buffer target-buffer
       (let ((inhibit-read-only t))
@@ -603,17 +943,20 @@ in each active thread, so this always returns non-nil."
     (cl-assert selected-section t "Invariant: If a thread is selected, it has a selected (focused) comment in it")
     (oref selected-section start)))
 
-(defun lgtm--add-comment-overlays (buffer selected-index depth threads thread)
+(defun lgtm--add-comment-overlays (review buffer selected-index depth threads thread)
   "Add overlays for THREAD of THREADS in the currently-viewed file BUFFER.
 
-The SELECTED-INDEX is the highlighted comment, if any.  Indent the
-comment according to DEPTH, which encodes the reply structure.  Also
-scroll to the selected comment so that it is visible.
+The comments are read from the state of REVIEW.  The SELECTED-INDEX is
+the highlighted comment, if any.  Indent the comment according to DEPTH,
+which encodes the reply structure.  Also scroll to the selected comment
+so that it is visible.
 
 The THREAD rooted at this comment is rendered in a posframe if this
 comment is selected."
-  (let ((root-comment (lgtm--comment-manager-get (lgtm--state-comment-manager lgtm--current-state)
-                                                 (lgtm--comment-thread-value thread))))
+  (let* ((comment-manager (lgtm--state-comment-manager (lgtm--review-state review)))
+         (posframe-buffer (lgtm--ui-state-posframe-buffer (lgtm--review-ui review)))
+         (root-comment (lgtm--comment-manager-get comment-manager
+                                                  (lgtm--comment-thread-value thread))))
 
     ;; Install the region overlay
     (let* ((ov (lgtm--get-comment-region-overlay buffer root-comment)))
@@ -637,8 +980,8 @@ comment is selected."
       (overlay-put ov 'lgtm-comment-id (lgtm-comment-ref root-comment))
       (overlay-put ov 'lgtm-overlay-type 'header)
       (when (and is-selected (posframe-workable-p))
-        (let ((selected-pos (lgtm--render-comment-thread selected-index threads thread (get-buffer-create lgtm--posframe-comment-buffer))))
-          (posframe-show lgtm--posframe-comment-buffer
+        (let ((selected-pos (lgtm--render-comment-thread comment-manager selected-index threads thread (get-buffer-create posframe-buffer))))
+          (posframe-show posframe-buffer
                          :hidehandler #'posframe-hidehandler-when-buffer-switch
                          :border-width 1
                          :height lgtm-comment-thread-frame-height
@@ -648,7 +991,7 @@ comment is selected."
           ;; to do this after showing it, as showing the frame seems to reset the point.  I.e.,
           ;; setting the point when rendering the contents of the comment buffer seems to have no
           ;; effect.
-          (posframe-funcall lgtm--posframe-comment-buffer #'goto-char selected-pos)))
+          (posframe-funcall posframe-buffer #'goto-char selected-pos)))
       (with-temp-buffer
         (lgtm--render-string-with-comment-mode header-content (* tab-width depth))
         (insert "\n")
@@ -661,68 +1004,90 @@ comment is selected."
             (message "going to line %d" (lgtm-comment-file-location-start-line (lgtm--comment-file-location root-comment)))
             (goto-line (lgtm-comment-file-location-start-line (lgtm--comment-file-location root-comment)))))))))
 
-(defun lgtm--init-comment-overlays (state modified-file)
+(defun lgtm--init-comment-overlays (review modified-file)
   "Initialize comment overlays for the given MODIFIED-FILE file.
 
-This reads the comments from STATE and the buffers from `lgtm--ui-state'."
-  (let* ((comment-manager (lgtm--state-comment-manager state))
+This reads the comments from the state of REVIEW and the buffers from its
+UI state."
+  (let* ((state (lgtm--review-state review))
+         (ui-state (lgtm--review-ui review))
+         (comment-manager (lgtm--state-comment-manager state))
          (modified-file-state (lgtm--file-state state modified-file))
          (selected-comment (lgtm--modified-file-state-selected-comment modified-file-state))
          (base-pool (lgtm--modified-file-state-base-threads modified-file-state))
          (current-pool (lgtm--modified-file-state-current-threads modified-file-state))
          (base-threads (lgtm--comment-threads-as-alist base-pool comment-manager))
          (current-threads (lgtm--comment-threads-as-alist current-pool comment-manager))
-         (base-buffer (lgtm--ui-state-base-revision-buffer lgtm--ui-state))
-         (current-buffer (lgtm--ui-state-current-revision-buffer lgtm--ui-state)))
+         (base-buffer (lgtm--ui-state-base-revision-buffer ui-state))
+         (current-buffer (lgtm--ui-state-current-revision-buffer ui-state)))
 
     (seq-doseq (threads-at-loc base-threads)
       (let ((threads (aref threads-at-loc 1)))
         (seq-doseq (thread threads)
-          (lgtm--add-comment-overlays base-buffer selected-comment 0 base-pool thread))))
+          (lgtm--add-comment-overlays review base-buffer selected-comment 0 base-pool thread))))
 
     (seq-doseq (threads-at-loc current-threads)
       (let ((threads (aref threads-at-loc 1)))
         (seq-doseq (thread threads)
-          (lgtm--add-comment-overlays current-buffer selected-comment 0 current-pool thread))))))
+          (lgtm--add-comment-overlays review current-buffer selected-comment 0 current-pool thread))))))
 
-(defun lgtm--initialize-ediff-view (state modified-file)
-  "Initialize the ediff view.
+(defun lgtm--initialize-ediff-view (review-buffer modified-file)
+  "Initialize the ediff view of MODIFIED-FILE in REVIEW-BUFFER's review.
 
-This reads the STATE and MODIFIED-FILE to set up ediff windows."
-  ;; Save the window configuration into a register so that we can restore it later.
-  ;; The register is a difficult to type character so that it is extremely unlikely
-  ;; to collide with registers that a user would use themselves.
-  ;;
-  ;; [tag:ediff-window-save-register]
-  (window-configuration-to-register ?±)
-  (cl-letf* (((symbol-function #'ediff-set-keys) #'ignore)
-             (base-revision-buffer (lgtm--ui-state-base-revision-buffer lgtm--ui-state))
-             (current-revision-buffer (lgtm--ui-state-current-revision-buffer lgtm--ui-state)))
-    (setq lgtm--current-state
-          (lgtm--except-value (lgtm--set-active-reviewed-file state modified-file)))
-    (ediff-buffers base-revision-buffer current-revision-buffer)
+The revision buffers are read from the review's UI state.  The ediff
+control buffer is recorded in the UI state and adopted by the review."
+  (let* ((review (buffer-local-value 'lgtm--review review-buffer))
+         (ui-state (lgtm--review-ui review))
+         (control-buffer nil))
+    ;; Save the window configuration in the review so that closing the file
+    ;; review can restore it.
+    ;;
+    ;; [tag:ediff-window-config]
+    (setf (lgtm--review-window-config review) (current-window-configuration))
+    (cl-letf* (((symbol-function #'ediff-set-keys) #'ignore)
+               (base-revision-buffer (lgtm--ui-state-base-revision-buffer ui-state))
+               (current-revision-buffer (lgtm--ui-state-current-revision-buffer ui-state)))
+      (setf (lgtm--review-state review)
+            (lgtm--except-value (lgtm--set-active-reviewed-file (lgtm--review-state review) modified-file)))
+      ;; Ediff runs its startup hooks with the new control buffer current.
+      ;; Capturing it there does not depend on which window ends up selected
+      ;; (see `ediff-select-control-window-on-setup').
+      (ediff-buffers base-revision-buffer current-revision-buffer
+                     (list (lambda () (setq control-buffer (current-buffer)))))
+      (cl-assert (buffer-live-p control-buffer) t "Ediff did not create a control buffer")
 
-    ;; Set bindings for the ediff control pane
-    (with-selected-window (lgtm--ediff-control-window)
-      (lgtm-ediff-mode)
-      ;; Ediff rebuilds its window layout in response to many commands (e.g.,
-      ;; `ediff-recenter'); re-hide the empty pane whenever that happens.  This
-      ;; must be added after `lgtm-ediff-mode', as changing the major mode
-      ;; clears buffer-local hooks.
-      (add-hook 'ediff-after-setup-windows-hook #'lgtm--hide-empty-ediff-pane nil t))
+      ;; Record and adopt the control buffer right away: `lgtm--hide-empty-ediff-pane'
+      ;; and the commands bound in `lgtm-ediff-mode' find the review through it.
+      (setf (lgtm--ui-state-control-buffer ui-state) control-buffer)
+      (lgtm--adopt-buffer review-buffer control-buffer)
 
-    (lgtm--init-comment-overlays lgtm--current-state modified-file)
-    (lgtm--restore-saved-buffer-locations lgtm--ui-state modified-file)
+      ;; Set bindings for the ediff control pane
+      (with-selected-window (lgtm--ediff-control-window ui-state)
+        (lgtm-ediff-mode)
+        ;; Ediff rebuilds its window layout in response to many commands (e.g.,
+        ;; `ediff-recenter'); re-hide the empty pane whenever that happens.  This
+        ;; must be added after `lgtm-ediff-mode', as changing the major mode
+        ;; clears buffer-local hooks.
+        (add-hook 'ediff-after-setup-windows-hook #'lgtm--hide-empty-ediff-pane nil t))
 
-    (with-selected-window (lgtm--ediff-control-window)
-      (lgtm--hide-empty-ediff-pane))))
+      (lgtm--init-comment-overlays review modified-file)
+      (lgtm--restore-saved-buffer-locations ui-state modified-file)
+
+      (with-selected-window (lgtm--ediff-control-window ui-state)
+        (lgtm--hide-empty-ediff-pane)))))
 
 (defun lgtm--hide-empty-ediff-pane ()
   "Delete the ediff pane for the empty side of an added or deleted file.
 
 These panes don't add any information and just take up screen space.  This
-must be called with the ediff control buffer current."
-  (when-let* ((modified-file (lgtm--state-active-reviewed-file lgtm--current-state))
+must be called with the ediff control buffer current; the control buffer
+must have been adopted by a review (see `lgtm--adopt-buffer').  This is
+also run from `ediff-after-setup-windows-hook', so it does nothing if the
+buffer is not part of a live review."
+  (when-let* ((review (condition-case nil
+                          (lgtm--current-review)
+                        (user-error nil)))
+              (modified-file (lgtm--state-active-reviewed-file (lgtm--review-state review)))
               (window (pcase (lgtm--modified-file-ref-modification-type modified-file)
                         ('lgtm-modification-type-added ediff-window-A)
                         ('lgtm-modification-type-deleted ediff-window-B))))
@@ -783,88 +1148,98 @@ ARG is interpreted as in `ediff-scroll-horizontally'."
 (defun lgtm-next-thread ()
   "Select the next comment in the current file version being reviewed."
   (interactive)
-  (let ((active-reviewed-file (lgtm--state-active-reviewed-file lgtm--current-state)))
+  (let* ((review (lgtm--current-review))
+         (active-reviewed-file (lgtm--state-active-reviewed-file (lgtm--review-state review))))
     (when active-reviewed-file
-      (lgtm--update-state lgtm-select-next-thread
-                          (or (lgtm--get-selected-buffer-tag)
+      (lgtm--update-state review lgtm-select-next-thread
+                          (or (lgtm--get-selected-buffer-tag review)
                               (error "Either the base or current buffer must be selected")))
-      (lgtm--init-comment-overlays lgtm--current-state active-reviewed-file))))
+      (lgtm--init-comment-overlays review active-reviewed-file))))
 
 (defun lgtm-previous-thread ()
   "Select the previous comment in the current file version being reviewed."
   (interactive)
-  (let ((active-reviewed-file (lgtm--state-active-reviewed-file lgtm--current-state)))
+  (let* ((review (lgtm--current-review))
+         (active-reviewed-file (lgtm--state-active-reviewed-file (lgtm--review-state review))))
     (when active-reviewed-file
-      (lgtm--update-state lgtm-select-previous-thread
-                          (or (lgtm--get-selected-buffer-tag)
+      (lgtm--update-state review lgtm-select-previous-thread
+                          (or (lgtm--get-selected-buffer-tag review)
                               (error "Either the base or current buffer must be selected")))
-      (lgtm--init-comment-overlays lgtm--current-state active-reviewed-file))))
+      (lgtm--init-comment-overlays review active-reviewed-file))))
 
 (defun lgtm-next-comment ()
   "Select the next comment in the current thread."
   (interactive)
-  (let ((active-reviewed-file (lgtm--state-active-reviewed-file lgtm--current-state)))
+  (let* ((review (lgtm--current-review))
+         (active-reviewed-file (lgtm--state-active-reviewed-file (lgtm--review-state review))))
     (when active-reviewed-file
-      (lgtm--update-state lgtm-select-next-comment)
-      (lgtm--init-comment-overlays lgtm--current-state active-reviewed-file))))
+      (lgtm--update-state review lgtm-select-next-comment)
+      (lgtm--init-comment-overlays review active-reviewed-file))))
 
 (defun lgtm-previous-comment ()
   "Select the previous comment in the current thread."
   (interactive)
-  (let ((active-reviewed-file (lgtm--state-active-reviewed-file lgtm--current-state)))
+  (let* ((review (lgtm--current-review))
+         (active-reviewed-file (lgtm--state-active-reviewed-file (lgtm--review-state review))))
     (when active-reviewed-file
-      (lgtm--update-state lgtm-select-previous-comment)
-      (lgtm--init-comment-overlays lgtm--current-state active-reviewed-file))))
+      (lgtm--update-state review lgtm-select-previous-comment)
+      (lgtm--init-comment-overlays review active-reviewed-file))))
 
 (defun lgtm-clear-selected-comment ()
   "Deselect the currently selected comment in the current review buffer."
   (interactive)
-  (let ((active-reviewed-file (lgtm--state-active-reviewed-file lgtm--current-state)))
+  (let* ((review (lgtm--current-review))
+         (active-reviewed-file (lgtm--state-active-reviewed-file (lgtm--review-state review))))
     (when active-reviewed-file
-      (lgtm--update-state lgtm--clear-selection)
-      (posframe-delete-frame lgtm--posframe-comment-buffer)
-      (lgtm--init-comment-overlays lgtm--current-state active-reviewed-file))))
+      (lgtm--update-state review lgtm--clear-selection)
+      (posframe-delete-frame (lgtm--ui-state-posframe-buffer (lgtm--review-ui review)))
+      (lgtm--init-comment-overlays review active-reviewed-file))))
 
 (defun lgtm-review-selected-modified-file ()
   "Show the review UI for the modified file selected in the overview UI."
   (interactive)
-  (let* ((selected-section (magit-section-at))
+  (let* ((review-buffer (lgtm--review-root))
+         (selected-section (magit-section-at))
          (modified-file (magit-section-ident-value selected-section)))
-    (lgtm--setup-review-buffers lgtm--ui-state modified-file)
-    (lgtm--initialize-ediff-view lgtm--current-state modified-file)))
+    (lgtm--setup-review-buffers review-buffer modified-file)
+    (lgtm--initialize-ediff-view review-buffer modified-file)))
 
 (defun lgtm-reply-to-selected-comment ()
   "Create a reply to the selected comment, if any."
   (interactive)
-  (let ((active-reviewed-file (lgtm--state-active-reviewed-file lgtm--current-state)))
+  (let* ((review-buffer (lgtm--review-root))
+         (review (buffer-local-value 'lgtm--review review-buffer))
+         (state (lgtm--review-state review))
+         (active-reviewed-file (lgtm--state-active-reviewed-file state)))
     (if active-reviewed-file
-        (let* ((active-file-state (lgtm--file-state lgtm--current-state active-reviewed-file))
-               (comment-manager (lgtm--state-comment-manager lgtm--current-state))
+        (let* ((active-file-state (lgtm--file-state state active-reviewed-file))
+               (comment-manager (lgtm--state-comment-manager state))
                (selected-comment (lgtm--modified-file-state-selected-comment active-file-state)))
           (when selected-comment
             (let* ((parent-comment-ref (lgtm--selected-comment-comment selected-comment))
                    (parent-comment (lgtm--comment-manager-get comment-manager parent-comment-ref))
                    (reply-to-id (lgtm-comment-reply-to-id parent-comment))
-                   (config (lgtm--state-configuration lgtm--current-state))
+                   (config (lgtm--state-configuration state))
                    (loc (lgtm-comment-location parent-comment))
                    (reply-comment (lgtm--make-new-comment config reply-to-id loc)))
 
-              (lgtm--edit-comment "Editing reply comment" reply-comment))))
+              (lgtm--edit-comment review-buffer "Editing reply comment" reply-comment))))
       ;; This is a top-level comment
       (let* ((current-section (magit-current-section))
              (attached-value (oref current-section value)))
         (if (lgtm-comment-p attached-value)
           (let* ((reply-to-id (lgtm-comment-reply-to-id attached-value))
-                 (config (lgtm--state-configuration lgtm--current-state))
+                 (config (lgtm--state-configuration state))
                  (reply-comment (lgtm--make-new-comment config reply-to-id)))
-            (lgtm--edit-comment "Editing top-level reply comment" reply-comment))
+            (lgtm--edit-comment review-buffer "Editing top-level reply comment" reply-comment))
           (warn "Selected section is not a comment that can be replied to"))))))
 
-(defun lgtm--create-comment-at-point (state)
-  "Create a new comment at the point based on STATE."
-  (let* ((config (lgtm--state-configuration state))
+(defun lgtm--create-comment-at-point (review)
+  "Create a new comment at the point based on the state of REVIEW."
+  (let* ((state (lgtm--review-state review))
+         (config (lgtm--state-configuration state))
          (active-reviewed-file (lgtm--state-active-reviewed-file state))
-         (selected-buffer-tag (lgtm--get-selected-buffer-tag)))
+         (selected-buffer-tag (lgtm--get-selected-buffer-tag review)))
     (cl-assert (not (eq nil selected-buffer-tag)) t "This function must be called in the context of an active review.")
     (let* ((loc (lgtm-comment-location-at-point active-reviewed-file selected-buffer-tag)))
       (lgtm--make-new-comment config nil loc))))
@@ -874,16 +1249,17 @@ ARG is interpreted as in `ediff-scroll-horizontally'."
 
 If the comment is new/draft, edit it.  Otherwise, create a reply and edit it."
   (interactive)
-  (let ((comment (lgtm--create-comment-at-point lgtm--current-state)))
+  (let* ((review-buffer (lgtm--review-root))
+         (comment (lgtm--create-comment-at-point (buffer-local-value 'lgtm--review review-buffer))))
     ;; After we get the location, clear the mark in case the user had highlighted a region to
     ;; comment on
     (deactivate-mark)
-    (lgtm--edit-comment "Editing a new file comment" comment)))
+    (lgtm--edit-comment review-buffer "Editing a new file comment" comment)))
 
 (defun lgtm-jump-to-ediff-control-pane ()
   "From the ediff review panes, jump back to the control pane."
   (interactive)
-  (select-window (lgtm--ediff-control-window)))
+  (lgtm--select-ediff-control-window (lgtm--review-ui (lgtm--current-review))))
 
 (defun lgtm-approve ()
   "Approve the review.
@@ -891,28 +1267,26 @@ If the comment is new/draft, edit it.  Otherwise, create a reply and edit it."
 This uses the approval function from the configuration, if defined,
 to submit the approval to the server."
   (interactive)
-  (let* ((conf (lgtm--state-configuration lgtm--current-state))
+  (let* ((review (lgtm--current-review))
+         (conf (lgtm--state-configuration (lgtm--review-state review)))
          (approve-function (lgtm-configuration-approve-review-function conf)))
     (message "Approving review")
     (if (and approve-function (y-or-n-p "Approve change?"))
         (funcall approve-function)
       (warn "No review approval function is defined"))))
 
+(defun lgtm--shutdown-review (review-buffer)
+  "Shut down the review owned by REVIEW-BUFFER by killing REVIEW-BUFFER.
+
+The cleanup itself (releasing the review's buffers and running the
+backend shutdown hook) is done by `lgtm--kill-review-buffer', so killing
+the buffer in any other way cleans up the same way."
+  (kill-buffer review-buffer))
+
 (defun lgtm-shutdown ()
-  "Shut down the LGTM session."
+  "Shut down the LGTM review that the current buffer belongs to."
   (interactive)
-  (let* ((conf (lgtm--state-configuration lgtm--current-state))
-         (shutdown-hook (lgtm-configuration-shutdown-hook conf)))
-    (when shutdown-hook
-      (funcall shutdown-hook))
-
-    ;; Clean up any file review buffers that were not already killed
-    ;;
-    ;; See [ref:buffer-cleanup].
-    (seq-doseq (buffer (lgtm--ui-state-review-file-buffers lgtm--ui-state))
-      (kill-buffer buffer))
-
-    (kill-buffer (get-buffer lgtm--overview-buffer-name))))
+  (lgtm--shutdown-review (lgtm--review-root)))
 
 (defun lgtm-refresh-remote-conversations ()
   "Re-fetch the remote conversation state.
@@ -921,48 +1295,67 @@ This function overwrites all of the comment state.  If there are any
 unpublished comments, it asks the user to confirm that unpublished
 comments will be lost."
   (interactive)
-  (let* ((conf (lgtm--state-configuration lgtm--current-state))
+  (let* ((review-buffer (lgtm--review-root))
+         (review (buffer-local-value 'lgtm--review review-buffer))
+         (conf (lgtm--state-configuration (lgtm--review-state review)))
          (get-remote-conversations (lgtm-configuration-get-remote-conversations-function conf)))
 
     (if get-remote-conversations
         (progn
           ;; Replaces all comment state; on failure the state is unchanged
-          (setq lgtm--current-state (lgtm--except-value (lgtm-add-remote-comments lgtm--current-state)))
+          (setf (lgtm--review-state review)
+                (lgtm--except-value (lgtm-add-remote-comments (lgtm--review-state review))))
           (message "Fetched %d comments"
-                   (hash-table-count (lgtm--comment-manager-comments (lgtm--state-comment-manager lgtm--current-state))))
+                   (hash-table-count (lgtm--comment-manager-comments (lgtm--state-comment-manager (lgtm--review-state review)))))
 
           ;; Immediately re-render the UI to reflect the change
           ;;
           ;; The only outstanding comment references are in the Magit sections containing comments.
           ;; They will all be cleared by this operation.
-          (when (lgtm--state-active-reviewed-file lgtm--current-state)
-            (lgtm-close-review-file))
-          (lgtm--render-review-overview-ui))
+          (when (lgtm--state-active-reviewed-file (lgtm--review-state review))
+            (lgtm--close-review-file review-buffer))
+          (lgtm--render-review-overview-ui review-buffer))
       (warn "No remote conversation fetching function defined"))))
 
 (defun lgtm-start (conf)
   "Review the given changeset.
 
-The backend-specific entrypoint is expected to pass in the necessary CONF."
+The backend-specific entrypoint is expected to pass in the necessary CONF.
+
+Several reviews can run at once, each in its own top-level buffer.  If a
+review of the same changeset (by `lgtm-configuration-changeset-url') is
+already running, switch to its buffer instead of starting another one.
+In that case CONF is not used, so its shutdown hook is run right away to
+release whatever the backend set up for it.
+
+Return the top-level review buffer."
   (seq-doseq (repository (lgtm-configuration-repositories conf))
     (cl-assert (file-name-absolute-p (lgtm-repository-path repository)) t "All repository paths must be absolute"))
 
-  (when lgtm--current-state
-    (message "Cleaning up the previous lgtm session")
-    (lgtm-shutdown))
+  (if-let* ((existing-buffer (lgtm--find-review-buffer (lgtm-configuration-changeset-url conf))))
+      (let ((shutdown-hook (lgtm-configuration-shutdown-hook conf))
+            (existing-conf (lgtm--state-configuration
+                            (lgtm--review-state (buffer-local-value 'lgtm--review existing-buffer)))))
+        (message "Switching to the running review of %s" (lgtm-configuration-changeset-url conf))
+        ;; Never run the hook that the running review still depends on.
+        (when (and shutdown-hook
+                   (not (eq shutdown-hook (lgtm-configuration-shutdown-hook existing-conf))))
+          (funcall shutdown-hook))
+        (lgtm--render-review-overview-ui existing-buffer)
+        existing-buffer)
 
-  (message "Start review")
+    (message "Start review")
 
-  (let* ((get-remote-conversations (lgtm-configuration-get-remote-conversations-function conf))
-         (modified-files (lgtm--compute-modified-files (lgtm-configuration-repositories conf)))
-         (state (lgtm--state-initial conf modified-files)))
+    (let* ((get-remote-conversations (lgtm-configuration-get-remote-conversations-function conf))
+           (modified-files (lgtm--compute-modified-files (lgtm-configuration-repositories conf)))
+           (state (lgtm--state-initial conf modified-files)))
 
-    (when get-remote-conversations
-      (setq state (lgtm--except-value (lgtm-add-remote-comments state))))
+      (when get-remote-conversations
+        (setq state (lgtm--except-value (lgtm-add-remote-comments state))))
 
-    (setq lgtm--current-state state)
-    (setq lgtm--ui-state (make-lgtm--ui-state))
-    (lgtm--render-review-overview-ui)))
+      (let ((review-buffer (lgtm--make-review-buffer state)))
+        (lgtm--render-review-overview-ui review-buffer)
+        review-buffer))))
 
 ;; Mode definitions
 

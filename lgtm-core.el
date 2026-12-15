@@ -131,10 +131,13 @@ Signal a `user-error' with the message if RESULT is an error."
     (`[lgtm-except-error ,msg] (user-error "%s" (if (stringp msg) msg (format "%S" msg))))
     (_ (error "Not a model `except' value: %S" result))))
 
-(defmacro lgtm--update-state (op &rest args)
-  "Replace `lgtm--current-state' with (OP `lgtm--current-state' ARGS...).
-OP must be a model operation returning a new state."
-  `(setq lgtm--current-state (,op lgtm--current-state ,@args)))
+(defmacro lgtm--update-state (review op &rest args)
+  "Replace the state of REVIEW with (OP STATE ARGS...).
+REVIEW is an `lgtm--review'.  OP must be a model operation returning a
+new state."
+  (let ((r (make-symbol "review")))
+    `(let ((,r ,review))
+       (setf (lgtm--review-state ,r) (,op (lgtm--review-state ,r) ,@args)))))
 
 (defun lgtm--file-state (state file-ref)
   "Return the `lgtm--modified-file-state' of FILE-REF in STATE, or nil."

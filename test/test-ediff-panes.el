@@ -26,11 +26,12 @@ non-empty buffer."
          (contents (if added current base))
          (ediff-window-setup-function #'ediff-setup-windows-plain)
          (ediff-split-window-function #'split-window-horizontally)
-         (lgtm--current-state
-          (lgtm--state--create
-           nil
-           (lgtm--modified-file-ref--create nil modification-type nil nil nil nil)
-           nil nil nil))
+         (review-buffer (lgtm--make-review-buffer
+                         (lgtm--state--create
+                          nil
+                          (lgtm--modified-file-ref--create nil modification-type nil nil nil nil)
+                          nil nil nil)
+                         (generate-new-buffer-name " *test-lgtm-review*")))
          (window-config (current-window-configuration))
          control)
     (unwind-protect
@@ -47,8 +48,12 @@ non-empty buffer."
                                            (eq ediff-buffer-A base))))
                                   (buffer-list)))
           (should control)
+          ;; This mirrors the setup in `lgtm--initialize-ediff-view'.
+          (setf (lgtm--ui-state-control-buffer
+                 (lgtm--review-ui (buffer-local-value 'lgtm--review review-buffer)))
+                control)
+          (lgtm--adopt-buffer review-buffer control)
           (with-current-buffer control
-            ;; This mirrors the setup in `lgtm--initialize-ediff-view'.
             (lgtm-ediff-mode)
             (add-hook 'ediff-after-setup-windows-hook #'lgtm--hide-empty-ediff-pane nil t)
             (lgtm--hide-empty-ediff-pane)
@@ -58,13 +63,15 @@ non-empty buffer."
           (let ((ediff-keep-variants t))
             (ediff-really-quit nil))))
       (mapc (lambda (b) (when (buffer-live-p b) (kill-buffer b)))
-            (list base current control))
+            (list base current control review-buffer))
       (set-window-configuration window-config))))
 
 (defun test-ediff-panes--hidden-window ()
-  "Return the ediff window variable value that should be hidden."
+  "Return the ediff window variable value that should be hidden.
+This must be called with the ediff control buffer current."
   (if (eq (lgtm--modified-file-ref-modification-type
-           (lgtm--state-active-reviewed-file lgtm--current-state))
+           (lgtm--state-active-reviewed-file
+            (lgtm--review-state (lgtm--current-review))))
           'lgtm-modification-type-added)
       ediff-window-A
     ediff-window-B))
@@ -152,6 +159,44 @@ Each call is (FUNCTION WINDOW AMOUNT)."
          (let ((last-command-event ?<))
            (lgtm-ediff-scroll-horizontally nil)))
        (should (equal (nreverse calls) '((vertical 3) (horizontal nil))))))))
+
+(ert-deftest test-ediff-control-window-uses-ui-state ()
+  "The control window comes from the review's UI state, not the window list.
+
+Another buffer that looks like an ediff control buffer is shown and
+selected, so scanning `window-list' from the selected window would find it
+first."
+  (test-ediff-panes--run
+   'lgtm-modification-type-modified
+   (lambda (_contents)
+     (let* ((control (current-buffer))
+            (ui-state (lgtm--review-ui (lgtm--current-review)))
+            (decoy (generate-new-buffer " *test-other-ediff-control*")))
+       (unwind-protect
+           (progn
+             (with-current-buffer decoy
+               (setq-local ediff-control-buffer decoy))
+             (let ((decoy-window (split-window ediff-window-A)))
+               (set-window-buffer decoy-window decoy)
+               (with-selected-window decoy-window
+                 (should (eq (window-buffer (lgtm--ediff-control-window ui-state)) control))
+                 (with-current-buffer (lgtm--review-root control)
+                   (lgtm-jump-to-ediff-control-pane))
+                 (should (eq (window-buffer (selected-window)) control)))))
+         (kill-buffer decoy))))))
+
+(ert-deftest test-ediff-control-window-without-control-buffer ()
+  "Without a live control buffer there is no control window to jump to."
+  (should-not (lgtm--ediff-control-window (make-lgtm--ui-state)))
+  (let ((dead (generate-new-buffer " *test-dead-control*")))
+    (kill-buffer dead)
+    (should-not (lgtm--ediff-control-window (make-lgtm--ui-state :control-buffer dead))))
+  (let ((review-buffer (lgtm--make-review-buffer
+                        nil (generate-new-buffer-name " *test-lgtm-review*"))))
+    (unwind-protect
+        (with-current-buffer review-buffer
+          (should-error (lgtm-jump-to-ediff-control-pane) :type 'user-error))
+      (kill-buffer review-buffer))))
 
 (provide 'test-ediff-panes)
 

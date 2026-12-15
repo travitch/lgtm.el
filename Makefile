@@ -8,7 +8,8 @@ test:
 		$(TEST_DIR)/test-git-parsing.el \
 		$(TEST_DIR)/test-git-analysis.el \
 		$(TEST_DIR)/test-github-utils.el \
-		$(TEST_DIR)/test-ediff-panes.el
+		$(TEST_DIR)/test-ediff-panes.el \
+		$(TEST_DIR)/test-review-buffers.el
 
 # Extracted Lean model.  The generated file is checked in, so `clean` does
 # not remove it.

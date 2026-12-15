@@ -1,0 +1,546 @@
+;; test-review-buffers.el -*- lexical-binding: t; -*-
+;;
+;; Tests for the per-buffer review state: reviews live in their top-level
+;; buffers, several reviews can run at once, and killing a top-level buffer
+;; cleans up everything that belongs to its review.
+;;
+;; Each test drives `lgtm-start' against a small temporary git repository
+;; whose last commit modifies a.txt and adds b.txt.
+
+(require 'ert)
+(require 'cl-lib)
+(require 'lgtm)
+
+;;; Code:
+
+(defun test-review-buffers--git (dir &rest args)
+  "Run git with ARGS in DIR, signaling an error if it fails."
+  (let ((default-directory dir))
+    (unless (zerop (apply #'call-process "git" nil nil nil
+                          "-c" "user.name=lgtm-test" "-c" "user.email=lgtm-test@example.com"
+                          "-c" "commit.gpgsign=false" "-c" "init.defaultBranch=main"
+                          args))
+      (error "Command failed: git %S" args))))
+
+(defun test-review-buffers--make-repo ()
+  "Create a temporary git repository with two commits and return its path."
+  (let ((dir (file-name-as-directory (make-temp-file "lgtm-test-repo" t))))
+    (test-review-buffers--git dir "init" "-q")
+    (with-temp-file (expand-file-name "a.txt" dir) (insert "one\ntwo\nthree\n"))
+    (test-review-buffers--git dir "add" "a.txt")
+    (test-review-buffers--git dir "commit" "-q" "-m" "one")
+    (with-temp-file (expand-file-name "a.txt" dir) (insert "one\nTWO\nthree\nfour\n"))
+    (with-temp-file (expand-file-name "b.txt" dir) (insert "new file\n"))
+    (test-review-buffers--git dir "add" "a.txt" "b.txt")
+    (test-review-buffers--git dir "commit" "-q" "-m" "two")
+    dir))
+
+(defun test-review-buffers--conf (repo url &optional shutdown-hook)
+  "Return a review configuration of the last commit of REPO.
+
+The changeset is identified by URL.  SHUTDOWN-HOOK is the backend
+shutdown hook.  Created comments are accepted and given a fixed id."
+  (make-lgtm-configuration
+   :user "me"
+   :changeset-id url
+   :repositories (list (make-lgtm-repository
+                        :base-revision (lgtm--git-revision--create "HEAD~1")
+                        :path repo
+                        :name "repo"
+                        :commits (lgtm--compute-change-commits repo "HEAD~1")))
+   :changeset-description "Description"
+   :changeset-title "Title"
+   :state (lgtm-changeset-status--create "open")
+   :author "me"
+   :created-at 0
+   :changeset-url url
+   :review-state-backend (make-lgtm--file-review-state-backend)
+   :create-review-comment-function (lambda (&rest _) (lgtm-server-id--create 42))
+   :shutdown-hook shutdown-hook))
+
+(defun test-review-buffers--lgtm-buffers ()
+  "Return the live buffers that belong to an lgtm review."
+  (seq-filter (lambda (buffer)
+                (or (buffer-local-value 'lgtm--review buffer)
+                    (buffer-local-value 'lgtm--review-buffer buffer)))
+              (buffer-list)))
+
+(defmacro test-review-buffers--with-repos (repos &rest body)
+  "Bind each symbol in REPOS to a new temporary repository and run BODY.
+
+Afterwards, kill every lgtm buffer, delete the repositories and restore
+the window configuration."
+  (declare (indent 1))
+  `(let ((window-config (current-window-configuration))
+         ,@(mapcar (lambda (repo) `(,repo (test-review-buffers--make-repo))) repos))
+     (unwind-protect
+         (progn ,@body)
+       (mapc #'kill-buffer (lgtm--review-buffers))
+       (mapc #'kill-buffer (test-review-buffers--lgtm-buffers))
+       ,@(mapcar (lambda (repo) `(delete-directory ,repo t)) repos)
+       (set-window-configuration window-config))))
+
+(defun test-review-buffers--review (review-buffer)
+  "Return the review owned by REVIEW-BUFFER."
+  (buffer-local-value 'lgtm--review review-buffer))
+
+(defun test-review-buffers--open-file (review-buffer file-name)
+  "Open the file review of FILE-NAME from the overview in REVIEW-BUFFER."
+  (with-current-buffer review-buffer
+    (goto-char (point-min))
+    (search-forward file-name)
+    (lgtm-review-selected-modified-file)))
+
+(defun test-review-buffers--close-file (review-buffer)
+  "Run `lgtm-close-review-file' from the control buffer of REVIEW-BUFFER.
+
+The control buffer is displayed first if needed: only one ediff session
+fits in the single frame of batch Emacs, so another review's session may
+have replaced it."
+  (let ((control (lgtm--ui-state-control-buffer
+                  (lgtm--review-ui (test-review-buffers--review review-buffer)))))
+    (unless (get-buffer-window control t)
+      (pop-to-buffer control))
+    (with-current-buffer control
+      (lgtm-close-review-file))))
+
+(defun test-review-buffers--active-file (review-buffer)
+  "Return the active reviewed file of the review in REVIEW-BUFFER."
+  (lgtm--state-active-reviewed-file
+   (lgtm--review-state (test-review-buffers--review review-buffer))))
+
+(defun test-review-buffers--comment-count (review-buffer)
+  "Return the number of comments in the review of REVIEW-BUFFER."
+  (hash-table-count
+   (lgtm--comment-manager-comments
+    (lgtm--state-comment-manager
+     (lgtm--review-state (test-review-buffers--review review-buffer))))))
+
+(defun test-review-buffers--add-file-comment (review-buffer text)
+  "Comment TEXT on the second line of the active file of REVIEW-BUFFER.
+
+Return the comment editor buffer that was used."
+  (let* ((ui-state (lgtm--review-ui (test-review-buffers--review review-buffer)))
+         (current (lgtm--ui-state-current-revision-buffer ui-state)))
+    (with-current-buffer current
+      (goto-char (point-min))
+      (forward-line 1)
+      (set-mark (point))
+      (lgtm-conversation-dwim))
+    (let ((comment-buffer (lgtm--ui-state-comment-buffer ui-state)))
+      (with-current-buffer comment-buffer
+        (insert text)
+        (lgtm-complete-comment))
+      comment-buffer)))
+
+(ert-deftest test-review-buffers-survive-redraw ()
+  "The review and its kill hook survive `lgtm-mode' being re-run."
+  (test-review-buffers--with-repos (repo)
+    (let* ((root (lgtm-start (test-review-buffers--conf repo "url-a")))
+           (review (test-review-buffers--review root)))
+      (should (lgtm--review-p review))
+      (with-current-buffer root
+        (should (memq #'lgtm--kill-review-buffer kill-buffer-hook))
+        (lgtm-redraw)
+        (should (eq lgtm--review review))
+        (should (memq #'lgtm--kill-review-buffer kill-buffer-hook))
+        (lgtm-mode)
+        (should (eq lgtm--review review))
+        (should (memq #'lgtm--kill-review-buffer kill-buffer-hook))))))
+
+(ert-deftest test-review-buffers-unique-names ()
+  "Reviews with the same title get distinct top-level and posframe buffers."
+  (test-review-buffers--with-repos (repo)
+    (let* ((root-a (lgtm-start (test-review-buffers--conf repo "url-a")))
+           (root-b (lgtm-start (test-review-buffers--conf repo "url-b")))
+           (posframe-a (lgtm--ui-state-posframe-buffer (lgtm--review-ui (test-review-buffers--review root-a))))
+           (posframe-b (lgtm--ui-state-posframe-buffer (lgtm--review-ui (test-review-buffers--review root-b)))))
+      (should-not (eq root-a root-b))
+      (should (string-prefix-p "*lgtm: Title*" (buffer-name root-a)))
+      (should (string-prefix-p "*lgtm: Title*" (buffer-name root-b)))
+      (should-not (equal posframe-a posframe-b))
+      (should (memq (get-buffer posframe-a) (lgtm--review-owned-buffers (test-review-buffers--review root-a))))
+      (should (memq (get-buffer posframe-b) (lgtm--review-owned-buffers (test-review-buffers--review root-b))))
+      (should (equal (sort (list root-a root-b) (lambda (a b) (string< (buffer-name a) (buffer-name b))))
+                     (sort (lgtm--review-buffers) (lambda (a b) (string< (buffer-name a) (buffer-name b)))))))))
+
+(ert-deftest test-review-buffers-review-title-fallback ()
+  "Buffer titles fall back to the URL, then to \"review\"."
+  (should (equal (lgtm--review-title nil) "review"))
+  (let ((state (lambda (title url)
+                 (lgtm--state--create (make-lgtm-configuration :changeset-title title :changeset-url url)
+                                      nil nil nil nil))))
+    (should (equal (lgtm--review-title (funcall state "T" "u")) "T"))
+    (should (equal (lgtm--review-title (funcall state "" "u")) "u"))
+    (should (equal (lgtm--review-title (funcall state nil nil)) "review"))))
+
+(ert-deftest test-review-buffers-independent-state ()
+  "Two reviews started side by side keep independent state and buffers."
+  (test-review-buffers--with-repos (repo-a repo-b)
+    (let* ((root-a (lgtm-start (test-review-buffers--conf repo-a "url-a")))
+           (root-b (lgtm-start (test-review-buffers--conf repo-b "url-b")))
+           (ui-a (lgtm--review-ui (test-review-buffers--review root-a)))
+           (ui-b (lgtm--review-ui (test-review-buffers--review root-b))))
+      ;; Opening a file in one review does not change the other.
+      (test-review-buffers--open-file root-a "a.txt")
+      (should (test-review-buffers--active-file root-a))
+      (should-not (test-review-buffers--active-file root-b))
+      (should-not (lgtm--ui-state-control-buffer ui-b))
+      (test-review-buffers--close-file root-a)
+
+      ;; The same file in both reviews gets distinct base revision buffers.
+      (test-review-buffers--open-file root-b "a.txt")
+      (let ((base-b (lgtm--ui-state-base-revision-buffer ui-b)))
+        (test-review-buffers--close-file root-b)
+        (should-not (buffer-live-p base-b)))
+      (test-review-buffers--open-file root-a "a.txt")
+      (test-review-buffers--open-file root-b "a.txt")
+      (let ((base-a (lgtm--ui-state-base-revision-buffer ui-a))
+            (base-b (lgtm--ui-state-base-revision-buffer ui-b)))
+        (should (buffer-live-p base-a))
+        (should (buffer-live-p base-b))
+        (should-not (eq base-a base-b))
+        (should (eq root-a (buffer-local-value 'lgtm--review-buffer base-a)))
+        (should (eq root-b (buffer-local-value 'lgtm--review-buffer base-b)))
+        (should-not (eq (lgtm--ui-state-control-buffer ui-a) (lgtm--ui-state-control-buffer ui-b))))
+
+      ;; Completing a comment in A only changes and redraws A.
+      (let ((redrawn '()))
+        (cl-letf* ((render (symbol-function #'lgtm--render-review-overview-ui))
+                   ((symbol-function #'lgtm--render-review-overview-ui)
+                    (lambda (review-buffer)
+                      (push review-buffer redrawn)
+                      (funcall render review-buffer))))
+          (with-selected-window (display-buffer root-a)
+            (display-buffer root-b)
+            (test-review-buffers--add-file-comment root-a "comment in A")))
+        (should (equal redrawn (list root-a))))
+      (should (= 1 (test-review-buffers--comment-count root-a)))
+      (should (= 0 (test-review-buffers--comment-count root-b)))
+
+      ;; Selecting a thread in A does not select one in B.  Reopen the file so
+      ;; that its ediff session is shown again (the redraws above replaced it).
+      (test-review-buffers--close-file root-a)
+      (test-review-buffers--open-file root-a "a.txt")
+      (with-current-buffer (lgtm--ui-state-current-revision-buffer ui-a)
+        (lgtm-next-thread))
+      (let ((selected (lambda (root)
+                        (let ((state (lgtm--review-state (test-review-buffers--review root))))
+                          (lgtm--modified-file-state-selected-comment
+                           (lgtm--file-state state (lgtm--state-active-reviewed-file state)))))))
+        (should (funcall selected root-a))
+        (should-not (funcall selected root-b))))))
+
+(ert-deftest test-review-buffers-same-url-reuses-review ()
+  "Starting a review of a running changeset switches to the running review."
+  (test-review-buffers--with-repos (repo)
+    (let* ((shutdowns '())
+           (root (lgtm-start (test-review-buffers--conf repo "url-a" (lambda () (push 'first shutdowns)))))
+           (review (test-review-buffers--review root))
+           (again (lgtm-start (test-review-buffers--conf repo "url-a" (lambda () (push 'second shutdowns))))))
+      (should (eq root again))
+      (should (eq review (test-review-buffers--review again)))
+      (should (equal (lgtm--review-buffers) (list root)))
+      ;; Only the unused configuration's shutdown hook ran.
+      (should (equal shutdowns '(second)))
+      (should (eq (window-buffer (selected-window)) root))
+      ;; A different changeset gets its own review.
+      (should-not (eq root (lgtm-start (test-review-buffers--conf repo "url-b"))))
+      (should (= 2 (length (lgtm--review-buffers)))))))
+
+(defun test-review-buffers--check-kill (open-file kill)
+  "Check that killing a review cleans up every buffer it owns.
+
+If OPEN-FILE is non-nil, a file review and a comment editor are active
+when the review is killed.  KILL is called with the top-level buffer."
+  (test-review-buffers--with-repos (repo)
+    (let* ((shutdowns 0)
+           (root (lgtm-start (test-review-buffers--conf repo "url-a" (lambda () (cl-incf shutdowns)))))
+           (other (lgtm-start (test-review-buffers--conf repo "url-b")))
+           (review (test-review-buffers--review root))
+           (ui-state (lgtm--review-ui review)))
+      (when open-file
+        (test-review-buffers--open-file root "a.txt")
+        (should (buffer-live-p (lgtm--ui-state-control-buffer ui-state)))
+        (with-current-buffer (lgtm--ui-state-current-revision-buffer ui-state)
+          (goto-char (point-min))
+          (set-mark (point))
+          (lgtm-conversation-dwim))
+        (should (buffer-live-p (lgtm--ui-state-comment-buffer ui-state))))
+      (let ((owned (lgtm--review-owned-buffers review)))
+        (should owned)
+        (funcall kill root)
+        (should-not (buffer-live-p root))
+        (should (= shutdowns 1))
+        (should-not (seq-some #'buffer-live-p owned)))
+      (should-not (seq-some (lambda (buffer)
+                              (not (eq other (lgtm--review-root buffer))))
+                            (test-review-buffers--lgtm-buffers)))
+      ;; The other review is untouched.
+      (should (buffer-live-p other))
+      (should (eq (lgtm--review-root other) other)))))
+
+(ert-deftest test-review-buffers-kill-buffer-cleans-up ()
+  "Killing the top-level buffer kills owned buffers and runs the hook once."
+  (test-review-buffers--check-kill nil #'kill-buffer))
+
+(ert-deftest test-review-buffers-kill-buffer-during-file-review ()
+  "Killing the top-level buffer during a file review cleans up ediff too."
+  (test-review-buffers--check-kill t #'kill-buffer))
+
+(ert-deftest test-review-buffers-shutdown-cleans-up ()
+  "`lgtm-shutdown' (q) cleans up the same way as killing the buffer."
+  (test-review-buffers--check-kill nil (lambda (root) (with-current-buffer root (lgtm-shutdown))))
+  (test-review-buffers--check-kill t (lambda (root)
+                                       (with-current-buffer (lgtm--ui-state-control-buffer
+                                                             (lgtm--review-ui (test-review-buffers--review root)))
+                                         (lgtm-shutdown)))))
+
+(ert-deftest test-review-buffers-command-after-root-killed ()
+  "A command in a child buffer whose top-level buffer is dead is a `user-error'."
+  (test-review-buffers--with-repos (repo)
+    (let ((root (lgtm-start (test-review-buffers--conf repo "url-a")))
+          (child (generate-new-buffer " *test-lgtm-child*")))
+      (unwind-protect
+          (progn
+            ;; Point at the review without adopting, so the buffer outlives it.
+            (with-current-buffer child
+              (setq lgtm--review-buffer root))
+            (with-current-buffer child
+              (should (eq (lgtm--review-root) root)))
+            (kill-buffer root)
+            (with-current-buffer child
+              (should-error (lgtm-redraw) :type 'user-error)
+              (should-error (lgtm-next-thread) :type 'user-error)
+              (should-error (lgtm-shutdown) :type 'user-error)))
+        (kill-buffer child)))))
+
+(ert-deftest test-review-buffers-back-pointer-survives-mode-change ()
+  "The back-pointer of an adopted buffer survives major mode changes."
+  (test-review-buffers--with-repos (repo)
+    (let* ((root (lgtm-start (test-review-buffers--conf repo "url-a")))
+           (ui-state (lgtm--review-ui (test-review-buffers--review root))))
+      (with-current-buffer root
+        (lgtm-add-top-level-comment))
+      (let ((comment-buffer (lgtm--ui-state-comment-buffer ui-state)))
+        (should (eq root (buffer-local-value 'lgtm--review-buffer comment-buffer)))
+        (should (string-prefix-p "*lgtm-comment: Title*" (buffer-name comment-buffer)))
+        (with-current-buffer comment-buffer
+          (fundamental-mode)
+          (should (eq root lgtm--review-buffer))
+          (funcall lgtm-comment-major-mode)
+          (should (eq root lgtm--review-buffer))
+          (should (eq root (lgtm--review-root))))
+        ;; Editing another comment reuses this review's comment buffer.
+        (with-current-buffer root
+          (lgtm-add-top-level-comment))
+        (should (eq comment-buffer (lgtm--ui-state-comment-buffer ui-state)))
+        (with-current-buffer comment-buffer
+          (lgtm-quit-comment))
+        (should-not (buffer-live-p comment-buffer))
+        (should-not (lgtm--ui-state-comment-buffer ui-state))))))
+
+;;; Borrowed buffers
+
+(defun test-review-buffers--lgtm-overlays (buffer)
+  "Return the lgtm comment overlays in BUFFER."
+  (with-current-buffer buffer
+    (save-restriction
+      (widen)
+      (seq-filter (lambda (ov) (overlay-get ov 'lgtm-overlay-type))
+                  (overlays-in (point-min) (point-max))))))
+
+(defun test-review-buffers--should-be-released (buffer read-only)
+  "Check that BUFFER is live and carries no lgtm state.
+
+Its `buffer-read-only' must be READ-ONLY (t or nil)."
+  (should (buffer-live-p buffer))
+  (with-current-buffer buffer
+    (should-not lgtm-minor-mode)
+    (should-not (local-variable-p 'lgtm--review-buffer))
+    (should-not (local-variable-p 'lgtm--saved-read-only))
+    (should (eq (and buffer-read-only t) read-only)))
+  (should-not (test-review-buffers--lgtm-overlays buffer)))
+
+(defun test-review-buffers--should-be-in-use (buffer root)
+  "Check that BUFFER is live and in use by the review of ROOT."
+  (should (buffer-live-p buffer))
+  (with-current-buffer buffer
+    (should lgtm-minor-mode)
+    (should buffer-read-only)
+    (should (eq root lgtm--review-buffer))))
+
+(defun test-review-buffers--classification (root buffer)
+  "Return how the review of ROOT adopted BUFFER: owned, borrowed or nil.
+
+Signal an error if BUFFER is in both of the review's lists."
+  (let* ((review (test-review-buffers--review root))
+         (owned (memq buffer (lgtm--review-owned-buffers review)))
+         (borrowed (memq buffer (lgtm--review-borrowed-buffers review))))
+    (cond ((and owned borrowed) (error "Buffer is both owned and borrowed"))
+          (owned 'owned)
+          (borrowed 'borrowed))))
+
+(defmacro test-review-buffers--with-file-buffer (var path &rest body)
+  "Visit PATH in a buffer bound to VAR, run BODY, then kill the buffer.
+
+The buffer stands for a file the user opened before starting a review."
+  (declare (indent 2))
+  `(let ((,var (find-file-noselect ,path)))
+     (unwind-protect
+         (progn ,@body)
+       (when (buffer-live-p ,var)
+         (with-current-buffer ,var
+           (set-buffer-modified-p nil))
+         (kill-buffer ,var)))))
+
+(defun test-review-buffers--current-buffer-of (root)
+  "Return the current revision buffer of the review of ROOT."
+  (lgtm--ui-state-current-revision-buffer
+   (lgtm--review-ui (test-review-buffers--review root))))
+
+(defun test-review-buffers--check-borrowed-close (read-only)
+  "Check closing a file review of a file that was open before the review.
+
+The file buffer is made READ-ONLY (t or nil) before the review."
+  (test-review-buffers--with-repos (repo)
+    (test-review-buffers--with-file-buffer file-buffer (expand-file-name "a.txt" repo)
+      (with-current-buffer file-buffer
+        (read-only-mode (if read-only 1 -1)))
+      (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+        (test-review-buffers--open-file root "a.txt")
+        (should (eq file-buffer (test-review-buffers--current-buffer-of root)))
+        (should (eq 'borrowed (test-review-buffers--classification root file-buffer)))
+        (test-review-buffers--should-be-in-use file-buffer root)
+        (test-review-buffers--add-file-comment root "a comment")
+        (should (test-review-buffers--lgtm-overlays file-buffer))
+        (test-review-buffers--close-file root)
+        (test-review-buffers--should-be-released file-buffer read-only)
+        (should-not (test-review-buffers--classification root file-buffer))
+        ;; Reviewing the file again borrows it again.
+        (test-review-buffers--open-file root "a.txt")
+        (should (eq 'borrowed (test-review-buffers--classification root file-buffer)))
+        (test-review-buffers--close-file root)
+        (test-review-buffers--should-be-released file-buffer read-only)))))
+
+(ert-deftest test-review-buffers-borrowed-writable-restored-on-close ()
+  "Closing a file review restores a writable buffer that was open before."
+  (test-review-buffers--check-borrowed-close nil))
+
+(ert-deftest test-review-buffers-borrowed-read-only-restored-on-close ()
+  "Closing a file review restores a read-only buffer that was open before."
+  (test-review-buffers--check-borrowed-close t))
+
+(ert-deftest test-review-buffers-owned-file-buffer-killed-on-close ()
+  "Closing a file review kills a file buffer that the review opened."
+  (test-review-buffers--with-repos (repo)
+    (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+      (should-not (find-buffer-visiting (expand-file-name "a.txt" repo)))
+      (test-review-buffers--open-file root "a.txt")
+      (let ((file-buffer (test-review-buffers--current-buffer-of root)))
+        (should (eq 'owned (test-review-buffers--classification root file-buffer)))
+        (test-review-buffers--close-file root)
+        (should-not (buffer-live-p file-buffer))
+        (should-not (test-review-buffers--classification root file-buffer))))))
+
+(ert-deftest test-review-buffers-kill-releases-borrowed-buffer ()
+  "Killing the top-level buffer restores a borrowed buffer and keeps its edits."
+  (test-review-buffers--with-repos (repo)
+    (test-review-buffers--with-file-buffer file-buffer (expand-file-name "a.txt" repo)
+      ;; Unsaved changes at the end of the file, below the reviewed hunk.
+      (with-current-buffer file-buffer
+        (goto-char (point-max))
+        (insert "unsaved\n"))
+      (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+        (test-review-buffers--open-file root "a.txt")
+        (should (eq 'borrowed (test-review-buffers--classification root file-buffer)))
+        (test-review-buffers--add-file-comment root "a comment")
+        (kill-buffer root)
+        (test-review-buffers--should-be-released file-buffer nil)
+        (with-current-buffer file-buffer
+          (should (buffer-modified-p))
+          (should (string-suffix-p "unsaved\n" (buffer-string))))))))
+
+(ert-deftest test-review-buffers-reopen-keeps-classification ()
+  "Reviewing a file again in the same review does not reclassify its buffer."
+  (test-review-buffers--with-repos (repo)
+    ;; Owned: the second open finds the buffer the first one created.
+    (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+      (test-review-buffers--open-file root "a.txt")
+      (let ((file-buffer (test-review-buffers--current-buffer-of root)))
+        (test-review-buffers--open-file root "a.txt")
+        (should (eq file-buffer (test-review-buffers--current-buffer-of root)))
+        (should (eq 'owned (test-review-buffers--classification root file-buffer)))
+        (test-review-buffers--close-file root)
+        (should-not (buffer-live-p file-buffer)))
+      (kill-buffer root))
+    ;; Borrowed: the saved read-only state is not overwritten by the value
+    ;; that the first open set.
+    (test-review-buffers--with-file-buffer file-buffer (expand-file-name "a.txt" repo)
+      (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+        (test-review-buffers--open-file root "a.txt")
+        (test-review-buffers--open-file root "a.txt")
+        (should (eq 'borrowed (test-review-buffers--classification root file-buffer)))
+        (should-not (buffer-local-value 'lgtm--saved-read-only file-buffer))
+        (test-review-buffers--close-file root)
+        (test-review-buffers--should-be-released file-buffer nil)))))
+
+(ert-deftest test-review-buffers-shared-file-owned-by-first-review ()
+  "Two reviews of one checkout share a file buffer that neither borrowed first.
+
+The first review owns the buffer and the second borrows it.  Releasing it
+in one review hands it to the other, and the last release kills it."
+  (test-review-buffers--with-repos (repo)
+    (dolist (close-first '(a b))
+      (let* ((root-a (lgtm-start (test-review-buffers--conf repo "url-a")))
+             (root-b (lgtm-start (test-review-buffers--conf repo "url-b"))))
+        (test-review-buffers--open-file root-a "a.txt")
+        (test-review-buffers--open-file root-b "a.txt")
+        (let ((file-buffer (test-review-buffers--current-buffer-of root-a))
+              (first (if (eq close-first 'a) root-a root-b))
+              (second (if (eq close-first 'a) root-b root-a)))
+          (should (eq file-buffer (test-review-buffers--current-buffer-of root-b)))
+          (should (eq 'owned (test-review-buffers--classification root-a file-buffer)))
+          (should (eq 'borrowed (test-review-buffers--classification root-b file-buffer)))
+          (test-review-buffers--add-file-comment root-b "a comment")
+          (test-review-buffers--close-file first)
+          (test-review-buffers--should-be-in-use file-buffer second)
+          (should (test-review-buffers--lgtm-overlays file-buffer))
+          (should-not (test-review-buffers--classification first file-buffer))
+          ;; The buffer is now owned by the review that still uses it.
+          (should (eq 'owned (test-review-buffers--classification second file-buffer)))
+          (test-review-buffers--close-file second)
+          (should-not (buffer-live-p file-buffer)))
+        (kill-buffer root-a)
+        (kill-buffer root-b)))))
+
+(ert-deftest test-review-buffers-shared-file-borrowed-by-both-reviews ()
+  "Two reviews of one checkout borrow a file buffer the user had open.
+
+Shutting down one review leaves the buffer to the other; shutting down
+the other restores it."
+  (test-review-buffers--with-repos (repo)
+    (test-review-buffers--with-file-buffer file-buffer (expand-file-name "a.txt" repo)
+      (let* ((root-a (lgtm-start (test-review-buffers--conf repo "url-a")))
+             (root-b (lgtm-start (test-review-buffers--conf repo "url-b"))))
+        (test-review-buffers--open-file root-a "a.txt")
+        (test-review-buffers--open-file root-b "a.txt")
+        (should (eq 'borrowed (test-review-buffers--classification root-a file-buffer)))
+        (should (eq 'borrowed (test-review-buffers--classification root-b file-buffer)))
+        (test-review-buffers--should-be-in-use file-buffer root-b)
+        ;; Shut down B, which the back-pointer points at, while A uses the buffer.
+        (with-current-buffer root-b
+          (lgtm-shutdown))
+        (test-review-buffers--should-be-in-use file-buffer root-a)
+        (should (eq 'borrowed (test-review-buffers--classification root-a file-buffer)))
+        ;; The saved state is still the user's, not the read-only state that
+        ;; A set before B borrowed the buffer.
+        (should (local-variable-p 'lgtm--saved-read-only file-buffer))
+        (should-not (buffer-local-value 'lgtm--saved-read-only file-buffer))
+        (with-current-buffer root-a
+          (lgtm-shutdown))
+        (test-review-buffers--should-be-released file-buffer nil)))))
+
+(provide 'test-review-buffers)
+
+;;; test-review-buffers.el ends here
