@@ -870,15 +870,64 @@ Signal a `user-error' if there is no such window."
       (select-window window)
     (user-error "No ediff control window for this lgtm review")))
 
-(defun lgtm-next-hunk ()
-  "Go to the next hunk."
-  (interactive)
-  (ediff-next-difference))
+(defun lgtm--move-to-difference (function arg)
+  "Call the ediff movement command FUNCTION with ARG for the current review.
 
-(defun lgtm-previous-hunk ()
-  "Go to the previous hunk."
-  (interactive)
-  (ediff-previous-difference))
+FUNCTION is `ediff-next-difference' or `ediff-previous-difference'.
+These only work with the ediff control buffer current, so when called
+from another buffer (e.g., a revision buffer with `lgtm-minor-mode'),
+FUNCTION is run in the review's control buffer.  The control buffer need
+not be shown in any window: ediff only needs it to be current.
+
+Ediff may rebuild its window layout (e.g., when the user deleted one of
+its windows, or when `lgtm--hide-empty-ediff-pane' hid one), which
+selects the control window.  So when called from another buffer, the
+window showing that buffer is selected again afterwards, and its point
+is moved to the start of the new difference in that buffer, as it is
+when moving from the control pane.
+
+Signal a `user-error' if the review has no active file review."
+  (let* ((review (lgtm--current-review))
+         (control-buffer (lgtm--ui-state-control-buffer (lgtm--review-ui review)))
+         (buffer (current-buffer))
+         (window (selected-window)))
+    (unless (and (lgtm--state-active-reviewed-file (lgtm--review-state review))
+                 (buffer-live-p control-buffer))
+      (user-error "No file is being reviewed"))
+    (if (eq buffer control-buffer)
+        (funcall function arg)
+      (let ((position
+             (with-current-buffer control-buffer
+               (funcall function arg)
+               (when-let* (((ediff-valid-difference-p))
+                           (buffer-type (cond ((eq buffer ediff-buffer-A) 'A)
+                                              ((eq buffer ediff-buffer-B) 'B))))
+                 (ediff-get-diff-posn buffer-type 'beg))))
+            (target (if (and (window-live-p window)
+                             (eq (window-buffer window) buffer))
+                        window
+                      (get-buffer-window buffer))))
+        (when target
+          (select-window target)
+          ;; Ediff positioned the window at the difference, but the point of
+          ;; the buffer of the selected window can move afterwards.
+          (when position
+            (with-current-buffer buffer
+              (goto-char position))))))))
+
+(defun lgtm-next-hunk (&optional arg)
+  "Go to the next hunk, or the ARGth next one.
+
+This works from the ediff control pane and from the revision buffers."
+  (interactive "p")
+  (lgtm--move-to-difference #'ediff-next-difference arg))
+
+(defun lgtm-previous-hunk (&optional arg)
+  "Go to the previous hunk, or the ARGth previous one.
+
+This works from the ediff control pane and from the revision buffers."
+  (interactive "p")
+  (lgtm--move-to-difference #'ediff-previous-difference arg))
 
 (defun lgtm--restore-saved-buffer-locations (ui-state modified-file)
   "Restore any saved buffer locations in the ediff view.
@@ -907,7 +956,8 @@ non-nil, set them as the current states."
           (when base-file-location
             (with-selected-window (get-buffer-window base-revision-buffer)
               (goto-char base-file-location))))
-      (with-selected-window (lgtm--ediff-control-window ui-state)
+      ;; Ediff only needs its control buffer current, not its window shown.
+      (with-current-buffer (lgtm--ui-state-control-buffer ui-state)
         (lgtm-next-hunk)))))
 
 (defun lgtm--get-comment-overlays (comment)

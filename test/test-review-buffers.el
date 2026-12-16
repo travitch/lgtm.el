@@ -976,6 +976,141 @@ Each call is recorded as (OPERATION MODIFIED-FILE)."
           (lgtm-redraw root)
           (should (= pos (point))))))))
 
+;;; Moving between hunks (n and p)
+;;
+;; a.txt has two differences (line 2 changed, line 4 added); b.txt is added,
+;; so its base pane is hidden and has one difference.  Opening a file moves
+;; to its first difference.
+
+(defun test-review-buffers--current-difference (root)
+  "Return ediff's current difference in the file review of ROOT."
+  (buffer-local-value 'ediff-current-difference
+                      (car (test-review-buffers--file-review-buffers root))))
+
+(defun test-review-buffers--hunk-from (root buffer command &optional arg)
+  "Run the hunk COMMAND with ARG as if typed in BUFFER's window in ROOT's review.
+
+Check that BUFFER's window is selected afterwards and that its point is
+at the start of the new current difference, if there is one."
+  (let ((window (get-buffer-window buffer)))
+    (should window)
+    (select-window window)
+    (with-current-buffer buffer
+      (funcall command arg))
+    (should (eq buffer (window-buffer (selected-window))))
+    (let* ((control (car (test-review-buffers--file-review-buffers root)))
+           (n (test-review-buffers--current-difference root))
+           (base (cadr (test-review-buffers--file-review-buffers root))))
+      (when (and (>= n 0) (< n (buffer-local-value 'ediff-number-of-differences control)))
+        (should (= (window-point (selected-window))
+                   (ediff-get-diff-posn (if (eq buffer base) 'A 'B) 'beg n control)))))))
+
+(ert-deftest test-review-buffers-hunks-from-revision-buffers ()
+  "n and p work from the current and base revision buffers."
+  (test-review-buffers--with-repos (repo)
+    (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+      (test-review-buffers--open-file root "a.txt")
+      (pcase-let ((`(,_control ,base ,current) (test-review-buffers--file-review-buffers root)))
+        (should (= 0 (test-review-buffers--current-difference root)))
+        (test-review-buffers--hunk-from root current #'lgtm-next-hunk)
+        (should (= 1 (test-review-buffers--current-difference root)))
+        (test-review-buffers--hunk-from root current #'lgtm-previous-hunk)
+        (should (= 0 (test-review-buffers--current-difference root)))
+        (test-review-buffers--hunk-from root base #'lgtm-next-hunk)
+        (should (= 1 (test-review-buffers--current-difference root)))
+        (test-review-buffers--hunk-from root base #'lgtm-previous-hunk)
+        (should (= 0 (test-review-buffers--current-difference root)))
+        ;; Prefix arguments are passed on to ediff.
+        (test-review-buffers--hunk-from root current #'lgtm-previous-hunk)
+        (should (= -1 (test-review-buffers--current-difference root)))
+        (test-review-buffers--hunk-from root current #'lgtm-next-hunk 2)
+        (should (= 1 (test-review-buffers--current-difference root)))
+        ;; Ediff stops just past the last difference, and its error for
+        ;; moving further is a user error.
+        (test-review-buffers--hunk-from root current #'lgtm-next-hunk 5)
+        (should (= 2 (test-review-buffers--current-difference root)))
+        (should-error (test-review-buffers--hunk-from root current #'lgtm-next-hunk)
+                      :type 'user-error))
+      (test-review-buffers--close-file root)
+      (test-review-buffers--should-have-no-file-review root))))
+
+(ert-deftest test-review-buffers-hunks-from-control-pane ()
+  "n and p still work from the ediff control pane."
+  (test-review-buffers--with-repos (repo)
+    (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+      (test-review-buffers--open-file root "a.txt")
+      (let* ((control (car (test-review-buffers--file-review-buffers root)))
+             (window (get-buffer-window control)))
+        (select-window window)
+        (with-current-buffer control
+          (lgtm-next-hunk 1))
+        (should (= 1 (test-review-buffers--current-difference root)))
+        (with-current-buffer control
+          (lgtm-previous-hunk 1))
+        (should (= 0 (test-review-buffers--current-difference root)))
+        (should (eq window (selected-window))))
+      (test-review-buffers--close-file root))))
+
+(ert-deftest test-review-buffers-hunks-without-ediff-windows ()
+  "n and p work after the ediff windows were deleted (as by C-x 1).
+
+Ediff only needs its control buffer to be current; it rebuilds its
+window layout, and the user's window stays selected."
+  (test-review-buffers--with-repos (repo)
+    (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+      (test-review-buffers--open-file root "a.txt")
+      (pcase-let ((`(,control ,base ,current) (test-review-buffers--file-review-buffers root)))
+        (select-window (get-buffer-window current))
+        (delete-other-windows)
+        (should-not (get-buffer-window control t))
+        (should-not (get-buffer-window base t))
+        (test-review-buffers--hunk-from root current #'lgtm-next-hunk)
+        (should (= 1 (test-review-buffers--current-difference root)))
+        ;; Ediff restored its layout around the user's window.
+        (should (get-buffer-window control))
+        (should (get-buffer-window base)))
+      (test-review-buffers--close-file root)
+      (test-review-buffers--should-have-no-file-review root))))
+
+(ert-deftest test-review-buffers-hunks-with-hidden-pane ()
+  "n and p keep the empty pane of an added file hidden."
+  (test-review-buffers--with-repos (repo)
+    (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+      (test-review-buffers--open-file root "b.txt")
+      (pcase-let ((`(,_control ,base ,current) (test-review-buffers--file-review-buffers root)))
+        (should-not (get-buffer-window base))
+        (should (= 0 (test-review-buffers--current-difference root)))
+        ;; Ediff rebuilds the layout on every move, as one pane is missing;
+        ;; the hook hides the pane again, and the file window is reselected.
+        (test-review-buffers--hunk-from root current #'lgtm-previous-hunk)
+        (should (= -1 (test-review-buffers--current-difference root)))
+        (should-not (get-buffer-window base))
+        (test-review-buffers--hunk-from root current #'lgtm-next-hunk)
+        (should (= 0 (test-review-buffers--current-difference root)))
+        (should-not (get-buffer-window base)))
+      (test-review-buffers--close-file root))))
+
+(ert-deftest test-review-buffers-hunks-without-file-review ()
+  "n and p without an active file review are a `user-error'."
+  (test-review-buffers--with-repos (repo)
+    (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+      (with-current-buffer root
+        (should-error (lgtm-next-hunk 1) :type 'user-error)
+        (should-error (lgtm-previous-hunk 1) :type 'user-error))
+      ;; The control buffer was killed behind lgtm's back.
+      (test-review-buffers--open-file root "a.txt")
+      (pcase-let ((`(,control ,_base ,current) (test-review-buffers--file-review-buffers root)))
+        (let ((ediff-keep-variants t))
+          (with-current-buffer control
+            (ediff-really-quit nil)))
+        (should-not (buffer-live-p control))
+        (with-current-buffer current
+          (should-error (lgtm-next-hunk 1) :type 'user-error)
+          (should-error (lgtm-previous-hunk 1) :type 'user-error)))
+      (with-current-buffer root
+        (lgtm-close-review-file))
+      (test-review-buffers--should-have-no-file-review root))))
+
 (provide 'test-review-buffers)
 
 ;;; test-review-buffers.el ends here
