@@ -820,6 +820,162 @@ Each call is recorded as (OPERATION MODIFIED-FILE)."
               (should-not (funcall (lgtm--file-review-state-backend-file-reviewed-p backend) a))))
         (delete-file db-file)))))
 
+;;; Section structure of the overview
+
+(defun test-review-buffers--goto-line (text)
+  "Move point to the start of the first line that is exactly TEXT."
+  (goto-char (point-min))
+  (re-search-forward (concat "^" (regexp-quote text) "$"))
+  (goto-char (line-beginning-position)))
+
+(defun test-review-buffers--section-on-line (text)
+  "Return the section on the first line that is exactly TEXT."
+  (save-excursion
+    (test-review-buffers--goto-line text)
+    (magit-section-at)))
+
+(defconst test-review-buffers--top-level-headings
+  '("Overview" "Modified Files" "Top-level Comments" "Commits")
+  "The heading lines of the top-level parts of the overview.")
+
+(ert-deftest test-review-buffers-overview-text ()
+  "The overview renders as before: the root section adds no text."
+  (test-review-buffers--with-repos (repo)
+    (let ((root (lgtm-start (test-review-buffers--conf repo "url-a")))
+          (head (with-temp-buffer
+                  (let ((default-directory repo))
+                    (call-process "git" nil t nil "rev-parse" "HEAD"))
+                  (string-trim (buffer-string)))))
+      (with-current-buffer root
+        (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                       (concat "Overview\n"
+                               "  Summary: Title\n"
+                               "  State: open\n"
+                               "  Author: me\n"
+                               "  Created at " (lgtm--format-timestamp 0) "\n"
+                               "  URL: url-a\n"
+                               "\n"
+                               "Description\n"
+                               "\n"
+                               "Description\n"
+                               "\n"
+                               "Modified Files\n"
+                               "  repo\n"
+                               "    [M] a.txt\n"
+                               "    [A] b.txt\n"
+                               "\n"
+                               "\n"
+                               "Top-level Comments\n"
+                               "Commits\n"
+                               "  repo\n"
+                               "    " head "   two\n")))))))
+
+(ert-deftest test-review-buffers-overview-single-root ()
+  "The overview has one root section, and every heading has a section."
+  (test-review-buffers--with-repos (repo)
+    (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+      (with-current-buffer root
+        (should (eq 'lgtm-overview (oref magit-root-section type)))
+        (should-not (oref magit-root-section parent))
+        ;; Each top-level part is a child of the root, in order.
+        (should (equal (mapcar (lambda (text) (test-review-buffers--section-on-line text))
+                               test-review-buffers--top-level-headings)
+                       (oref magit-root-section children)))
+        (dolist (section (oref magit-root-section children))
+          (should (eq magit-root-section (oref section parent))))
+        ;; The nested headings have sections too.
+        (let ((description (test-review-buffers--section-on-line "Description")))
+          (should (eq (test-review-buffers--section-on-line "Overview")
+                      (oref description parent))))
+        (dolist (heading '("Modified Files" "Commits"))
+          (let* ((part (test-review-buffers--section-on-line heading))
+                 (repo-section (car (oref part children))))
+            (should repo-section)
+            (should (equal "repo" (oref repo-section value)))
+            (should (save-excursion
+                      (goto-char (oref repo-section start))
+                      (looking-at-p "  repo$")))))
+        ;; Every line of the overview belongs to a section below the root.
+        (goto-char (point-min))
+        (while (not (eobp))
+          (should (magit-section-at))
+          (should-not (eq magit-root-section (magit-section-at)))
+          (forward-line 1))
+        ;; Siblings with headings have distinct identities, which the
+        ;; visibility cache relies on.
+        (let ((idents (mapcar #'magit-section-ident (oref magit-root-section children))))
+          (should (equal idents (seq-uniq idents))))))))
+
+(ert-deftest test-review-buffers-overview-toggle ()
+  "TAB on a heading hides and shows its body, and that survives a redraw."
+  (test-review-buffers--with-repos (repo)
+    (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+      (with-current-buffer root
+        (dolist (heading '("Overview" "Modified Files" "Commits"))
+          (test-review-buffers--goto-line heading)
+          (let ((section (magit-current-section))
+                ;; The Overview heading spans the summary lines.
+                (body (marker-position (oref (magit-current-section) content))))
+            (should-not (oref section hidden))
+            (should-not (invisible-p body))
+            (call-interactively #'magit-section-toggle)
+            (should (oref section hidden))
+            (should (invisible-p body))
+            (call-interactively #'magit-section-toggle)
+            (should-not (oref section hidden))
+            (should-not (invisible-p body))))
+        ;; A file is collapsed by default; TAB shows its diff.
+        (test-review-buffers--goto-line "    [M] a.txt")
+        (let ((file-section (magit-current-section)))
+          (should (oref file-section hidden))
+          (call-interactively #'magit-section-toggle)
+          (should-not (oref file-section hidden))
+          (should (save-excursion (search-forward "+TWO" (oref file-section end) t))))
+        ;; Hide Commits, then redraw: Commits stays hidden, the shown diff
+        ;; stays shown, and the other parts are unaffected.
+        (test-review-buffers--goto-line "Commits")
+        (call-interactively #'magit-section-toggle)
+        (lgtm-redraw root)
+        (should (oref (test-review-buffers--section-on-line "Commits") hidden))
+        (should-not (oref (test-review-buffers--section-on-line "Modified Files") hidden))
+        (should-not (oref (test-review-buffers--section-on-line "Overview") hidden))
+        (should-not (oref (test-review-buffers--section-on-line "    [M] a.txt") hidden))
+        (should (oref (test-review-buffers--section-on-line "    [A] b.txt") hidden))))))
+
+(ert-deftest test-review-buffers-overview-navigation ()
+  "`magit-section-forward' and `-backward' move between top-level headings."
+  (test-review-buffers--with-repos (repo)
+    (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+      (with-current-buffer root
+        ;; With the parts collapsed, the next section is the next part.
+        (dolist (section (oref magit-root-section children))
+          (magit-section-hide section))
+        (test-review-buffers--goto-line "Overview")
+        (dolist (heading (cdr test-review-buffers--top-level-headings))
+          (call-interactively #'magit-section-forward)
+          (should (= (point) (oref (test-review-buffers--section-on-line heading) start))))
+        (dolist (heading (cdr (reverse test-review-buffers--top-level-headings)))
+          (call-interactively #'magit-section-backward)
+          (should (= (point) (oref (test-review-buffers--section-on-line heading) start))))
+        ;; With the parts expanded, siblings are still reachable directly.
+        (dolist (section (oref magit-root-section children))
+          (magit-section-show section))
+        (test-review-buffers--goto-line "Overview")
+        (dolist (heading (cdr test-review-buffers--top-level-headings))
+          (call-interactively #'magit-section-forward-sibling)
+          (should (= (point) (oref (test-review-buffers--section-on-line heading) start))))))))
+
+(ert-deftest test-review-buffers-overview-redraw-keeps-point ()
+  "Redrawing the overview keeps point."
+  (test-review-buffers--with-repos (repo)
+    (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+      (with-current-buffer root
+        (test-review-buffers--goto-line "Commits")
+        (forward-char 3)
+        (let ((pos (point)))
+          (lgtm-redraw root)
+          (should (= pos (point))))))))
+
 (provide 'test-review-buffers)
 
 ;;; test-review-buffers.el ends here
