@@ -218,7 +218,8 @@ Return the empty string if github.user is not set, in which case
   (review-id nil :documentation "The identifier of the pending review, if any.
 
 This is nil when there is no pending review.
-It gets updated as the review evolves."))
+It gets updated as the review evolves, and is cleared when lgtm submits
+the review, as a submitted review is no longer pending."))
 
 (defun lgtm-github--get-pr-info (repository pr-descriptor)
   "Query the Github API to get information for the given PR-DESCRIPTOR.
@@ -485,7 +486,7 @@ Returns the `lgtm-server-id' of the comment, or nil on failure."
                          (resource (format "/repos/%s/%s/pulls/%d/comments" owner repo-name pull-number)))
                     (let ((response (ghub-post resource arguments :auth 'lgtm)))
                       (make-lgtm-server-id :id (number-to-string (alist-get 'id response))))))
-     (t (let* ((review-id (lgtm-github--get-or-create-draft-review gh-username pr-info))
+     (t (let* ((review-id (lgtm-github--refresh-draft-review gh-username pr-info))
                (pending (lgtm-github--get-pending-review-comments gh-username file-manager pr-info))
                (current-pending-comments (lgtm-github--pending-review-comments-comments pending))
                (unparsed (lgtm-github--pending-review-comments-unparsed pending))
@@ -708,9 +709,11 @@ existing review, we have to list existing reviews and find a pending one.
 This requires the GH-USERNAME to ensure that any discovered PENDING PR
 belongs to this user.
 
-This uses a cached local copy of the review id if possible.  This could
-break if the user deletes the review on the server side during the lgtm
-session."
+This uses a cached local copy of the review id if possible.  The cache
+is cleared when lgtm submits the review, but it goes stale if the user
+submits or deletes the review on the server side during the lgtm
+session.  Callers that are about to delete the review must use
+`lgtm-github--refresh-draft-review' instead."
   (let ((cached-review-id (lgtm-github--pr-info-review-id pr-info)))
     (if cached-review-id
         cached-review-id
@@ -724,6 +727,19 @@ session."
             (setf (lgtm-github--pr-info-review-id pr-info) new-review-id)
             new-review-id))))))
 
+(defun lgtm-github--refresh-draft-review (gh-username pr-info)
+  "Like `lgtm-github--get-or-create-draft-review', but ignore the cached id.
+
+The cached review id of PR-INFO goes stale if the user submits or
+deletes the pending review outside of lgtm.  Use this before deleting
+the review: it asks the server for the current pending review of
+GH-USERNAME (creating one if there is none), so a stale id is never
+deleted, and the id agrees with the drafts that
+`lgtm-github--get-pending-review-comments' returns, which it finds by
+author and state rather than by id."
+  (setf (lgtm-github--pr-info-review-id pr-info) nil)
+  (lgtm-github--get-or-create-draft-review gh-username pr-info))
+
 (defun lgtm-github--submit-review (gh-username pr-info)
   "Submit the given review against the given PR.
 
@@ -736,6 +752,8 @@ The PR-INFO encodes the details that uniquely identify the PR."
                (resource (format "/repos/%s/%s/pulls/%d/reviews/%s/events" owner repo-name pull-number review-id))
                (arguments '((event . "COMMENT") (body . ""))))
           (ghub-post resource arguments :auth 'lgtm)
+          ;; The review is no longer pending, so the next draft needs a new one.
+          (setf (lgtm-github--pr-info-review-id pr-info) nil)
           nil)
       (warn "No review initiated"))))
 
@@ -751,6 +769,8 @@ The PR-INFO encodes the details that uniquely identify the PR."
                (resource (format "/repos/%s/%s/pulls/%d/reviews/%s/events" owner repo-name pull-number review-id))
                (arguments '((event . "APPROVE") (body . ""))))
           (ghub-post resource arguments :auth 'lgtm)
+          ;; The review is no longer pending, so the next draft needs a new one.
+          (setf (lgtm-github--pr-info-review-id pr-info) nil)
           nil)
       (warn "No review initiated"))))
 

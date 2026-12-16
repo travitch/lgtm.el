@@ -54,14 +54,16 @@
 
 The pending review holds DRAFTS (a list of comments, or a
 `lgtm-github--pending-review-comments') and creating a review calls CREATE-FN with
-the list of comments.  BODY can inspect `deleted' (the ids of the deleted
-reviews), `created' (the comment lists passed to review creation, in order),
-`warnings' (the (MESSAGE LEVEL) pairs that were displayed) and
-`messages' (the strings shown with `message')."
+the list of comments.  The server's pending review is `server-review-id'
+\(initially \"R1\"), which BODY can set (nil for none).  BODY can inspect
+`deleted' (the ids of the deleted reviews), `created' (the comment lists
+passed to review creation, in order), `warnings' (the (MESSAGE LEVEL)
+pairs that were displayed) and `messages' (the strings shown with
+`message')."
   (declare (indent 2))
-  `(let ((deleted nil) (created nil) (warnings nil) (messages nil))
-     (cl-letf (((symbol-function 'lgtm-github--get-or-create-draft-review)
-                (lambda (_user pr-info) (lgtm-github--pr-info-review-id pr-info)))
+  `(let ((deleted nil) (created nil) (warnings nil) (messages nil) (server-review-id "R1"))
+     (cl-letf (((symbol-function 'lgtm-github--get-existing-pending-review)
+                (lambda (_user _pr-info) server-review-id))
                ((symbol-function 'lgtm-github--get-pending-review-comments)
                 (lambda (&rest _)
                   (let ((pending ,drafts))
@@ -229,6 +231,99 @@ reviews), `created' (the comment lists passed to review creation, in order),
         (should (eq level :error))
         (should (string-match-p "gone\\.el, lines 4-6" message))
         (should (string-match-p "left unchanged" message))))))
+
+;;; The cached id of the pending review
+;;
+;; Submitting the pending review makes it no longer pending, and the user can
+;; also submit or delete it on github.com, so the cached id must not be
+;; trusted when it is about to be deleted.
+
+(defmacro test-github--with-posts (post-fn &rest body)
+  "Run BODY with `ghub-post' calling POST-FN with the resource and arguments.
+
+BODY can inspect `posts', the (RESOURCE ARGUMENTS) pairs posted, in order."
+  (declare (indent 1))
+  `(let ((posts nil))
+     (cl-letf (((symbol-function 'ghub-post)
+                (lambda (resource arguments &rest _)
+                  (setq posts (append posts (list (list resource arguments))))
+                  (funcall ,post-fn resource arguments))))
+       ,@body)))
+
+(ert-deftest test-github-submit-clears-review-id ()
+  "Submitting and approving post to the cached review and then forget it."
+  (dolist (case '((lgtm-github--submit-review "COMMENT")
+                  (lgtm-github--approve-pr "APPROVE")))
+    (pcase-let ((`(,submit ,event) case)
+                (pr-info (test-github--pr-info)))
+      (test-github--with-posts (lambda (&rest _) nil)
+        (should (null (funcall submit "me" pr-info)))
+        (should (equal (mapcar #'car posts) '("/repos/owner/repo/pulls/1/reviews/R1/events")))
+        (should (equal (alist-get 'event (cadr (car posts))) event))
+        (should (null (lgtm-github--pr-info-review-id pr-info)))))))
+
+(ert-deftest test-github-failed-submit-keeps-review-id ()
+  "If submitting fails, the review is still pending, so its id is kept."
+  (dolist (submit '(lgtm-github--submit-review lgtm-github--approve-pr))
+    (let ((pr-info (test-github--pr-info)))
+      (test-github--with-posts (lambda (&rest _) (signal 'ghub-http-error '(422 "Unprocessable")))
+        (should-error (funcall submit "me" pr-info) :type 'ghub-http-error)
+        (should (= 1 (length posts)))
+        (should (equal (lgtm-github--pr-info-review-id pr-info) "R1"))))))
+
+(ert-deftest test-github-create-comment-after-submit ()
+  "A file comment after a submit uses a new pending review, not the submitted one."
+  (let* ((file (test-github--file-ref "a.el"))
+         (new (test-github--draft "new" file 2 "new comment"))
+         (pr-info (test-github--pr-info))
+         (next-id 1))
+    (test-github--with-stubs nil (lambda (_) (format "R%d" (cl-incf next-id)))
+      (test-github--with-posts (lambda (&rest _) nil)
+        (should (null (lgtm-github--submit-review "me" pr-info))))
+      ;; R1 was submitted, so the server has no pending review any more.
+      (setq server-review-id nil)
+      (should (lgtm-server-id-p (lgtm-github--create-review-comment "me" nil pr-info new)))
+      (should-not (member "R1" deleted))
+      ;; An empty review R2 is created, then replaced by R3 holding the comment.
+      (should (equal created (list nil (list new))))
+      (should (equal deleted '("R2")))
+      (should (equal (lgtm-github--pr-info-review-id pr-info) "R3"))
+      (should (null warnings)))))
+
+(ert-deftest test-github-create-comment-ignores-stale-cached-id ()
+  "A cached id that went stale outside lgtm is never deleted.
+
+The user submitted R1 on github.com and started a new pending review R5."
+  (let* ((file (test-github--file-ref "a.el"))
+         (old (list (test-github--draft "old" file 1 "old draft")))
+         (new (test-github--draft "new" file 2 "new comment"))
+         (pr-info (test-github--pr-info)))
+    (test-github--with-stubs old (lambda (_) "R6")
+      (setq server-review-id "R5")
+      (should (lgtm-server-id-p (lgtm-github--create-review-comment "me" nil pr-info new)))
+      (should (equal deleted '("R5")))
+      (should (equal created (list (cons new old))))
+      (should (equal (lgtm-github--pr-info-review-id pr-info) "R6"))
+      (should (null warnings)))))
+
+(ert-deftest test-github-create-comment-stale-id-safety-checks-still-abort ()
+  "With a stale cached id, an unparsed draft still aborts before any delete."
+  (let* ((file (test-github--file-ref "a.el"))
+         (pending (make-lgtm-github--pending-review-comments
+                   :comments (list (test-github--draft "old" file 1 "old draft"))
+                   :unparsed (list '((id . "PRRC_x") (body . "unreadable draft")
+                                     (path . "gone.el") (startLine . 4) (line . 6) (state . "PENDING")))))
+         (new (test-github--draft "new" file 2 "new comment"))
+         (pr-info (test-github--pr-info)))
+    (test-github--with-stubs pending (lambda (_) "R6")
+      (setq server-review-id "R5")
+      (should (null (lgtm-github--create-review-comment "me" nil pr-info new)))
+      (should (null deleted))
+      (should (null created))
+      ;; The id of the actual pending review replaces the stale one.
+      (should (equal (lgtm-github--pr-info-review-id pr-info) "R5"))
+      (should (= 1 (length warnings)))
+      (should (eq :error (cadr (car warnings)))))))
 
 ;;; Parsing the drafts of the pending review
 
