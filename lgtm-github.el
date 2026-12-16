@@ -156,14 +156,14 @@ Ref names look like with refs/pull/$NUMBER/head."
 
 (defun lgtm-github--get-prs ()
   "Parse remote refs to enumerate PRs."
-  (let* ((git-output (string-trim (shell-command-to-string "git ls-remote -q")))
+  (let* ((git-output (string-trim (lgtm--process-output "git" "ls-remote" "-q")))
          (entry-strings (string-split git-output "\n"))
          (parsed-entries (seq-map #'lgtm-github--parse-pr-ref entry-strings)))
     (seq-filter (lambda (p) (not (eq nil p))) parsed-entries)))
 
 (defun lgtm-github--get-current-hash ()
   "Get the commit hash for HEAD."
-  (let ((git-output (shell-command-to-string "git rev-parse HEAD")))
+  (let ((git-output (lgtm--process-output "git" "rev-parse" "HEAD")))
     (string-trim git-output)))
 
 (cl-defstruct lgtm-github--repository
@@ -186,7 +186,7 @@ Ref names look like with refs/pull/$NUMBER/head."
 
 NOTE: This currently only works if the github remote is named `origin'.
 This assumes that the URL is in the format git@github.com:USER/REPO.git."
-  (let* ((origin-url (string-trim (shell-command-to-string "git remote get-url origin")))
+  (let* ((origin-url (string-trim (lgtm--process-output "git" "remote" "get-url" "origin")))
          (git-protocol-parse (lgtm-github--parse-origin-url lgtm-github--remote-git-url-rx origin-url)))
     (if git-protocol-parse
         git-protocol-parse
@@ -196,8 +196,11 @@ This assumes that the URL is in the format git@github.com:USER/REPO.git."
           (error "Failed to parse origin URL `%s'" origin-url))))))
 
 (defun lgtm-github--get-github-username ()
-  "Get the Github username configured in `git config'."
-  (string-trim (shell-command-to-string "git config github.user")))
+  "Get the Github username configured in `git config'.
+
+Return the empty string if github.user is not set, in which case
+`git config' exits with a non-zero status."
+  (string-trim (or (ignore-errors (lgtm--process-output "git" "config" "github.user")) "")))
 
 (cl-defstruct lgtm-github--pr-info
   (id nil :read-only t :documentation "The GitHub node_id of the PR")
@@ -668,9 +671,9 @@ LGTM exits."
                (ref (lgtm-github--pr-ref pr))
                (shutdown-hook (lambda () (delete-directory temp-dir t))))
           (let ((default-directory temp-dir))
-            (call-process "git" nil nil nil "clone" clone-url ".")
-            (call-process "git" nil nil nil "fetch" "origin" (format "%s:%s" ref ref))
-            (call-process "git" nil nil nil "switch" ref)
+            (lgtm--process-output "git" "clone" "--end-of-options" clone-url ".")
+            (lgtm--process-output "git" "fetch" "--end-of-options" "origin" (format "%s:%s" ref ref))
+            (lgtm--process-output "git" "switch" "--end-of-options" ref)
             (let ((conf (lgtm-github--make-config shutdown-hook)))
               (lgtm-start conf))))
       (error "Unsupported PR URL %s" url))))

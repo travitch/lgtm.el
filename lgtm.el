@@ -577,10 +577,8 @@ REVIEW-BUFFER defaults to the top-level buffer of the current review."
 
 The BUFFER is populated with the contents of the given FILE at the given
 REVISION from git REPOSITORY-REF."
-  (let* ((default-directory (lgtm--repository-ref-path repository-ref))
-         (git-command (format "git show '%s:%s'" revision file)))
-      ;; Pipes the output from git into the current buffer
-      (call-process-shell-command git-command nil t)))
+  (let ((default-directory (lgtm--repository-ref-path repository-ref)))
+    (lgtm--process-insert "git" "show" "--end-of-options" (format "%s:%s" revision file))))
 
 (defun lgtm--enable-mode (base-buffer current-buffer)
   "Deduce the mode for the BASE-BUFFER based on the CURRENT-BUFFER."

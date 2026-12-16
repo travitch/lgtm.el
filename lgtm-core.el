@@ -149,6 +149,41 @@ new state."
     (`[lgtm-comment-location-file-location ,floc] floc)
     (_ nil)))
 
+;;; * Running subprocesses
+
+(defun lgtm--process-insert (program &rest args)
+  "Run PROGRAM with ARGS in `default-directory', inserting its output at point.
+
+PROGRAM is run directly, not through a shell: each element of ARGS is
+passed as one argument, so it is never subject to shell word splitting,
+quoting or expansion.  Only the standard output of PROGRAM is inserted.
+Signal an error containing the standard error of PROGRAM if it exits
+with a non-zero status.
+
+Arguments that come from outside lgtm (e.g., revisions or file names
+from a changeset) can still be parsed as options by PROGRAM if they start
+with a dash; callers must guard against that in the way PROGRAM supports
+\(e.g., \"--end-of-options\" for git)."
+  (let ((stderr-file (make-nearby-temp-file "lgtm-stderr")))
+    (unwind-protect
+        (let ((status (apply #'process-file program nil (list t stderr-file) nil args)))
+          (unless (eql status 0)
+            (error "Command `%s' failed (%s): %s"
+                   (mapconcat #'identity (cons program args) " ")
+                   status
+                   (string-trim (with-temp-buffer
+                                  (insert-file-contents stderr-file)
+                                  (buffer-string))))))
+      (delete-file stderr-file))))
+
+(defun lgtm--process-output (program &rest args)
+  "Run PROGRAM with ARGS in `default-directory' and return its standard output.
+
+See `lgtm--process-insert', which this calls."
+  (with-temp-buffer
+    (apply #'lgtm--process-insert program args)
+    (buffer-string)))
+
 ;;; * Comments
 
 (defun lgtm-comment-location-at-point (modified-file buffer-version)
@@ -286,7 +321,7 @@ day-to-day work, as it does not have a connection to a changeset host."
      :user (user-login-name)
      :changeset-id "default"
      :repositories (list repo)
-     :changeset-description (shell-command-to-string "git log -1"))))
+     :changeset-description (lgtm--process-output "git" "log" "-1"))))
 
 
 (defun lgtm--parse-modified-type (type-string)
@@ -311,8 +346,7 @@ Returns a `lgtm--git-revision', or nil if the file does not exist there.
 
 This currently uses git `ls-tree', which returns an output in the form:
 <mode> <type> <hash> <filename>."
-  (let* ((cmd (format "git ls-tree %s '%s'" revision filename))
-         (git-output (shell-command-to-string cmd))
+  (let* ((git-output (lgtm--process-output "git" "ls-tree" "--end-of-options" revision filename))
          (fields (string-split git-output))
          (hash (elt fields 2)))
     (when hash
@@ -362,8 +396,8 @@ containing the file."
 (defun lgtm--compute-repository-modified-files (repository)
   "Return a list of all of the modified files in the given Git REPOSITORY."
   (let* ((default-directory (lgtm-repository-path repository))
-         (git-diff-command (format "git diff --name-status %s..HEAD" (lgtm--git-revision-hash (lgtm-repository-base-revision repository))))
-         (git-output (shell-command-to-string git-diff-command))
+         (git-output (lgtm--process-output "git" "diff" "--name-status" "--end-of-options"
+                                           (format "%s..HEAD" (lgtm--git-revision-hash (lgtm-repository-base-revision repository)))))
          (entry-list (split-string (string-trim git-output) "\n")))
     (seq-map (lambda (it) (lgtm--parse-git-file-status repository it)) entry-list)))
 
@@ -375,8 +409,8 @@ the current revision on disk and the BASE-REVISION (a hash string).
 Each commit is a vector [`lgtm--git-revision' message], as stored in
 `lgtm-repository-commits'."
   (let* ((default-directory repository-dir)
-         (cmd (format "git log --oneline --no-decorate --no-abbrev-commit %s..HEAD" base-revision))
-         (git-output (shell-command-to-string cmd))
+         (git-output (lgtm--process-output "git" "log" "--oneline" "--no-decorate" "--no-abbrev-commit"
+                                           "--end-of-options" (format "%s..HEAD" base-revision)))
          (entry-list (split-string (string-trim git-output) "\n")))
     (seq-map (lambda (entry)
                (let ((commit (lgtm--parse-git-short-commit entry)))
@@ -419,13 +453,15 @@ This diff is meant to be used in the main UI as a preview of the change."
          (real-base-filename (lgtm--modified-file-ref-base-file-name modified-file))
          (base-revision (lgtm--git-revision-hash (lgtm--repository-ref-base-revision (lgtm--modified-file-ref-repository-ref modified-file)))))
 
-    (pcase (lgtm--modified-file-ref-modification-type modified-file)
-      ('lgtm-modification-type-deleted (let ((git-diff-command (format "git diff %s -- %s" base-revision real-base-filename)))
-                                         (string-trim (shell-command-to-string git-diff-command))))
-      ('lgtm-modification-type-added (let ((git-diff-command (format "git diff %s -- %s" base-revision real-base-filename)))
-                                       (string-trim (shell-command-to-string git-diff-command))))
-      (_ (let ((git-diff-command (format "git diff %s:'%s'..HEAD:'%s'" base-revision real-base-filename current-filename)))
-           (string-trim (shell-command-to-string git-diff-command)))))))
+    (string-trim
+     (pcase (lgtm--modified-file-ref-modification-type modified-file)
+       ((or 'lgtm-modification-type-deleted 'lgtm-modification-type-added)
+        (lgtm--process-output "git" "diff" "--end-of-options" base-revision "--" real-base-filename))
+       ;; Diff the two blobs directly.  This is equivalent to the range
+       ;; BASE:OLD..HEAD:NEW, but cannot be misparsed if a name contains "..".
+       (_ (lgtm--process-output "git" "diff" "--end-of-options"
+                                (format "%s:%s" base-revision real-base-filename)
+                                (format "HEAD:%s" current-filename)))))))
 
 (defun lgtm--format-modified-file (state modified-file)
   "Create the top-level description for MODIFIED-FILE.
@@ -457,8 +493,8 @@ is a pair of (commit-hash, commit-message).  Limits the query to MAX-COUNT
 entries for efficiency."
   (let* ((default-directory repository-path)
          ;; We use --no-abbrev-commit to get full-length commit hashes
-         (history-command (format "git log --max-count=%d --oneline --no-decorate --no-abbrev-commit" max-count))
-         (git-output (shell-command-to-string history-command))
+         (git-output (lgtm--process-output "git" "log" (format "--max-count=%d" max-count)
+                                           "--oneline" "--no-decorate" "--no-abbrev-commit"))
          (entry-list (split-string (string-trim git-output) "\n")))
     (seq-map #'lgtm--parse-git-short-commit entry-list)))
 
