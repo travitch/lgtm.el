@@ -1233,6 +1233,65 @@ An invalid value signals before anything is closed."
         (should (equal redrawn (list root))))
       (test-review-buffers--should-have-no-file-review root))))
 
+;;; Creating file comments with C
+
+(defun test-review-buffers--comment-with-content (root content)
+  "Return the comment of the review of ROOT whose content is CONTENT."
+  (seq-find (lambda (comment) (equal content (lgtm-comment-content comment)))
+            (hash-table-values
+             (lgtm--comment-manager-comments
+              (lgtm--state-comment-manager
+               (lgtm--review-state (test-review-buffers--review root)))))))
+
+(defun test-review-buffers--comment-lines (root content)
+  "Return (START-LINE END-LINE) of the comment of ROOT with CONTENT."
+  (let ((loc (lgtm--comment-file-location
+              (test-review-buffers--comment-with-content root content))))
+    (list (lgtm-comment-file-location-start-line loc)
+          (lgtm-comment-file-location-end-line loc))))
+
+(defun test-review-buffers--create-comment (root text)
+  "Run C in the current buffer of ROOT's file review, and complete TEXT."
+  (lgtm-conversation-dwim)
+  (should-not (region-active-p))
+  (with-current-buffer (lgtm--ui-state-comment-buffer
+                        (lgtm--review-ui (test-review-buffers--review root)))
+    (insert text)
+    (lgtm-complete-comment)))
+
+(ert-deftest test-review-buffers-create-comment-at-point ()
+  "C comments on the line at point, or on the lines of the active region."
+  (test-review-buffers--with-repos (repo)
+    (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+      (test-review-buffers--open-file root "a.txt")
+      (let ((current (test-review-buffers--current-buffer-of root))
+            (transient-mark-mode t))
+        (with-current-buffer current
+          ;; The review opened the file, so the mark was never set.
+          (should-not (mark t))
+          (goto-char (point-min))
+          (forward-line 2)
+          (test-review-buffers--create-comment root "on line 3")
+          (should (equal '(3 3) (test-review-buffers--comment-lines root "on line 3")))
+          ;; The region overlay covers line 3.
+          (let ((region (seq-find (lambda (ov) (eq 'region (overlay-get ov 'lgtm-overlay-type)))
+                                  (overlays-in (point-min) (point-max)))))
+            (should region)
+            (should (= 3 (line-number-at-pos (overlay-start region))))
+            (should (= 3 (line-number-at-pos (overlay-end region)))))
+          ;; Lines 1 and 2 selected as whole lines (C-SPC C-n C-n).
+          (goto-char (point-min))
+          (push-mark (point) t t)
+          (forward-line 2)
+          (test-review-buffers--create-comment root "on lines 1-2")
+          (should (equal '(1 2) (test-review-buffers--comment-lines root "on lines 1-2")))
+          ;; The mark is now inactive but set, at the start of the buffer.
+          (should (mark t))
+          (goto-char (point-max))
+          (forward-line -1)
+          (test-review-buffers--create-comment root "on line 4")
+          (should (equal '(4 4) (test-review-buffers--comment-lines root "on line 4"))))))))
+
 (provide 'test-review-buffers)
 
 ;;; test-review-buffers.el ends here

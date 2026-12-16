@@ -351,6 +351,121 @@ Returns the thread."
     (should (lgtm--state-comment-being-edited
              (lgtm--except-value (lgtm--begin-comment-creation state2 (funcall reply-to "srv-new")))))))
 
+;;; Comment locations at point
+
+(defmacro test-location--in-buffer (&rest body)
+  "Run BODY in a buffer of ten lines \"line N\" (indented on even lines).
+
+Transient Mark mode is on, as in interactive sessions (it is off in
+batch Emacs)."
+  (declare (indent 0))
+  `(with-temp-buffer
+     (dotimes (i 10)
+       (insert (format "%sline %d\n" (if (cl-evenp (1+ i)) "  " "") (1+ i))))
+     (let ((transient-mark-mode t))
+       ,@body)))
+
+(defun test-location--goto (line column)
+  "Move point to LINE (1-based) and COLUMN."
+  (goto-char (point-min))
+  (forward-line (1- line))
+  (move-to-column column))
+
+(defun test-location--at-point ()
+  "Return (START-LINE START-COLUMN END-LINE END-COLUMN) of a location at point."
+  (let ((loc (lgtm--comment-file-location
+              (make-lgtm-comment :location (lgtm-comment-location-at-point
+                                            'file 'lgtm-file-version-current)))))
+    (should (eq 'lgtm-file-version-current (lgtm-comment-file-location-version loc)))
+    (should (eq 'file (lgtm-comment-file-location-file-ref loc)))
+    (list (lgtm-comment-file-location-start-line loc)
+          (lgtm-comment-file-location-start-column loc)
+          (lgtm-comment-file-location-end-line loc)
+          (lgtm-comment-file-location-end-column loc))))
+
+(defun test-location--with-region (mark-line mark-column point-line point-column)
+  "Activate the region from MARK-LINE/MARK-COLUMN to POINT-LINE/POINT-COLUMN."
+  (test-location--goto mark-line mark-column)
+  (push-mark (point) t t)
+  (test-location--goto point-line point-column)
+  (should (use-region-p)))
+
+(ert-deftest test-location-without-mark ()
+  "Without a mark, the location is the line at point, without columns."
+  (test-location--in-buffer
+    (should-not (mark t))
+    (test-location--goto 4 3)
+    (should (equal (test-location--at-point) '(4 nil 4 nil)))
+    (let ((mark-even-if-inactive nil))
+      (should (equal (test-location--at-point) '(4 nil 4 nil))))))
+
+(ert-deftest test-location-inactive-mark ()
+  "An inactive mark left elsewhere is not used."
+  (test-location--in-buffer
+    (test-location--goto 1 0)
+    (push-mark (point) t nil)
+    (should (mark t))
+    (should-not (region-active-p))
+    (test-location--goto 9 2)
+    (should (equal (test-location--at-point) '(9 nil 9 nil)))
+    ;; An empty active region is treated the same way.
+    (push-mark (point) t t)
+    (should (region-active-p))
+    (should-not (use-region-p))
+    (should (equal (test-location--at-point) '(9 nil 9 nil)))))
+
+(ert-deftest test-location-active-region ()
+  "An active region gives its lines and columns, in either direction."
+  (test-location--in-buffer
+    (test-location--with-region 3 2 5 4)
+    (should (equal (test-location--at-point) '(3 2 5 4)))
+    (test-location--with-region 5 4 3 2)
+    (should (equal (test-location--at-point) '(3 2 5 4)))))
+
+(ert-deftest test-location-region-of-whole-lines ()
+  "A region ending at the start of a line ends on the line before."
+  (test-location--in-buffer
+    ;; Lines 3 to 5 selected with C-SPC and C-n: point is at the start of line 6.
+    (test-location--with-region 3 0 6 0)
+    (should (equal (test-location--at-point) '(3 0 5 6)))
+    (test-location--with-region 6 0 3 0)
+    (should (equal (test-location--at-point) '(3 0 5 6)))
+    ;; A single whole line.
+    (test-location--with-region 4 0 5 0)
+    (should (equal (test-location--at-point) '(4 0 4 8)))))
+
+(defun test-location--points (start-line start-column end-line end-column)
+  "Return the start and end points of a comment at the given location.
+
+The points are returned as (LINE . COLUMN) pairs."
+  (let ((comment (make-lgtm-comment
+                  :location (vector 'lgtm-comment-location-file-location
+                                    (make-lgtm-comment-file-location
+                                     :version 'lgtm-file-version-current
+                                     :start-line start-line :start-column start-column
+                                     :end-line end-line :end-column end-column)))))
+    (mapcar (lambda (pos)
+              (save-excursion
+                (goto-char pos)
+                (cons (line-number-at-pos) (current-column))))
+            (list (lgtm--comment-start-point (current-buffer) comment)
+                  (lgtm--comment-end-point (current-buffer) comment)))))
+
+(ert-deftest test-location-comment-points ()
+  "Comment overlays cover the lines of the location, which are 1-based."
+  (test-location--in-buffer
+    (should (equal (test-location--points 3 2 5 4) '((3 . 2) (5 . 4))))
+    (should (equal (test-location--points 1 0 1 6) '((1 . 0) (1 . 6))))
+    ;; Without columns (a comment at point without a region, or from a
+    ;; server), the overlay spans from the indentation to the end of line.
+    (should (equal (test-location--points 4 nil 4 nil) '((4 . 2) (4 . 8))))
+    (should (equal (test-location--points 3 nil 4 nil) '((3 . 0) (4 . 8))))
+    ;; A location made at point covers the line it was made on.
+    (test-location--goto 6 3)
+    (pcase-let ((`(,start-line ,start-column ,end-line ,end-column) (test-location--at-point)))
+      (should (equal (test-location--points start-line start-column end-line end-column)
+                     '((6 . 2) (6 . 8)))))))
+
 (provide 'test-comment-index)
 
 ;;; test-comment-index.el ends here

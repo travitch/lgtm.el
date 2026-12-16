@@ -190,41 +190,76 @@ See `lgtm--process-insert', which this calls."
   "Create a comment location based on the current point/region.
 
 The caller must provide the BUFFER-VERSION (a `lgtm-file-version-*'
-symbol) and the MODIFIED-FILE to which the comment is attached."
-  (let* ((start-position (min (mark) (point)))
-         (end-position (max (mark) (point))))
-    (cl-assert (memq buffer-version lgtm-file-version-constructors) t "BUFFER-VERSION must be a file version")
-    (vector 'lgtm-comment-location-file-location
-            (make-lgtm-comment-file-location
-             :version buffer-version
-             :file-ref modified-file
-             :start-line (save-excursion (goto-char start-position) (line-number-at-pos))
-             :start-column (save-excursion (goto-char start-position) (current-column))
-             :end-line (save-excursion (goto-char end-position) (line-number-at-pos))
-             :end-column (save-excursion (goto-char end-position) (current-column))))))
+symbol) and the MODIFIED-FILE to which the comment is attached.
+
+If the region is active and not empty (see `use-region-p'), the
+location covers the region.  A region that ends at the start of a line
+(e.g., after selecting whole lines with \\[set-mark-command] and
+\\[next-line]) ends at the end of the previous line instead, so it does
+not cover an extra line.
+
+Otherwise, the location covers the whole line at point and has no
+columns, like the locations of comments fetched from a server.  The
+mark is not used then: an inactive mark is usually left over from
+earlier navigation, and may not be set at all."
+  (cl-assert (memq buffer-version lgtm-file-version-constructors) t "BUFFER-VERSION must be a file version")
+  (let ((location
+         (if (use-region-p)
+             (let* ((start-position (region-beginning))
+                    (end-position (region-end))
+                    (end-position (if (and (> end-position start-position)
+                                           (save-excursion (goto-char end-position) (bolp)))
+                                      (1- end-position)
+                                    end-position)))
+               (make-lgtm-comment-file-location
+                :version buffer-version
+                :file-ref modified-file
+                :start-line (line-number-at-pos start-position)
+                :start-column (save-excursion (goto-char start-position) (current-column))
+                :end-line (line-number-at-pos end-position)
+                :end-column (save-excursion (goto-char end-position) (current-column))))
+           (let ((line (line-number-at-pos)))
+             (make-lgtm-comment-file-location
+              :version buffer-version
+              :file-ref modified-file
+              :start-line line
+              :start-column nil
+              :end-line line
+              :end-column nil)))))
+    (vector 'lgtm-comment-location-file-location location)))
+
+(defun lgtm--goto-comment-line (line)
+  "Move point to the start of LINE, a 1-based line number as in locations.
+
+Comment locations use 1-based line numbers, like `line-number-at-pos'
+and the line numbers of servers such as GitHub."
+  (goto-char (point-min))
+  (forward-line (1- line)))
 
 (defun lgtm--comment-start-point (buffer comment)
-  "Return the start point of COMMENT in the BUFFER."
+  "Return the start point of COMMENT in the BUFFER.
+
+Without a start column, this is the indentation of the start line."
   (with-current-buffer buffer
     (let ((loc (lgtm--comment-file-location comment)))
       (save-excursion
-        (goto-char (point-min))
-        (forward-line (lgtm-comment-file-location-start-line loc))
+        (lgtm--goto-comment-line (lgtm-comment-file-location-start-line loc))
         (if (lgtm-comment-file-location-start-column loc)
             (move-to-column (lgtm-comment-file-location-start-column loc))
           (back-to-indentation))
         (point)))))
 
 (defun lgtm--comment-end-point (buffer comment)
-  "Return the start point of COMMENT in the BUFFER."
+  "Return the end point of COMMENT in the BUFFER.
+
+Without an end column, this is the end of the end line."
   (with-current-buffer buffer
     (let ((loc (lgtm--comment-file-location comment)))
       (save-excursion
-        (goto-char (point-min))
-        (forward-line (lgtm-comment-file-location-end-line loc))
+        (lgtm--goto-comment-line (lgtm-comment-file-location-end-line loc))
         (if (lgtm-comment-file-location-end-column loc)
             (move-to-column (lgtm-comment-file-location-end-column loc))
-          (forward-to-indentation))
+          (end-of-line))
         (point)))))
 
 ;;; * Modified Files
