@@ -622,6 +622,12 @@ enables development tools (e.g., LSPs) to be used during reviews."
          ;; Always a new buffer: another review may show the same file.
          (base-revision-buffer (lgtm--adopt-buffer review-buffer (generate-new-buffer base-revision-buffer-name))))
 
+    ;; Record the buffers before changing them, so that closing the file
+    ;; review releases (and so restores or kills) them even if a step below
+    ;; fails.  See `lgtm--open-review-file'.
+    (setf (lgtm--ui-state-base-revision-buffer ui-state) base-revision-buffer)
+    (setf (lgtm--ui-state-current-revision-buffer ui-state) current-revision-buffer)
+
     (with-current-buffer current-revision-buffer
       (read-only-mode)
       (lgtm-minor-mode))
@@ -634,58 +640,98 @@ enables development tools (e.g., LSPs) to be used during reviews."
             (lgtm--populate-file-contents-at-revision repository-ref base-revision base-revision-file-name))))
       (read-only-mode))
 
-    (setf (lgtm--ui-state-base-revision-buffer ui-state) base-revision-buffer)
-    (setf (lgtm--ui-state-current-revision-buffer ui-state) current-revision-buffer)
-
     (lgtm--enable-mode base-revision-buffer current-revision-buffer)
     (with-current-buffer base-revision-buffer
       (lgtm-minor-mode))))
 
+(defun lgtm--ediff-control-buffers-comparing (buffer)
+  "Return the live ediff control buffers whose buffer A is BUFFER."
+  (seq-filter (lambda (control)
+                (with-current-buffer control
+                  (and (derived-mode-p 'ediff-mode)
+                       (eq ediff-buffer-A buffer))))
+              (buffer-list)))
+
 (defun lgtm--close-review-file (review-buffer)
   "Close down the ediff UI for the active file review of REVIEW-BUFFER.
 
-This jumps to the control pane first, as quitting ediff outside
-of the control pane fails."
+This always resets the file review, even if ediff is in a bad state:
+ediff is quit from inside its control buffer, which need not be shown
+in any window, and the reset runs even if quitting ediff fails.  Errors
+in the individual cleanup steps are demoted to messages, so that one
+failing step does not skip the others.
+
+This is also how a file review that failed to open is rolled back (see
+`lgtm--open-review-file'), so it does not assume that every part of the
+file review was set up."
   (let* ((review (buffer-local-value 'lgtm--review review-buffer))
-         (ui-state (lgtm--review-ui review)))
-    (lgtm--select-ediff-control-window ui-state)
-    ;; `ediff-buffers' sessions keep their variants, so quitting does not kill
-    ;; the revision buffers; `lgtm--release-buffer' decides that below.  Drop
-    ;; any prefix argument, which would make `ediff-quit' kill them.
-    (cl-letf (((symbol-function #'y-or-n-p) (lambda (&rest _args) t)))
-      (let ((current-prefix-arg nil))
-        (call-interactively #'ediff-quit)))
-    ;; Quitting ediff killed the control buffer.
-    (setf (lgtm--ui-state-control-buffer ui-state) nil)
+         (ui-state (lgtm--review-ui review))
+         (base-revision-buffer (lgtm--ui-state-base-revision-buffer ui-state))
+         (current-revision-buffer (lgtm--ui-state-current-revision-buffer ui-state))
+         ;; The base revision buffer is always created for one file review, so
+         ;; any ediff session comparing it belongs to this file review.  This
+         ;; finds the control buffer of a session whose setup failed before
+         ;; `lgtm--initialize-ediff-view' could record it.
+         (control-buffers (seq-uniq
+                           (seq-filter #'buffer-live-p
+                                       (cons (lgtm--ui-state-control-buffer ui-state)
+                                             (and (buffer-live-p base-revision-buffer)
+                                                  (lgtm--ediff-control-buffers-comparing
+                                                   base-revision-buffer)))))))
+    (unwind-protect
+        (dolist (control-buffer control-buffers)
+          (when (buffer-live-p control-buffer)
+            (with-demoted-errors "lgtm: error quitting ediff: %S"
+              ;; `ediff-buffers' sessions keep their variants, so quitting does
+              ;; not kill the revision buffers; `lgtm--release-buffer' decides
+              ;; that below.
+              (with-current-buffer control-buffer
+                (let ((ediff-keep-variants t))
+                  (ediff-really-quit nil))))))
+      ;; Quitting ediff normally kills the control buffer.  Kill it here if
+      ;; quitting failed; the pruning below forgets it.
+      (dolist (control-buffer control-buffers)
+        (when (buffer-live-p control-buffer)
+          (with-demoted-errors "lgtm: error killing the ediff control buffer: %S"
+            (kill-buffer control-buffer))))
+      (setf (lgtm--ui-state-control-buffer ui-state) nil)
 
-    (setf (lgtm--review-state review)
-          (lgtm--except-value (lgtm--set-active-reviewed-file (lgtm--review-state review) nil)))
-    (posframe-delete-frame (lgtm--ui-state-posframe-buffer ui-state))
+      (with-demoted-errors "lgtm: error clearing the active file: %S"
+        (setf (lgtm--review-state review)
+              (lgtm--except-value (lgtm--set-active-reviewed-file (lgtm--review-state review) nil))))
+      (with-demoted-errors "lgtm: error deleting the comment posframe: %S"
+        (posframe-delete-frame (lgtm--ui-state-posframe-buffer ui-state)))
 
-    ;; Try our best to incrementally clean up buffers.  Quitting ediff
-    ;; already killed the control buffer.  The current revision buffer may
-    ;; be borrowed, in which case releasing it restores it instead.
-    ;;
-    ;; See [ref:buffer-cleanup]
-    (lgtm--release-buffer review (lgtm--ui-state-base-revision-buffer ui-state))
-    (lgtm--release-buffer review (lgtm--ui-state-current-revision-buffer ui-state))
-    (lgtm--prune-dead-buffers review)
+      ;; Try our best to incrementally clean up buffers.  The current
+      ;; revision buffer may be borrowed, in which case releasing it restores
+      ;; it instead.
+      ;;
+      ;; See [ref:buffer-cleanup]
+      (with-demoted-errors "lgtm: error releasing the base revision buffer: %S"
+        (lgtm--release-buffer review base-revision-buffer))
+      (with-demoted-errors "lgtm: error releasing the current revision buffer: %S"
+        (lgtm--release-buffer review current-revision-buffer))
+      (setf (lgtm--ui-state-base-revision-buffer ui-state) nil
+            (lgtm--ui-state-current-revision-buffer ui-state) nil)
+      (lgtm--prune-dead-buffers review)
 
-    ;; Restore the window configuration from before `ediff-buffers' ran.
-    ;;
-    ;; See [ref:ediff-window-config]
-    (when-let* ((window-config (lgtm--review-window-config review)))
-      (set-window-configuration window-config)
-      (setf (lgtm--review-window-config review) nil))
+      ;; Restore the window configuration from before `ediff-buffers' ran.
+      ;;
+      ;; See [ref:ediff-window-config]
+      (when-let* ((window-config (lgtm--review-window-config review)))
+        (setf (lgtm--review-window-config review) nil)
+        (with-demoted-errors "lgtm: error restoring the window configuration: %S"
+          (set-window-configuration window-config)))
 
-    ;; Return to the top-level UI
-    (lgtm--render-review-overview-ui review-buffer)))
+      ;; Return to the top-level UI
+      (with-demoted-errors "lgtm: error redrawing the review: %S"
+        (lgtm--render-review-overview-ui review-buffer)))))
 
 (defun lgtm-close-review-file ()
   "Close down the ediff UI for any active file review.
 
-This jumps to the control pane first, as quitting ediff outside
-of the control pane fails."
+This works from any buffer of the review, whether or not the ediff
+control buffer is shown in a window."
   (interactive)
   ;; Resolve the review first: quitting ediff kills the control buffer.
   (lgtm--close-review-file (lgtm--review-root)))
@@ -1033,7 +1079,11 @@ UI state."
   "Initialize the ediff view of MODIFIED-FILE in REVIEW-BUFFER's review.
 
 The revision buffers are read from the review's UI state.  The ediff
-control buffer is recorded in the UI state and adopted by the review."
+control buffer is recorded in the UI state and adopted by the review.
+MODIFIED-FILE is marked as the active reviewed file only once the ediff
+session is up.
+
+This does not clean up if it fails; `lgtm--open-review-file' does."
   (let* ((review (buffer-local-value 'lgtm--review review-buffer))
          (ui-state (lgtm--review-ui review))
          (control-buffer nil))
@@ -1045,19 +1095,24 @@ control buffer is recorded in the UI state and adopted by the review."
     (cl-letf* (((symbol-function #'ediff-set-keys) #'ignore)
                (base-revision-buffer (lgtm--ui-state-base-revision-buffer ui-state))
                (current-revision-buffer (lgtm--ui-state-current-revision-buffer ui-state)))
-      (setf (lgtm--review-state review)
-            (lgtm--except-value (lgtm--set-active-reviewed-file (lgtm--review-state review) modified-file)))
       ;; Ediff runs its startup hooks with the new control buffer current.
       ;; Capturing it there does not depend on which window ends up selected
       ;; (see `ediff-select-control-window-on-setup').
+      ;;
+      ;; Record and adopt the control buffer right away: closing the file
+      ;; review quits ediff through it, and `lgtm--hide-empty-ediff-pane' and
+      ;; the commands bound in `lgtm-ediff-mode' find the review through it.
       (ediff-buffers base-revision-buffer current-revision-buffer
-                     (list (lambda () (setq control-buffer (current-buffer)))))
+                     (list (lambda ()
+                             (setq control-buffer (current-buffer))
+                             (setf (lgtm--ui-state-control-buffer ui-state) control-buffer)
+                             (lgtm--adopt-buffer review-buffer control-buffer))))
       (cl-assert (buffer-live-p control-buffer) t "Ediff did not create a control buffer")
 
-      ;; Record and adopt the control buffer right away: `lgtm--hide-empty-ediff-pane'
-      ;; and the commands bound in `lgtm-ediff-mode' find the review through it.
-      (setf (lgtm--ui-state-control-buffer ui-state) control-buffer)
-      (lgtm--adopt-buffer review-buffer control-buffer)
+      ;; Only now is there a file review for the commands that check the
+      ;; active file to act on.
+      (setf (lgtm--review-state review)
+            (lgtm--except-value (lgtm--set-active-reviewed-file (lgtm--review-state review) modified-file)))
 
       ;; Set bindings for the ediff control pane
       (with-selected-window (lgtm--ediff-control-window ui-state)
@@ -1198,9 +1253,33 @@ ARG is interpreted as in `ediff-scroll-horizontally'."
   (interactive)
   (let* ((review-buffer (lgtm--review-root))
          (selected-section (magit-section-at))
-         (modified-file (magit-section-ident-value selected-section)))
-    (lgtm--setup-review-buffers review-buffer modified-file)
-    (lgtm--initialize-ediff-view review-buffer modified-file)))
+         (modified-file (and selected-section (oref selected-section value))))
+    (unless (lgtm--modified-file-ref-p modified-file)
+      (user-error "Point is not on a modified file"))
+    (lgtm--open-review-file review-buffer modified-file)))
+
+(defun lgtm--open-review-file (review-buffer modified-file)
+  "Open the file review of MODIFIED-FILE in REVIEW-BUFFER's review.
+
+A file review that is already open in the review is closed first.  If
+opening fails (or is interrupted), the partly opened file review is
+rolled back with `lgtm--close-review-file' and the error propagates, so
+the review is left with no active file and no ediff session."
+  (let* ((review (buffer-local-value 'lgtm--review review-buffer))
+         (ui-state (lgtm--review-ui review))
+         (opened nil))
+    ;; Starting a second ediff session would overwrite the buffers and the
+    ;; saved window configuration of the first one in the UI state.
+    (when (or (lgtm--state-active-reviewed-file (lgtm--review-state review))
+              (buffer-live-p (lgtm--ui-state-control-buffer ui-state)))
+      (lgtm--close-review-file review-buffer))
+    (unwind-protect
+        (progn
+          (lgtm--setup-review-buffers review-buffer modified-file)
+          (lgtm--initialize-ediff-view review-buffer modified-file)
+          (setq opened t))
+      (unless opened
+        (lgtm--close-review-file review-buffer)))))
 
 (defun lgtm-reply-to-selected-comment ()
   "Create a reply to the selected comment, if any."

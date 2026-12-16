@@ -461,29 +461,32 @@ The file buffer is made READ-ONLY (t or nil) before the review."
           (should (buffer-modified-p))
           (should (string-suffix-p "unsaved\n" (buffer-string))))))))
 
-(ert-deftest test-review-buffers-reopen-keeps-classification ()
-  "Reviewing a file again in the same review does not reclassify its buffer."
+(ert-deftest test-review-buffers-readopt-keeps-classification ()
+  "Adopting a buffer again in the same review does not reclassify it.
+
+Opening a file while another file review is active closes that one first
+\(see `test-review-buffers-open-while-active-closes-first'), so this
+calls `lgtm--adopt-buffer' directly."
   (test-review-buffers--with-repos (repo)
-    ;; Owned: the second open finds the buffer the first one created.
-    (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
-      (test-review-buffers--open-file root "a.txt")
-      (let ((file-buffer (test-review-buffers--current-buffer-of root)))
-        (test-review-buffers--open-file root "a.txt")
-        (should (eq file-buffer (test-review-buffers--current-buffer-of root)))
-        (should (eq 'owned (test-review-buffers--classification root file-buffer)))
-        (test-review-buffers--close-file root)
-        (should-not (buffer-live-p file-buffer)))
-      (kill-buffer root))
-    ;; Borrowed: the saved read-only state is not overwritten by the value
-    ;; that the first open set.
-    (test-review-buffers--with-file-buffer file-buffer (expand-file-name "a.txt" repo)
-      (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
-        (test-review-buffers--open-file root "a.txt")
-        (test-review-buffers--open-file root "a.txt")
-        (should (eq 'borrowed (test-review-buffers--classification root file-buffer)))
-        (should-not (buffer-local-value 'lgtm--saved-read-only file-buffer))
-        (test-review-buffers--close-file root)
-        (test-review-buffers--should-be-released file-buffer nil)))))
+    (let ((root (lgtm-start (test-review-buffers--conf repo "url-a")))
+          (owned (generate-new-buffer " *test-owned*"))
+          (borrowed (generate-new-buffer " *test-borrowed*")))
+      (unwind-protect
+          (progn
+            (lgtm--adopt-buffer root owned)
+            (lgtm--adopt-buffer root owned t)
+            (should (eq 'owned (test-review-buffers--classification root owned)))
+            (lgtm--adopt-buffer root borrowed t)
+            ;; The saved read-only state is not overwritten by the state lgtm set.
+            (with-current-buffer borrowed
+              (read-only-mode 1))
+            (lgtm--adopt-buffer root borrowed)
+            (lgtm--adopt-buffer root borrowed t)
+            (should (eq 'borrowed (test-review-buffers--classification root borrowed)))
+            (should (local-variable-p 'lgtm--saved-read-only borrowed))
+            (should-not (buffer-local-value 'lgtm--saved-read-only borrowed)))
+        (mapc (lambda (buffer) (when (buffer-live-p buffer) (kill-buffer buffer)))
+              (list owned borrowed))))))
 
 (ert-deftest test-review-buffers-shared-file-owned-by-first-review ()
   "Two reviews of one checkout share a file buffer that neither borrowed first.
@@ -540,6 +543,173 @@ the other restores it."
         (with-current-buffer root-a
           (lgtm-shutdown))
         (test-review-buffers--should-be-released file-buffer nil)))))
+
+;;; Opening and closing file reviews robustly
+;;
+;; Closing a file review demotes errors in its cleanup steps with
+;; `with-demoted-errors'.  ERT binds `debug-on-error' to t, which makes
+;; `with-demoted-errors' let errors through, so the tests that make a step
+;; fail bind it to nil to get the behavior users see.
+
+(defun test-review-buffers--ediff-control-buffers ()
+  "Return the live ediff control buffers."
+  (seq-filter (lambda (buffer)
+                (with-current-buffer buffer
+                  (derived-mode-p 'ediff-mode)))
+              (buffer-list)))
+
+(defun test-review-buffers--should-have-no-file-review (root)
+  "Check that the review of ROOT has no trace of a file review."
+  (let* ((review (test-review-buffers--review root))
+         (ui-state (lgtm--review-ui review)))
+    (should-not (test-review-buffers--active-file root))
+    (should-not (lgtm--ui-state-control-buffer ui-state))
+    (should-not (lgtm--ui-state-base-revision-buffer ui-state))
+    (should-not (lgtm--ui-state-current-revision-buffer ui-state))
+    (should-not (lgtm--review-window-config review))
+    (should-not (test-review-buffers--ediff-control-buffers))
+    (should (seq-every-p #'buffer-live-p (lgtm--review-owned-buffers review)))
+    (should (seq-every-p #'buffer-live-p (lgtm--review-borrowed-buffers review)))))
+
+(defun test-review-buffers--file-review-buffers (root)
+  "Return (CONTROL BASE CURRENT), the file review buffers of ROOT."
+  (let ((ui-state (lgtm--review-ui (test-review-buffers--review root))))
+    (list (lgtm--ui-state-control-buffer ui-state)
+          (lgtm--ui-state-base-revision-buffer ui-state)
+          (lgtm--ui-state-current-revision-buffer ui-state))))
+
+(defun test-review-buffers--check-reopen (root file-name)
+  "Check that FILE-NAME can be reviewed (and closed) in the review of ROOT."
+  (test-review-buffers--open-file root file-name)
+  (should (equal file-name (lgtm--modified-file-ref-current-file-name
+                            (test-review-buffers--active-file root))))
+  (should (buffer-live-p (car (test-review-buffers--file-review-buffers root))))
+  (test-review-buffers--close-file root)
+  (test-review-buffers--should-have-no-file-review root))
+
+(ert-deftest test-review-buffers-close-without-control-window ()
+  "Closing works when the ediff control buffer is not shown in any window."
+  (test-review-buffers--with-repos (repo)
+    (test-review-buffers--with-file-buffer file-buffer (expand-file-name "a.txt" repo)
+      (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+        (test-review-buffers--open-file root "a.txt")
+        (pcase-let ((`(,control ,base ,current) (test-review-buffers--file-review-buffers root)))
+          (should (eq current file-buffer))
+          (should (eq 'borrowed (test-review-buffers--classification root file-buffer)))
+          ;; As if the user ran C-x 1 in another window.
+          (let ((window (frame-first-window)))
+            (set-window-dedicated-p window nil)
+            (delete-other-windows window)
+            (set-window-buffer window root)
+            (select-window window))
+          (should-not (get-buffer-window control t))
+          ;; Closing used to signal a `user-error' here and leave the file active.
+          (with-current-buffer file-buffer
+            (lgtm-close-review-file))
+          (should-not (buffer-live-p control))
+          (should-not (buffer-live-p base))
+          (test-review-buffers--should-have-no-file-review root)
+          (test-review-buffers--should-be-released file-buffer nil))
+        (test-review-buffers--check-reopen root "a.txt")))))
+
+(ert-deftest test-review-buffers-close-when-ediff-quit-fails ()
+  "Closing resets the file review even if quitting ediff signals an error."
+  (test-review-buffers--with-repos (repo)
+    (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+      (test-review-buffers--open-file root "a.txt")
+      (pcase-let ((`(,control ,base ,current) (test-review-buffers--file-review-buffers root)))
+        (should (eq 'owned (test-review-buffers--classification root current)))
+        (let ((debug-on-error nil)
+              (inhibit-message t))
+          (cl-letf (((symbol-function #'ediff-really-quit)
+                     (lambda (&rest _) (error "Simulated ediff failure"))))
+            (with-current-buffer control
+              (lgtm-close-review-file))))
+        (should-not (buffer-live-p control))
+        (should-not (buffer-live-p base))
+        (should-not (buffer-live-p current))
+        (test-review-buffers--should-have-no-file-review root))
+      (test-review-buffers--check-reopen root "a.txt"))))
+
+(defun test-review-buffers--check-failed-open (function)
+  "Check that a failure in FUNCTION while opening a file review leaves no trace.
+
+FUNCTION is replaced by a function that signals an error.  The file
+under review was open before, so the review borrows it."
+  (test-review-buffers--with-repos (repo)
+    (test-review-buffers--with-file-buffer file-buffer (expand-file-name "a.txt" repo)
+      (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+        (cl-letf (((symbol-function function)
+                   (lambda (&rest _) (error "Simulated failure"))))
+          (should-error (test-review-buffers--open-file root "a.txt")))
+        (test-review-buffers--should-have-no-file-review root)
+        (test-review-buffers--should-be-released file-buffer nil)
+        (should-not (test-review-buffers--classification root file-buffer))
+        ;; Only the posframe buffer is left.
+        (should (= 1 (length (lgtm--review-owned-buffers (test-review-buffers--review root)))))
+        (test-review-buffers--check-reopen root "a.txt")
+        (test-review-buffers--check-reopen root "b.txt")))))
+
+(ert-deftest test-review-buffers-open-fails-after-ediff ()
+  "A failure after ediff starts rolls the file review back."
+  (test-review-buffers--check-failed-open #'lgtm--init-comment-overlays)
+  (test-review-buffers--check-failed-open #'lgtm--restore-saved-buffer-locations))
+
+(ert-deftest test-review-buffers-open-fails-in-ediff ()
+  "A failure inside `ediff-buffers' rolls the file review back.
+
+The control buffer already exists when ediff sets up its windows, but
+lgtm has not been told about it yet."
+  (test-review-buffers--check-failed-open #'ediff-setup-windows))
+
+(ert-deftest test-review-buffers-open-fails-in-setup ()
+  "A failure while setting up the revision buffers rolls them back."
+  (test-review-buffers--check-failed-open #'lgtm--enable-mode))
+
+(ert-deftest test-review-buffers-open-while-active-closes-first ()
+  "Opening a file while a file review is active closes the active one first."
+  (test-review-buffers--with-repos (repo)
+    ;; Owned buffers of the first file review are killed.
+    (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+      (test-review-buffers--open-file root "a.txt")
+      (pcase-let ((`(,control ,base ,current) (test-review-buffers--file-review-buffers root)))
+        (test-review-buffers--open-file root "b.txt")
+        (should (equal "b.txt" (lgtm--modified-file-ref-current-file-name
+                                (test-review-buffers--active-file root))))
+        (should-not (buffer-live-p control))
+        (should-not (buffer-live-p base))
+        (should-not (buffer-live-p current))
+        (should (equal (list (car (test-review-buffers--file-review-buffers root)))
+                       (test-review-buffers--ediff-control-buffers)))
+        (should (seq-every-p #'buffer-live-p
+                             (lgtm--review-owned-buffers (test-review-buffers--review root))))
+        (test-review-buffers--close-file root)
+        (test-review-buffers--should-have-no-file-review root))
+      (kill-buffer root))
+    ;; Reopening a borrowed file restores it in between, so the saved
+    ;; read-only state stays the user's.
+    (test-review-buffers--with-file-buffer file-buffer (expand-file-name "a.txt" repo)
+      (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+        (test-review-buffers--open-file root "a.txt")
+        (test-review-buffers--open-file root "a.txt")
+        (should (eq file-buffer (test-review-buffers--current-buffer-of root)))
+        (should (eq 'borrowed (test-review-buffers--classification root file-buffer)))
+        (should-not (buffer-local-value 'lgtm--saved-read-only file-buffer))
+        (should (= 1 (length (test-review-buffers--ediff-control-buffers))))
+        (test-review-buffers--close-file root)
+        (test-review-buffers--should-be-released file-buffer nil)))))
+
+(ert-deftest test-review-buffers-open-not-on-file ()
+  "Opening a file review with point off a modified file is a `user-error'."
+  (test-review-buffers--with-repos (repo)
+    (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+      (with-current-buffer root
+        (dolist (text '("Overview" "Modified Files" "Commits" "two"))
+          (goto-char (point-max))
+          (search-backward text)
+          (should-error (lgtm-review-selected-modified-file) :type 'user-error)))
+      (test-review-buffers--should-have-no-file-review root)
+      (test-review-buffers--check-reopen root "a.txt"))))
 
 (provide 'test-review-buffers)
 
