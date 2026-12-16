@@ -249,24 +249,31 @@ Also takes a Github REPOSITORY."
   "Parse COMMENT-ITEM into a `lgtm-comment'.
 
 This requires the FILE-MANAGER to map the location back
-to a `lgtm-modified-file'."
+to a `lgtm-modified-file'.
+
+Returns nil with a warning if the version, file or line of the comment
+cannot be determined, as `lgtm-github--parse-comment-thread' does."
   (let-alist comment-item
     (let* ((version (lgtm-github--get-comment-revision .diffSide))
            (file (lgtm-github--get-file-of-change file-manager version .path))
-           (loc (vector 'lgtm-comment-location-file-location
-                        (make-lgtm-comment-file-location :version version :file-ref file
-                                                         :start-line (or .startLine .line) :end-line .line))))
-      (make-lgtm-comment
-       :ref (make-lgtm-comment-ref :id .id)
-       :backend-id (make-lgtm-server-id :id .id)
-       :location loc
-       :is-published (equal .state "SUBMITTED")
-       :content .body
-       :author .author.login
-       :parent (when .replyTo.id (make-lgtm-server-id :id .replyTo.id))
-       :reply-to-id (make-lgtm-server-id :id .id)
-       :created-timestamp (lgtm-github--parse-timestamp .createdAt)
-       :updated-timestamp (lgtm-github--parse-timestamp .updatedAt)))))
+           ;; Single-line comments have no startLine; outdated ones have no line
+           (start-line (or .startLine .line)))
+      (if (and version file start-line)
+          (make-lgtm-comment
+           :ref (make-lgtm-comment-ref :id .id)
+           :backend-id (make-lgtm-server-id :id .id)
+           :location (vector 'lgtm-comment-location-file-location
+                             (make-lgtm-comment-file-location :version version :file-ref file
+                                                              :start-line start-line :end-line (or .line start-line)))
+           :is-published (equal .state "SUBMITTED")
+           :content .body
+           :author .author.login
+           :parent (when .replyTo.id (make-lgtm-server-id :id .replyTo.id))
+           :reply-to-id (make-lgtm-server-id :id .id)
+           :created-timestamp (lgtm-github--parse-timestamp .createdAt)
+           :updated-timestamp (lgtm-github--parse-timestamp .updatedAt))
+        (warn "Could not determine version, file or line for review comment %s" comment-item)
+        nil))))
 
 (defun lgtm-github--parse-server-comment (loc comment-item)
   "Construct an internal comment from a Github GraphQL COMMENT-ITEM.
@@ -387,6 +394,23 @@ the server to the internal immutable changed file reference type.
 Returns the model's boxed option: a list holding the list of comments."
   (list (lgtm-github--get-pr-comments file-manager repository pr-descriptor)))
 
+(cl-defstruct lgtm-github--pending-review-comments
+  "The draft comments of a pending review, as read from the server."
+  (comments nil :read-only t :documentation "The drafts parsed into `lgtm-comment's")
+  (unparsed nil :read-only t :documentation "The raw GraphQL nodes of the drafts that could not be parsed.
+
+These cannot be resubmitted, so the pending review must not be deleted
+while there are any."))
+
+(defun lgtm-github--describe-unparsed-review-comment (comment-item)
+  "Describe the raw GraphQL COMMENT-ITEM by its path and lines."
+  (let-alist comment-item
+    (let ((path (or .path "<no path>"))
+          (start-line (or .startLine .line)))
+      (if start-line
+          (format "- %s, lines %s-%s" path start-line (or .line start-line))
+        (format "- %s, unknown line (outdated?)" path)))))
+
 (defun lgtm-github--get-pending-review-comments (gh-username file-manager pr-info)
   "Get the comments attached to the pending review in PR-INFO.
 
@@ -402,7 +426,11 @@ us select the sane position information directly.
 
 However, this API doesn't return diff side information.  When the side
 is nil, we just assume it is attached to the current review
-state (instead of the base).  See [ref:get-review-comments-query]."
+state (instead of the base).  See [ref:get-review-comments-query].
+
+Returns a `lgtm-github--pending-review-comments'.  Drafts that cannot be
+parsed (see `lgtm-github--parse-review-comment') are not dropped
+silently: they are returned in its `unparsed' slot."
   (let* ((owner (lgtm-github--pr-info-owner pr-info))
          (repo (lgtm-github--pr-info-repository-name pr-info))
          (pull-number (lgtm-github--pr-info-number pr-info))
@@ -414,8 +442,10 @@ state (instead of the base).  See [ref:get-review-comments-query]."
          ;; (we know since we created it and limited the search to only pending reviews, and there
          ;; can only be one pending review per user).
          (narrowed-response (lgtm-github--graphql-select raw-response '((data . 0) (repository . 0) (pullRequest . 0) (reviews . 0) 0 comments)))
-         (parsed-comments (seq-map (lambda (node) (lgtm-github--parse-review-comment file-manager node)) narrowed-response)))
-    parsed-comments))
+         (parsed-comments (seq-map (lambda (node) (cons node (lgtm-github--parse-review-comment file-manager node))) narrowed-response)))
+    (make-lgtm-github--pending-review-comments
+     :comments (delq nil (mapcar #'cdr parsed-comments))
+     :unparsed (mapcar #'car (seq-remove #'cdr parsed-comments)))))
 
 (defun lgtm-github--delete-pending-review (pr-info review-id)
   "Delete the pending REVIEW-ID for PR-INFO.
@@ -456,20 +486,30 @@ Returns the `lgtm-server-id' of the comment, or nil on failure."
                     (let ((response (ghub-post resource arguments :auth 'lgtm)))
                       (make-lgtm-server-id :id (number-to-string (alist-get 'id response))))))
      (t (let* ((review-id (lgtm-github--get-or-create-draft-review gh-username pr-info))
-               (current-pending-comments (lgtm-github--get-pending-review-comments gh-username file-manager pr-info))
+               (pending (lgtm-github--get-pending-review-comments gh-username file-manager pr-info))
+               (current-pending-comments (lgtm-github--pending-review-comments-comments pending))
+               (unparsed (lgtm-github--pending-review-comments-unparsed pending))
                (unconvertible (lgtm-github--unconvertible-comments (cons comment current-pending-comments))))
-          (if unconvertible
-              ;; Deleting the pending review is destructive, so refuse to do it unless every
-              ;; comment that has to be re-submitted can be converted to the REST form.
-              ;; Conversion is purely local, so if it succeeds now it cannot fail after the
-              ;; delete.
-              (progn
-                (display-warning
-                 'lgtm
-                 (format "Could not create comment: the following comments cannot be sent to GitHub, so the pending review was left unchanged:\n%s"
-                         (mapconcat #'lgtm-github--describe-comment-for-recovery unconvertible "\n"))
-                 :error)
-                nil)
+          ;; Deleting the pending review is destructive, so refuse to do it unless every draft in
+          ;; it can be re-submitted: all of them must have been parsed, and every comment must
+          ;; convert to the REST form.  Conversion is purely local, so if it succeeds now it
+          ;; cannot fail after the delete.
+          (cond
+           (unparsed
+            (display-warning
+             'lgtm
+             (format "Could not create comment: the following draft comments in the pending review could not be read, so the pending review was left unchanged:\n%s"
+                     (mapconcat #'lgtm-github--describe-unparsed-review-comment unparsed "\n"))
+             :error)
+            nil)
+           (unconvertible
+            (display-warning
+             'lgtm
+             (format "Could not create comment: the following comments cannot be sent to GitHub, so the pending review was left unchanged:\n%s"
+                     (mapconcat #'lgtm-github--describe-comment-for-recovery unconvertible "\n"))
+             :error)
+            nil)
+           (t
             (lgtm-github--delete-pending-review pr-info review-id)
             ;; From here on, the drafts only exist locally until a new review is created, so no
             ;; error may escape without either recreating them or telling the user what was lost.
@@ -525,14 +565,19 @@ Returns the `lgtm-server-id' of the comment, or nil on failure."
                                (length current-pending-comments)
                                (mapconcat #'lgtm-github--describe-comment-for-recovery current-pending-comments "\n"))
                        :error))))
-                  nil))))))))))
+                  nil)))))))))))
 
 (defun lgtm-github--unconvertible-comments (comments)
   "Return the elements of COMMENTS that cannot be sent to the GitHub REST API.
 
 A comment is unconvertible if `lgtm-github--comment-to-github-rest'
-signals an error on it (e.g., its location has no file) or if it does not
-yield a file path and line, which GitHub requires."
+signals an error on it (e.g., its location has no file or an invalid
+version) or if it does not yield a file path and line, which GitHub
+requires.  Drafts parsed from the server always have a file and line,
+as `lgtm-github--parse-review-comment' skips the others, but the path
+of a file at a version can still be nil (e.g., the base version of an
+added file), and the new comment comes from the local model, so this is
+still checked before deleting the pending review."
   (seq-remove (lambda (comment)
                 (condition-case nil
                     (let ((rest (lgtm-github--comment-to-github-rest comment)))

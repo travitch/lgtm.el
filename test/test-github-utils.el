@@ -52,7 +52,8 @@
 (defmacro test-github--with-stubs (drafts create-fn &rest body)
   "Run BODY with the GitHub network calls stubbed.
 
-The pending review holds DRAFTS and creating a review calls CREATE-FN with
+The pending review holds DRAFTS (a list of comments, or a
+`lgtm-github--pending-review-comments') and creating a review calls CREATE-FN with
 the list of comments.  BODY can inspect `deleted' (the ids of the deleted
 reviews), `created' (the comment lists passed to review creation, in order),
 `warnings' (the (MESSAGE LEVEL) pairs that were displayed) and
@@ -62,7 +63,11 @@ reviews), `created' (the comment lists passed to review creation, in order),
      (cl-letf (((symbol-function 'lgtm-github--get-or-create-draft-review)
                 (lambda (_user pr-info) (lgtm-github--pr-info-review-id pr-info)))
                ((symbol-function 'lgtm-github--get-pending-review-comments)
-                (lambda (&rest _) ,drafts))
+                (lambda (&rest _)
+                  (let ((pending ,drafts))
+                    (if (lgtm-github--pending-review-comments-p pending)
+                        pending
+                      (make-lgtm-github--pending-review-comments :comments pending)))))
                ((symbol-function 'lgtm-github--delete-pending-review)
                 (lambda (_pr-info review-id) (push review-id deleted)))
                ((symbol-function 'lgtm-github--create-new-review)
@@ -178,10 +183,20 @@ reviews), `created' (the comment lists passed to review creation, in order),
         (when (file-exists-p f) (delete-file f))))))
 
 (ert-deftest test-github-create-comment-unconvertible-draft-aborts ()
-  "An existing draft without a file cannot be resubmitted, so nothing is deleted."
+  "A draft with no path at its version cannot be resubmitted, so nothing is deleted."
   (let* ((file (test-github--file-ref "a.el"))
-         (old (list (test-github--draft "old" file 1 "old draft")
-                    (test-github--draft "orphan" nil 3 "orphaned draft")))
+         ;; An added file has no base version, so a comment on its base has no path.
+         (added (make-lgtm--modified-file-ref
+                 :repository-ref (lgtm--modified-file-ref-repository-ref file)
+                 :modification-type 'lgtm-modification-type-added
+                 :base-file-name nil :base-file-hash nil
+                 :current-file-name "new.el" :current-file-hash nil))
+         (orphan (make-lgtm-comment :ref (make-lgtm-comment-ref :id "orphan")
+                                    :location (vector 'lgtm-comment-location-file-location
+                                                      (make-lgtm-comment-file-location :version 'lgtm-file-version-base
+                                                                                       :file-ref added :start-line 3 :end-line 3))
+                                    :author "me" :content "orphaned draft" :is-published nil))
+         (old (list (test-github--draft "old" file 1 "old draft") orphan))
          (new (test-github--draft "new" file 2 "new comment"))
          (pr-info (test-github--pr-info)))
     (test-github--with-stubs old (lambda (_) "R2")
@@ -194,6 +209,86 @@ reviews), `created' (the comment lists passed to review creation, in order),
         (should (eq level :error))
         (should (string-match-p "orphaned draft" message))
         (should-not (string-match-p "lines 1-1" message))))))
+
+(ert-deftest test-github-create-comment-unparsed-draft-aborts ()
+  "A pending draft that could not be parsed would be lost, so nothing is deleted."
+  (let* ((file (test-github--file-ref "a.el"))
+         (pending (make-lgtm-github--pending-review-comments
+                   :comments (list (test-github--draft "old" file 1 "old draft"))
+                   :unparsed (list '((id . "PRRC_x") (body . "unreadable draft")
+                                     (path . "gone.el") (startLine . 4) (line . 6) (state . "PENDING")))))
+         (new (test-github--draft "new" file 2 "new comment"))
+         (pr-info (test-github--pr-info)))
+    (test-github--with-stubs pending (lambda (_) "R2")
+      (should (null (lgtm-github--create-review-comment "me" nil pr-info new)))
+      (should (null deleted))
+      (should (null created))
+      (should (equal (lgtm-github--pr-info-review-id pr-info) "R1"))
+      (should (= 1 (length warnings)))
+      (pcase-let ((`(,message ,level) (car warnings)))
+        (should (eq level :error))
+        (should (string-match-p "gone\\.el, lines 4-6" message))
+        (should (string-match-p "left unchanged" message))))))
+
+;;; Parsing the drafts of the pending review
+
+(defun test-github--file-manager (&rest files)
+  "A file manager for the modified FILES."
+  (make-lgtm--modified-file-manager :modified-files files))
+
+(defmacro test-github--capturing-warnings (&rest body)
+  "Run BODY, collecting displayed warning messages in `warnings'."
+  `(let ((warnings nil))
+     (cl-letf (((symbol-function 'display-warning)
+                (lambda (_type message &rest _) (push message warnings))))
+       ,@body)))
+
+(ert-deftest test-github-parse-review-comment-unknown-path-skipped ()
+  "A pending comment on a file that is not part of the change is skipped with a warning."
+  (let ((fm (test-github--file-manager (test-github--file-ref "a.el"))))
+    (test-github--capturing-warnings
+     (should (null (lgtm-github--parse-review-comment
+                    fm '((id . "PRRC_1") (body . "hi") (path . "unknown.el") (line . 3) (state . "PENDING")))))
+     (should (= 1 (length warnings)))
+     (should (string-match-p "unknown\\.el" (car warnings))))))
+
+(ert-deftest test-github-parse-review-comment-outdated-skipped ()
+  "A pending comment with no line at all (outdated) is skipped with a warning."
+  (let ((fm (test-github--file-manager (test-github--file-ref "a.el"))))
+    (test-github--capturing-warnings
+     (should (null (lgtm-github--parse-review-comment
+                    fm '((id . "PRRC_1") (body . "hi") (path . "a.el") (state . "PENDING")))))
+     (should (= 1 (length warnings))))))
+
+(ert-deftest test-github-parse-review-comment-single-line ()
+  "A single-line comment has no startLine, so it starts and ends on its line."
+  (let* ((file (test-github--file-ref "a.el"))
+         (fm (test-github--file-manager file)))
+    (test-github--capturing-warnings
+     (let* ((comment (lgtm-github--parse-review-comment
+                      fm '((id . "PRRC_1") (body . "hi") (path . "a.el") (line . 5) (state . "PENDING"))))
+            (loc (lgtm--comment-file-location comment)))
+       (should loc)
+       (should (eq (lgtm-comment-file-location-file-ref loc) file))
+       (should (eq (lgtm-comment-file-location-version loc) 'lgtm-file-version-current))
+       (should (= (lgtm-comment-file-location-start-line loc) 5))
+       (should (= (lgtm-comment-file-location-end-line loc) 5))
+       (should (equal (lgtm-comment-content comment) "hi"))
+       (should (null warnings))))))
+
+(ert-deftest test-github-get-pending-review-comments-separates-unparsed ()
+  "Drafts that cannot be parsed are reported separately instead of as nil."
+  (let* ((file (test-github--file-ref "a.el"))
+         (fm (test-github--file-manager file))
+         (good '((id . "PRRC_1") (body . "good") (path . "a.el") (startLine . 2) (line . 4) (state . "PENDING")))
+         (bad '((id . "PRRC_2") (body . "bad") (path . "gone.el") (line . 3) (state . "PENDING"))))
+    (test-github--capturing-warnings
+     (cl-letf (((symbol-function 'ghub-query) (lambda (&rest _) nil))
+               ((symbol-function 'lgtm-github--graphql-select) (lambda (&rest _) (list good bad))))
+       (let ((pending (lgtm-github--get-pending-review-comments "me" fm (test-github--pr-info))))
+         (should (equal (mapcar #'lgtm-comment-content (lgtm-github--pending-review-comments-comments pending))
+                        '("good")))
+         (should (equal (lgtm-github--pending-review-comments-unparsed pending) (list bad))))))))
 
 (provide 'test-github-utils)
 
