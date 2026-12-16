@@ -35,11 +35,13 @@
     (test-review-buffers--git dir "commit" "-q" "-m" "two")
     dir))
 
-(defun test-review-buffers--conf (repo url &optional shutdown-hook review-state-backend)
+(defun test-review-buffers--conf (repo url &optional shutdown-hook review-state-backend
+                                       get-remote-conversations)
   "Return a review configuration of the last commit of REPO.
 
 The changeset is identified by URL.  SHUTDOWN-HOOK is the backend
 shutdown hook.  REVIEW-STATE-BACKEND defaults to a no-op backend.
+GET-REMOTE-CONVERSATIONS is the function fetching remote comments.
 Created comments are accepted and given a fixed id."
   (make-lgtm-configuration
    :user "me"
@@ -57,6 +59,7 @@ Created comments are accepted and given a fixed id."
    :changeset-url url
    :review-state-backend (or review-state-backend (make-lgtm--file-review-state-backend))
    :create-review-comment-function (lambda (&rest _) (lgtm-server-id--create 42))
+   :get-remote-conversations-function get-remote-conversations
    :shutdown-hook shutdown-hook))
 
 (defun test-review-buffers--lgtm-buffers ()
@@ -1109,6 +1112,125 @@ window layout, and the user's window stays selected."
           (should-error (lgtm-previous-hunk 1) :type 'user-error)))
       (with-current-buffer root
         (lgtm-close-review-file))
+      (test-review-buffers--should-have-no-file-review root))))
+
+;;; Redrawing the overview once per command
+
+(defmacro test-review-buffers--counting-redraws (var &rest body)
+  "Run BODY, binding VAR to the list of buffers redrawn so far, oldest first.
+
+Each call of `lgtm--render-review-overview-ui' is recorded and then runs
+the original function."
+  (declare (indent 1))
+  (let ((render (make-symbol "render"))
+        (redrawn (make-symbol "redrawn")))
+    `(let ((,redrawn '()))
+       (cl-letf* ((,render (symbol-function #'lgtm--render-review-overview-ui))
+                  ((symbol-function #'lgtm--render-review-overview-ui)
+                   (lambda (review-buffer)
+                     (setq ,redrawn (append ,redrawn (list review-buffer)))
+                     (funcall ,render review-buffer))))
+         (cl-symbol-macrolet ((,var ,redrawn))
+           ,@body)))))
+
+(defun test-review-buffers--remote-conf (repo calls)
+  "Return a configuration of REPO whose remote fetches are counted in CALLS.
+
+CALLS is a symbol whose value is incremented on each fetch.  There are
+no remote comments, and no network is involved."
+  (test-review-buffers--conf repo "url-a" nil nil
+                             (lambda (_file-manager)
+                               (set calls (1+ (symbol-value calls)))
+                               (list nil))))
+
+(defvar test-review-buffers--fetches 0
+  "The number of remote fetches made by `test-review-buffers--remote-conf'.")
+
+(ert-deftest test-review-buffers-refresh-with-file-open-redraws-once ()
+  "Refreshing during a file review closes it and redraws the overview once."
+  (test-review-buffers--with-repos (repo)
+    (setq test-review-buffers--fetches 0)
+    (let ((root (lgtm-start (test-review-buffers--remote-conf repo 'test-review-buffers--fetches))))
+      (test-review-buffers--open-file root "a.txt")
+      (should (test-review-buffers--active-file root))
+      (should-not (get-buffer-window root))
+      (test-review-buffers--counting-redraws redrawn
+        (with-current-buffer root
+          (lgtm-refresh-remote-conversations))
+        (should (equal redrawn (list root))))
+      (should (= 2 test-review-buffers--fetches))
+      (test-review-buffers--should-have-no-file-review root)
+      (should (eq root (window-buffer (selected-window)))))))
+
+(ert-deftest test-review-buffers-refresh-without-file-redraws-once ()
+  "Refreshing without a file review redraws and shows the overview once."
+  (test-review-buffers--with-repos (repo)
+    (setq test-review-buffers--fetches 0)
+    (let ((root (lgtm-start (test-review-buffers--remote-conf repo 'test-review-buffers--fetches)))
+          (other (generate-new-buffer " *test-other*")))
+      (unwind-protect
+          (progn
+            (delete-other-windows)
+            (switch-to-buffer other)
+            (should-not (get-buffer-window root))
+            (test-review-buffers--counting-redraws redrawn
+              (with-current-buffer root
+                (lgtm-refresh-remote-conversations))
+              (should (equal redrawn (list root))))
+            (should (= 2 test-review-buffers--fetches))
+            (should (eq root (window-buffer (selected-window)))))
+        (kill-buffer other)))))
+
+(ert-deftest test-review-buffers-close-redraws-once ()
+  "Closing a file review (q) redraws the overview once."
+  (test-review-buffers--with-repos (repo)
+    (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+      (test-review-buffers--open-file root "a.txt")
+      (test-review-buffers--counting-redraws redrawn
+        (test-review-buffers--close-file root)
+        (should (equal redrawn (list root))))
+      (test-review-buffers--should-have-no-file-review root)
+      (should (eq root (window-buffer (selected-window)))))))
+
+(ert-deftest test-review-buffers-switch-file-does-not-redraw ()
+  "Opening a file while another is open does not redraw the overview.
+
+A failed open still redraws it once, when it is rolled back."
+  (test-review-buffers--with-repos (repo)
+    (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+      (test-review-buffers--open-file root "a.txt")
+      (test-review-buffers--counting-redraws redrawn
+        (test-review-buffers--open-file root "b.txt")
+        (should-not redrawn))
+      (should (equal "b.txt" (lgtm--modified-file-ref-current-file-name
+                              (test-review-buffers--active-file root))))
+      (test-review-buffers--counting-redraws redrawn
+        (cl-letf (((symbol-function #'lgtm--init-comment-overlays)
+                   (lambda (&rest _) (error "Simulated failure"))))
+          (should-error (test-review-buffers--open-file root "a.txt")))
+        (should (equal redrawn (list root))))
+      (test-review-buffers--should-have-no-file-review root)
+      (should (eq root (window-buffer (selected-window)))))))
+
+(ert-deftest test-review-buffers-close-redraw-argument ()
+  "The REDRAW argument of `lgtm--close-review-file' is checked.
+
+An invalid value signals before anything is closed."
+  (test-review-buffers--with-repos (repo)
+    (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+      (test-review-buffers--open-file root "a.txt")
+      (dolist (invalid '(t no-redraws 1))
+        (should-error (lgtm--close-review-file root invalid))
+        (should (test-review-buffers--active-file root))
+        (should (buffer-live-p (car (test-review-buffers--file-review-buffers root)))))
+      (test-review-buffers--counting-redraws redrawn
+        (lgtm--close-review-file root 'no-redraw)
+        (should-not redrawn))
+      (test-review-buffers--should-have-no-file-review root)
+      (test-review-buffers--open-file root "a.txt")
+      (test-review-buffers--counting-redraws redrawn
+        (lgtm--close-review-file root 'redraw)
+        (should (equal redrawn (list root))))
       (test-review-buffers--should-have-no-file-review root))))
 
 (provide 'test-review-buffers)

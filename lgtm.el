@@ -656,7 +656,7 @@ enables development tools (e.g., LSPs) to be used during reviews."
                        (eq ediff-buffer-A buffer))))
               (buffer-list)))
 
-(defun lgtm--close-review-file (review-buffer)
+(defun lgtm--close-review-file (review-buffer &optional redraw)
   "Close down the ediff UI for the active file review of REVIEW-BUFFER.
 
 This always resets the file review, even if ediff is in a bad state:
@@ -667,8 +667,17 @@ failing step does not skip the others.
 
 This is also how a file review that failed to open is rolled back (see
 `lgtm--open-review-file'), so it does not assume that every part of the
-file review was set up."
-  (let* ((review (buffer-local-value 'lgtm--review review-buffer))
+file review was set up.
+
+REDRAW says whether the overview is redrawn (and shown) at the end:
+`redraw' (or nil, the default) redraws it, and `no-redraw' does not.
+Callers that redraw the overview themselves, or immediately open another
+file review, pass `no-redraw' to avoid a redundant redraw.  Any other
+value signals an error, before anything is changed."
+  (let* ((redraw-p (cl-ecase redraw
+                     ((nil redraw) t)
+                     (no-redraw nil)))
+         (review (buffer-local-value 'lgtm--review review-buffer))
          (ui-state (lgtm--review-ui review))
          (base-revision-buffer (lgtm--ui-state-base-revision-buffer ui-state))
          (current-revision-buffer (lgtm--ui-state-current-revision-buffer ui-state))
@@ -728,8 +737,9 @@ file review was set up."
           (set-window-configuration window-config)))
 
       ;; Return to the top-level UI
-      (with-demoted-errors "lgtm: error redrawing the review: %S"
-        (lgtm--render-review-overview-ui review-buffer)))))
+      (when redraw-p
+        (with-demoted-errors "lgtm: error redrawing the review: %S"
+          (lgtm--render-review-overview-ui review-buffer))))))
 
 (defun lgtm-close-review-file ()
   "Close down the ediff UI for any active file review.
@@ -1331,10 +1341,12 @@ the review is left with no active file and no ediff session."
          (ui-state (lgtm--review-ui review))
          (opened nil))
     ;; Starting a second ediff session would overwrite the buffers and the
-    ;; saved window configuration of the first one in the UI state.
+    ;; saved window configuration of the first one in the UI state.  The
+    ;; overview is not redrawn in between: the new ediff session replaces it
+    ;; right away, and closing (or rolling back) that session redraws it.
     (when (or (lgtm--state-active-reviewed-file (lgtm--review-state review))
               (buffer-live-p (lgtm--ui-state-control-buffer ui-state)))
-      (lgtm--close-review-file review-buffer))
+      (lgtm--close-review-file review-buffer 'no-redraw))
     (unwind-protect
         (progn
           (lgtm--setup-review-buffers review-buffer modified-file)
@@ -1451,8 +1463,10 @@ comments will be lost."
           ;;
           ;; The only outstanding comment references are in the Magit sections containing comments.
           ;; They will all be cleared by this operation.
+          ;; Close without redrawing: the redraw below shows the overview
+          ;; either way.
           (when (lgtm--state-active-reviewed-file (lgtm--review-state review))
-            (lgtm--close-review-file review-buffer))
+            (lgtm--close-review-file review-buffer 'no-redraw))
           (lgtm--render-review-overview-ui review-buffer))
       (warn "No remote conversation fetching function defined"))))
 
