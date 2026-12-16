@@ -456,29 +456,152 @@ Returns the `lgtm-server-id' of the comment, or nil on failure."
                     (let ((response (ghub-post resource arguments :auth 'lgtm)))
                       (make-lgtm-server-id :id (number-to-string (alist-get 'id response))))))
      (t (let* ((review-id (lgtm-github--get-or-create-draft-review gh-username pr-info))
-               (current-pending-comments (lgtm-github--get-pending-review-comments gh-username file-manager pr-info)))
-          (lgtm-github--delete-pending-review pr-info review-id)
+               (current-pending-comments (lgtm-github--get-pending-review-comments gh-username file-manager pr-info))
+               (unconvertible (lgtm-github--unconvertible-comments (cons comment current-pending-comments))))
+          (if unconvertible
+              ;; Deleting the pending review is destructive, so refuse to do it unless every
+              ;; comment that has to be re-submitted can be converted to the REST form.
+              ;; Conversion is purely local, so if it succeeds now it cannot fail after the
+              ;; delete.
+              (progn
+                (display-warning
+                 'lgtm
+                 (format "Could not create comment: the following comments cannot be sent to GitHub, so the pending review was left unchanged:\n%s"
+                         (mapconcat #'lgtm-github--describe-comment-for-recovery unconvertible "\n"))
+                 :error)
+                nil)
+            (lgtm-github--delete-pending-review pr-info review-id)
+            ;; From here on, the drafts only exist locally until a new review is created, so no
+            ;; error may escape without either recreating them or telling the user what was lost.
+            (condition-case create-error
+                (let ((new-review-id (lgtm-github--create-new-review pr-info (cons comment current-pending-comments))))
+                  (setf (lgtm-github--pr-info-review-id pr-info) new-review-id)
+                  ;; Ideally we would look up the comment id here.  However, for unpublished comments
+                  ;; (all of these are unpublished), the ids are not stable.  It should not matter
+                  ;; very much since the user cannot publish a reply to any of these comments anyway,
+                  ;; so it shouldn't matter much.
+                  ;;
+                  ;; TODO: this used to return t, which is not a `lgtm-server-id'.  The model needs a
+                  ;; server id, so a unique placeholder stands in until there is a policy for the ids
+                  ;; of comments in a pending review.
+                  (make-lgtm-server-id :id (symbol-name (gensym "LGTM-PENDING-REVIEW-COMMENT-"))))
 
-          (condition-case github-error
-              (let ((new-review-id (lgtm-github--create-new-review pr-info (cons comment current-pending-comments))))
-                (setf (lgtm-github--pr-info-review-id pr-info) new-review-id)
-                ;; Ideally we would look up the comment id here.  However, for unpublished comments
-                ;; (all of these are unpublished), the ids are not stable.  It should not matter
-                ;; very much since the user cannot publish a reply to any of these comments anyway,
-                ;; so it shouldn't matter much.
-                ;;
-                ;; TODO: this used to return t, which is not a `lgtm-server-id'.  The model needs a
-                ;; server id, so a unique placeholder stands in until there is a policy for the ids
-                ;; of comments in a pending review.
-                (make-lgtm-server-id :id (symbol-name (gensym "LGTM-PENDING-REVIEW-COMMENT-"))))
+              ;; If comment creation fails, try to recreate the review in a reasonable form without
+              ;; the offending comment.  We can't tell if the operation will fail or not without
+              ;; trying, so this is the best we can do.
+              (error
+               (condition-case recovery-error
+                   (let ((new-review-id (lgtm-github--create-new-review pr-info current-pending-comments)))
+                     (setf (lgtm-github--pr-info-review-id pr-info) new-review-id)
+                     (warn "Could not create comment %s: %s" comment (error-message-string create-error))
+                     nil)
+                 (error
+                  ;; The pending review is gone and could not be recreated.  Forget its id so that
+                  ;; the next operation looks for (or creates) a pending review instead of using a
+                  ;; deleted one, and tell the user exactly what needs to be recreated by hand.
+                  (setf (lgtm-github--pr-info-review-id pr-info) nil)
+                  (let ((saved-file (and current-pending-comments
+                                         (lgtm-github--save-lost-comments pr-info current-pending-comments)))
+                        (summary (format "Could not create comment: %s\nThe pending review was deleted and could not be recreated: %s"
+                                         (error-message-string create-error)
+                                         (error-message-string recovery-error))))
+                    (cond
+                     ((null current-pending-comments)
+                      (display-warning 'lgtm summary :error))
+                     (saved-file
+                      (display-warning
+                       'lgtm
+                       (format "%s\nThe %d lost draft comment(s) were saved to %s"
+                               summary (length current-pending-comments) saved-file)
+                       :error)
+                      (message "lgtm: %d draft comment(s) were lost on GitHub; they were saved to %s"
+                               (length current-pending-comments) saved-file))
+                     ;; Saving failed: the warning is the only remaining copy of the drafts.
+                     (t
+                      (display-warning
+                       'lgtm
+                       (format "%s\nThe following %d draft comment(s) were lost on the server and must be recreated by hand:\n%s"
+                               summary
+                               (length current-pending-comments)
+                               (mapconcat #'lgtm-github--describe-comment-for-recovery current-pending-comments "\n"))
+                       :error))))
+                  nil))))))))))
 
-            ;; If comment creation fails, try to recreate the review in a reasonable form without
-            ;; the offending comment.  We can't tell if the operation will fail or not without
-            ;; trying, so this is the best we can do.
-            (ghub-http-error (let ((new-review-id (lgtm-github--create-new-review pr-info current-pending-comments)))
-                               (setf (lgtm-github--pr-info-review-id pr-info) new-review-id)
-                               (warn "Could not create comment %s: %s" comment github-error)
-                               nil))))))))
+(defun lgtm-github--unconvertible-comments (comments)
+  "Return the elements of COMMENTS that cannot be sent to the GitHub REST API.
+
+A comment is unconvertible if `lgtm-github--comment-to-github-rest'
+signals an error on it (e.g., its location has no file) or if it does not
+yield a file path and line, which GitHub requires."
+  (seq-remove (lambda (comment)
+                (condition-case nil
+                    (let ((rest (lgtm-github--comment-to-github-rest comment)))
+                      (and (stringp (alist-get 'path rest))
+                           (integerp (alist-get 'line rest))))
+                  (error nil)))
+              comments))
+
+(defun lgtm-github--describe-comment-location (comment)
+  "Describe where COMMENT is: its file path, side and line range.
+
+This never signals, as it is used to report failures."
+  (let* ((loc (ignore-errors (lgtm--comment-file-location comment)))
+         (version (and loc (ignore-errors (lgtm-comment-file-location-version loc))))
+         (path (and loc (ignore-errors
+                          (lgtm--path-of-file-at-version
+                           version (lgtm-comment-file-location-file-ref loc)))))
+         (start-line (and loc (ignore-errors (lgtm-comment-file-location-start-line loc))))
+         (end-line (and loc (ignore-errors (lgtm-comment-file-location-end-line loc))))
+         (side (pcase version
+                 ('lgtm-file-version-base "base")
+                 ('lgtm-file-version-current "current")
+                 (_ "unknown version"))))
+    (if loc
+        (format "%s (%s), lines %s-%s" (or path "<unknown file>") side start-line end-line)
+      "<no file location>")))
+
+(defun lgtm-github--describe-comment-for-recovery (comment)
+  "Describe COMMENT in enough detail for a user to recreate it by hand.
+
+This never signals, as it is used to report failures."
+  (format "- %s:\n%s"
+          (lgtm-github--describe-comment-location comment)
+          (or (ignore-errors (lgtm-comment-content comment)) "")))
+
+(defun lgtm-github--lost-comments-markdown (pr-info comments)
+  "Render COMMENTS lost from the pending review of PR-INFO as Markdown."
+  (concat
+   (format "# Lost draft review comments for %s/%s#%s\n\n"
+           (lgtm-github--pr-info-owner pr-info)
+           (lgtm-github--pr-info-repository-name pr-info)
+           (lgtm-github--pr-info-number pr-info))
+   "lgtm had to delete and recreate your pending GitHub review to add a comment, "
+   "and recreating it failed.  The draft comments below were removed from GitHub "
+   "and must be recreated by hand.\n"
+   (mapconcat (lambda (comment)
+                (format "\n## %s\n\n%s\n"
+                        (lgtm-github--describe-comment-location comment)
+                        (or (ignore-errors (lgtm-comment-content comment)) "")))
+              comments
+              "")))
+
+(defun lgtm-github--save-lost-comments (pr-info comments)
+  "Save COMMENTS lost from the pending review of PR-INFO to a Markdown file.
+
+The file is a new file in `temporary-file-directory'.  Returns its name,
+or nil if it could not be written.  This never signals."
+  (let ((file nil))
+    (condition-case nil
+        (let ((contents (lgtm-github--lost-comments-markdown pr-info comments))
+              (coding-system-for-write 'utf-8))
+          (setq file (make-temp-file (expand-file-name "lgtm-lost-comments-" temporary-file-directory)
+                                     nil ".md"))
+          (write-region contents nil file nil 'silent)
+          file)
+      (error
+       (when file
+         (ignore-errors (delete-file file)))
+       nil))))
 
 (defun lgtm-github--get-existing-pending-review (gh-username pr-info)
   "Get the id of an existing pending review.
