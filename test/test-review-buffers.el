@@ -35,11 +35,12 @@
     (test-review-buffers--git dir "commit" "-q" "-m" "two")
     dir))
 
-(defun test-review-buffers--conf (repo url &optional shutdown-hook)
+(defun test-review-buffers--conf (repo url &optional shutdown-hook review-state-backend)
   "Return a review configuration of the last commit of REPO.
 
 The changeset is identified by URL.  SHUTDOWN-HOOK is the backend
-shutdown hook.  Created comments are accepted and given a fixed id."
+shutdown hook.  REVIEW-STATE-BACKEND defaults to a no-op backend.
+Created comments are accepted and given a fixed id."
   (make-lgtm-configuration
    :user "me"
    :changeset-id url
@@ -54,7 +55,7 @@ shutdown hook.  Created comments are accepted and given a fixed id."
    :author "me"
    :created-at 0
    :changeset-url url
-   :review-state-backend (make-lgtm--file-review-state-backend)
+   :review-state-backend (or review-state-backend (make-lgtm--file-review-state-backend))
    :create-review-comment-function (lambda (&rest _) (lgtm-server-id--create 42))
    :shutdown-hook shutdown-hook))
 
@@ -710,6 +711,114 @@ lgtm has not been told about it yet."
           (should-error (lgtm-review-selected-modified-file) :type 'user-error)))
       (test-review-buffers--should-have-no-file-review root)
       (test-review-buffers--check-reopen root "a.txt"))))
+
+;;; Marking files reviewed (M) and unreviewed (U)
+
+(defun test-review-buffers--recording-backend (calls)
+  "Return a review state backend that pushes its calls onto the symbol CALLS.
+
+Each call is recorded as (OPERATION MODIFIED-FILE)."
+  (make-lgtm--file-review-state-backend
+   :mark-reviewed (lambda (file) (push (list 'reviewed file) (symbol-value calls)))
+   :mark-unreviewed (lambda (file) (push (list 'unreviewed file) (symbol-value calls)))
+   :file-reviewed-p (lambda (_file) nil)))
+
+(defun test-review-buffers--modified-file (root file-name)
+  "Return the `lgtm--modified-file-ref' of FILE-NAME in the review of ROOT."
+  (seq-find (lambda (file)
+              (equal file-name (lgtm--modified-file-ref-current-file-name file)))
+            (lgtm--modified-file-manager-modified-files
+             (lgtm--state-file-manager
+              (lgtm--review-state (test-review-buffers--review root))))))
+
+(defvar test-review-buffers--calls nil
+  "The calls recorded by `test-review-buffers--recording-backend'.")
+
+(ert-deftest test-review-buffers-mark-not-on-file ()
+  "M and U off a modified file are a `user-error' and do not call the backend."
+  (test-review-buffers--with-repos (repo)
+    (setq test-review-buffers--calls nil)
+    (let ((root (lgtm-start (test-review-buffers--conf
+                             repo "url-a" nil
+                             (test-review-buffers--recording-backend 'test-review-buffers--calls))))
+          (no-sections (generate-new-buffer " *test-lgtm-no-sections*")))
+      (unwind-protect
+          (progn
+            ;; A top-level comment, to have a comment section.
+            (with-current-buffer root
+              (lgtm-add-top-level-comment))
+            (with-current-buffer (lgtm--ui-state-comment-buffer
+                                  (lgtm--review-ui (test-review-buffers--review root)))
+              (insert "a top-level comment")
+              (lgtm-complete-comment))
+            (lgtm-redraw root)
+            (with-current-buffer root
+              (dolist (text '("Overview" "Modified Files" "a top-level comment" "Commits" "two"))
+                (goto-char (point-max))
+                (search-backward text)
+                ;; The top-level headings have no section at point at all.
+                (let ((section (magit-section-at)))
+                  (should-not (and section (lgtm--modified-file-ref-p (oref section value)))))
+                (should-error (lgtm-mark-selected-modified-file-reviewed) :type 'user-error)
+                (should-error (lgtm-mark-selected-modified-file-unreviewed) :type 'user-error)
+                (should-error (lgtm-review-selected-modified-file) :type 'user-error)))
+            ;; No section at all: a buffer of the review that is not the overview.
+            (with-current-buffer no-sections
+              (setq lgtm--review-buffer root)
+              (should-not (magit-section-at))
+              (should-error (lgtm-mark-selected-modified-file-reviewed) :type 'user-error)
+              (should-error (lgtm-mark-selected-modified-file-unreviewed) :type 'user-error)
+              (should-error (lgtm-review-selected-modified-file) :type 'user-error))
+            (should-not test-review-buffers--calls)
+            (test-review-buffers--should-have-no-file-review root))
+        (kill-buffer no-sections)))))
+
+(ert-deftest test-review-buffers-mark-file ()
+  "M and U on a modified file call the backend with that file."
+  (test-review-buffers--with-repos (repo)
+    (setq test-review-buffers--calls nil)
+    (let* ((root (lgtm-start (test-review-buffers--conf
+                              repo "url-a" nil
+                              (test-review-buffers--recording-backend 'test-review-buffers--calls))))
+           (a (test-review-buffers--modified-file root "a.txt"))
+           (b (test-review-buffers--modified-file root "b.txt")))
+      (should (lgtm--modified-file-ref-p a))
+      (should (lgtm--modified-file-ref-p b))
+      (with-current-buffer root
+        (goto-char (point-min))
+        (search-forward "b.txt")
+        (let ((start (marker-position (oref (magit-section-at) start))))
+          (lgtm-mark-selected-modified-file-reviewed)
+          ;; Point returns to the start of the file's section after the redraw.
+          (should (= (point) start))
+          (should (equal b (oref (magit-section-at) value))))
+        (goto-char (point-min))
+        (search-forward "a.txt")
+        (lgtm-mark-selected-modified-file-unreviewed))
+      (should (equal (reverse test-review-buffers--calls)
+                     (list (list 'reviewed b) (list 'unreviewed a)))))))
+
+(ert-deftest test-review-buffers-mark-reviewed-twice-sqlite ()
+  "Marking a file reviewed twice with the sqlite backend is not an error."
+  (skip-unless (and (fboundp 'sqlite-available-p) (sqlite-available-p)))
+  (test-review-buffers--with-repos (repo)
+    (let* ((db-file (make-temp-file "lgtm-test-db" nil ".sqlite"))
+           (backend (lgtm--make-sqlite-review-state-backend db-file)))
+      (unwind-protect
+          (let ((root (lgtm-start (test-review-buffers--conf repo "url-a" nil backend))))
+            (with-current-buffer root
+              (dotimes (_ 2)
+                (goto-char (point-min))
+                (search-forward "a.txt")
+                (lgtm-mark-selected-modified-file-reviewed)))
+            (let ((a (test-review-buffers--modified-file root "a.txt")))
+              (should (funcall (lgtm--file-review-state-backend-file-reviewed-p backend) a))
+              (with-current-buffer root
+                (goto-char (point-min))
+                (search-forward "a.txt")
+                (lgtm-mark-selected-modified-file-unreviewed))
+              (should-not (funcall (lgtm--file-review-state-backend-file-reviewed-p backend) a))))
+        (delete-file db-file)))))
 
 (provide 'test-review-buffers)
 

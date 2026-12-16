@@ -288,7 +288,8 @@ changeset are preserved as long as their hash does not change."
     (let ((mark-reviewed (lambda (modified-file)
                            (let ((base (lgtm--sqlite-review-state-backend-file-hash modified-file #'lgtm--modified-file-ref-base-file-hash))
                                  (current (lgtm--sqlite-review-state-backend-file-hash modified-file #'lgtm--modified-file-ref-current-file-hash)))
-                             (sqlite-execute db "INSERT INTO review_state VALUES (?, ?, unixepoch(CURRENT_TIMESTAMP))" `(,base ,current)))))
+                             ;; Marking a reviewed file again keeps the time it was first marked.
+                             (sqlite-execute db "INSERT OR IGNORE INTO review_state VALUES (?, ?, unixepoch(CURRENT_TIMESTAMP))" `(,base ,current)))))
           (mark-unreviewed (lambda (modified-file)
                              (let ((base (lgtm--sqlite-review-state-backend-file-hash modified-file #'lgtm--modified-file-ref-base-file-hash))
                                    (current (lgtm--sqlite-review-state-backend-file-hash modified-file #'lgtm--modified-file-ref-current-file-hash)))

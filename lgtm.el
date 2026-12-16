@@ -808,6 +808,18 @@ Top-level comments are associated with the review and not a range of code."
          (comment (lgtm--make-new-comment config nil)))
     (lgtm--edit-comment review-buffer "Editing a top level comment" comment)))
 
+(defun lgtm--modified-file-section-at-point ()
+  "Return the overview section of the modified file at point.
+
+Its value is the `lgtm--modified-file-ref' of the file.  Signal a
+`user-error' if point is not on a modified file section (see
+`lgtm--render-review-overview-ui'), including when there is no section
+at point."
+  (let ((section (magit-section-at)))
+    (unless (and section (lgtm--modified-file-ref-p (oref section value)))
+      (user-error "Point is not on a modified file"))
+    section))
+
 (defun lgtm-mark-selected-modified-file-reviewed ()
   "Mark the modified file selected in the UI as having been reviewed.
 
@@ -817,23 +829,22 @@ need to be explicitly marked as reviewed to submit a review."
   (interactive)
   (let* ((review-buffer (lgtm--review-root))
          (review (buffer-local-value 'lgtm--review review-buffer))
-         (selected-section (magit-section-at))
-         (modified-file (magit-section-ident-value selected-section))
+         (selected-section (lgtm--modified-file-section-at-point))
+         (modified-file (oref selected-section value))
+         ;; Read before redrawing, which replaces every section.
+         (section-start-pos (marker-position (oref selected-section start)))
          (conf (lgtm--state-configuration (lgtm--review-state review))))
     (funcall (lgtm--file-review-state-backend-mark-reviewed (lgtm-configuration-review-state-backend conf)) modified-file)
-    (let* ((selected-section (magit-section-at))
-           (section-start-pos (marker-position (slot-value selected-section 'start))))
-      (magit-section-hide selected-section)
-      (lgtm--render-review-overview-ui review-buffer)
-      (goto-char section-start-pos))))
+    (magit-section-hide selected-section)
+    (lgtm--render-review-overview-ui review-buffer)
+    (goto-char section-start-pos)))
 
 (defun lgtm-mark-selected-modified-file-unreviewed ()
   "Mark the modified file selected in the UI as having not been reviewed."
   (interactive)
   (let* ((review-buffer (lgtm--review-root))
          (review (buffer-local-value 'lgtm--review review-buffer))
-         (selected-section (magit-section-at))
-         (modified-file (magit-section-ident-value selected-section))
+         (modified-file (oref (lgtm--modified-file-section-at-point) value))
          (conf (lgtm--state-configuration (lgtm--review-state review))))
     (funcall (lgtm--file-review-state-backend-mark-unreviewed (lgtm-configuration-review-state-backend conf)) modified-file)
     (lgtm--render-review-overview-ui review-buffer)))
@@ -1251,11 +1262,8 @@ ARG is interpreted as in `ediff-scroll-horizontally'."
 (defun lgtm-review-selected-modified-file ()
   "Show the review UI for the modified file selected in the overview UI."
   (interactive)
-  (let* ((review-buffer (lgtm--review-root))
-         (selected-section (magit-section-at))
-         (modified-file (and selected-section (oref selected-section value))))
-    (unless (lgtm--modified-file-ref-p modified-file)
-      (user-error "Point is not on a modified file"))
+  (let ((review-buffer (lgtm--review-root))
+        (modified-file (oref (lgtm--modified-file-section-at-point) value)))
     (lgtm--open-review-file review-buffer modified-file)))
 
 (defun lgtm--open-review-file (review-buffer modified-file)
