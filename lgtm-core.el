@@ -94,6 +94,20 @@ Set this to nil to disable storing file review statuses."
   :group 'lgtm
   :type 'sexp)
 
+(defcustom lgtm-review-buffer-action
+  '((display-buffer-reuse-window display-buffer-same-window))
+  "The `display-buffer' action used to show the top-level review buffer.
+
+The default reuses a window already showing the review, and otherwise
+takes over the selected window.  Other useful values:
+
+  nil                                  ; Emacs default (usually splits)
+  ((display-buffer-pop-up-window))     ; always split
+  ((display-buffer-full-frame))        ; take over the whole frame (Emacs 29+)
+  ((display-buffer-pop-up-frame))      ; show the review in a new frame"
+  :group 'lgtm
+  :type 'sexp)
+
 (defcustom lgtm-comment-editor-banner 'simple
   "Defines the type of banner to show at the top of the comment editor.
 

@@ -565,9 +565,14 @@ the entire buffer is being redrawn."
                     (magit-insert-section (item commit t)
                       (magit-insert-heading (insert (format "    %s   %s" (lgtm--git-revision-hash (aref commit 0)) (aref commit 1))))))))))))
 
-      (goto-char saved-point))
+      (goto-char saved-point))))
 
-    (pop-to-buffer (current-buffer))))
+(defun lgtm--display-review-buffer (review-buffer)
+  "Display REVIEW-BUFFER according to `lgtm-review-buffer-action'.
+
+Rendering (`lgtm--render-review-overview-ui') never changes the window
+layout; only the entry points that mean to show the overview call this."
+  (pop-to-buffer review-buffer lgtm-review-buffer-action))
 
 (defun lgtm-redraw (&optional review-buffer)
   "Re-render the top-level UI of REVIEW-BUFFER.
@@ -739,7 +744,8 @@ value signals an error, before anything is changed."
       ;; Return to the top-level UI
       (when redraw-p
         (with-demoted-errors "lgtm: error redrawing the review: %S"
-          (lgtm--render-review-overview-ui review-buffer))))))
+          (lgtm--render-review-overview-ui review-buffer)
+          (lgtm--display-review-buffer review-buffer))))))
 
 (defun lgtm-close-review-file ()
   "Close down the ediff UI for any active file review.
@@ -1467,7 +1473,8 @@ comments will be lost."
           ;; either way.
           (when (lgtm--state-active-reviewed-file (lgtm--review-state review))
             (lgtm--close-review-file review-buffer 'no-redraw))
-          (lgtm--render-review-overview-ui review-buffer))
+          (lgtm--render-review-overview-ui review-buffer)
+          (lgtm--display-review-buffer review-buffer))
       (warn "No remote conversation fetching function defined"))))
 
 (defun lgtm-start (conf)
@@ -1495,6 +1502,7 @@ Return the top-level review buffer."
                    (not (eq shutdown-hook (lgtm-configuration-shutdown-hook existing-conf))))
           (funcall shutdown-hook))
         (lgtm--render-review-overview-ui existing-buffer)
+        (lgtm--display-review-buffer existing-buffer)
         existing-buffer)
 
     (message "Start review")
@@ -1508,6 +1516,7 @@ Return the top-level review buffer."
 
       (let ((review-buffer (lgtm--make-review-buffer state)))
         (lgtm--render-review-overview-ui review-buffer)
+        (lgtm--display-review-buffer review-buffer)
         review-buffer))))
 
 ;; Mode definitions
