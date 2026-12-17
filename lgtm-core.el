@@ -116,11 +116,83 @@ banner to not be rendered."
   :type 'symbol
   :group 'lgtm)
 
-(defcustom lgtm-comment-thread-frame-height 50
-  "The height of the comment thread popup.
+(defcustom lgtm-comment-thread-display 'posframe
+  "How the selected comment thread is shown in a file review.
 
-This is defined as a number of lines.  The default is 50."
-  :type 'number
+Each thread is always shown in the file as an overlay above the lines it
+comments on; see `lgtm-comment-overlay-max-lines'.  This option decides
+where the full selected thread (including replies) is shown:
+
+  `posframe'     In a popup frame.  When both ediff panes are visible,
+                 it covers the pane that is not focused; otherwise it
+                 covers the right side of the visible pane.  See
+                 `lgtm-comment-thread-frame-width' and
+                 `lgtm-comment-thread-frame-height'.  Falls back to
+                 `side-window' where posframes do not work (e.g., in a
+                 terminal).
+  `side-window'  In a regular window, shown with
+                 `lgtm-comment-thread-window-action'.
+  `inline'       Only in the file: the selected thread, including its
+                 replies, is expanded in its overlay.  Other threads
+                 show their first comment.
+  `collapsed'    Like `inline', but threads that are not selected
+                 collapse to a one-line summary.
+
+In all cases `lgtm-scroll-thread-forward' and
+`lgtm-scroll-thread-backward' scroll the selected thread: in its
+popup or window if there is one, and otherwise within its overlay."
+  :type '(choice (const :tag "Popup frame" posframe)
+                 (const :tag "Side window" side-window)
+                 (const :tag "Inline" inline)
+                 (const :tag "Inline, other threads collapsed" collapsed))
+  :group 'lgtm)
+
+(defcustom lgtm-comment-overlay-max-lines 10
+  "The maximum number of lines of a comment thread shown inline in a file.
+
+Comments are shown in the file as overlays, which Emacs cannot scroll
+through: an overlay taller than its window cannot be read in full.
+Lines beyond this many (including comment headers) are replaced by a
+line saying how much was left out.  For the selected thread, use
+`lgtm-scroll-thread-forward' and `lgtm-scroll-thread-backward' to see
+the rest.  nil means no limit."
+  :type '(choice (integer :tag "Lines")
+                 (const :tag "No limit" nil))
+  :group 'lgtm)
+
+(defcustom lgtm-comment-thread-frame-height 50
+  "The maximum height of the comment thread popup, in lines.
+
+The popup shrinks to fit shorter threads, and is never taller than the
+window it covers.  Used when `lgtm-comment-thread-display' is
+`posframe'."
+  :type 'natnum
+  :group 'lgtm)
+
+(defcustom lgtm-comment-thread-frame-width nil
+  "The width of the comment thread popup.
+
+An integer is a width in columns.  A float is a fraction of the width of
+the window the popup covers.  nil covers the whole pane that is not
+focused when both ediff panes are visible, and the right half of the
+pane otherwise.  The popup is never wider than the window it covers.
+Used when `lgtm-comment-thread-display' is `posframe'."
+  :type '(choice (const :tag "Default" nil)
+                 (integer :tag "Columns")
+                 (float :tag "Fraction of the window"))
+  :group 'lgtm)
+
+(defcustom lgtm-comment-thread-window-action
+  '(display-buffer-in-side-window
+    (side . bottom)
+    (slot . 1)
+    (window-height . 0.3))
+  "The `display-buffer' action used to show the selected comment thread.
+
+Used when `lgtm-comment-thread-display' is `side-window'.  The default
+puts the thread at the bottom of the frame, to the right of the comment
+editor (see `lgtm-comment-buffer-action')."
+  :type 'sexp
   :group 'lgtm)
 
 ;;; Faces

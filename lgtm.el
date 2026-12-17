@@ -81,7 +81,17 @@ closed.  See `lgtm--ediff-control-window'.")
   (comment-buffer nil :documentation "This review's comment editor buffer, or nil.
 Created on demand by `lgtm--edit-comment'.")
   (posframe-buffer nil :documentation "The name of the buffer that this review renders comment
-thread popups (posframes) into.  Set by `lgtm--make-review-buffer'."))
+thread popups (posframes) into.  Set by `lgtm--make-review-buffer'.
+The same buffer is shown in a window when `lgtm-comment-thread-display'
+is `side-window'.")
+  (covered-window nil :documentation "The ediff pane covered by the comment thread popup, or nil.
+The popup hides when this window is selected.  See
+`lgtm--thread-frame-placement'.")
+  (inline-scroll-anchor nil :documentation "The comment ref that `inline-scroll-offset' was set for.
+When the selected comment changes, the offset is reset to show it.")
+  (inline-scroll-offset 0 :documentation "The first line of the selected thread shown in its overlay.
+Only used when the thread is not shown elsewhere; see
+`lgtm--effective-thread-display'."))
 
 ;; A review, owned by its top-level (overview) buffer.
 (cl-defstruct lgtm--review
@@ -717,8 +727,8 @@ value signals an error, before anything is changed."
       (with-demoted-errors "lgtm: error clearing the active file: %S"
         (setf (lgtm--review-state review)
               (lgtm--except-value (lgtm--set-active-reviewed-file (lgtm--review-state review) nil))))
-      (with-demoted-errors "lgtm: error deleting the comment posframe: %S"
-        (posframe-delete-frame (lgtm--ui-state-posframe-buffer ui-state)))
+      (with-demoted-errors "lgtm: error hiding the comment thread: %S"
+        (lgtm--hide-thread-display review))
 
       ;; Try our best to incrementally clean up buffers.  The current
       ;; revision buffer may be borrowed, in which case releasing it restores
@@ -1068,20 +1078,172 @@ in each active thread, so this always returns non-nil."
     (cl-assert selected-section t "Invariant: If a thread is selected, it has a selected (focused) comment in it")
     (oref selected-section start)))
 
-(defun lgtm--add-comment-overlays (review buffer selected-index depth threads thread)
+(defun lgtm--effective-thread-display ()
+  "Return the value of `lgtm-comment-thread-display' to use.
+
+`posframe' falls back to `side-window' where posframes do not work."
+  (if (and (eq lgtm-comment-thread-display 'posframe)
+           (not (posframe-workable-p)))
+      'side-window
+    lgtm-comment-thread-display))
+
+(defun lgtm--comment-header-line (comment)
+  "Return the one-line header (author, time, draft status) of COMMENT."
+  (let* ((timestamp (lgtm-comment-created-timestamp comment))
+         (time-str (if timestamp (lgtm--format-timestamp timestamp) "")))
+    (concat "| " (lgtm-comment-author comment) " at " time-str
+            (if (not (lgtm-comment-is-published comment)) " [DRAFT]")
+            " |")))
+
+(defun lgtm--render-comment-lines (comment indent face)
+  "Return COMMENT rendered for an overlay as a list of lines.
+
+Each line ends in a newline and has FACE.  The lines are indented by
+INDENT columns."
+  (let ((text (with-temp-buffer
+                (lgtm--render-string-with-comment-mode
+                 (concat (lgtm--comment-header-line comment) "\n\n" (lgtm-comment-content comment))
+                 indent)
+                (buffer-string))))
+    (mapcar (lambda (line) (propertize (concat line "\n") 'face face))
+            (split-string (string-trim-right text "\n+") "\n"))))
+
+(defun lgtm--thread-lines (comment-manager selected-ref threads thread indent)
+  "Return all comments of THREAD of THREADS rendered as overlay lines.
+
+The comments are read from COMMENT-MANAGER and indented by INDENT plus
+their reply depth.  The comment whose ref is SELECTED-REF is highlighted.
+Return (LINES . SELECTED-LINE), where SELECTED-LINE is the index of the
+first line of the selected comment (0 if it is not in THREAD)."
+  (let ((lines nil)
+        (selected-line 0))
+    (seq-doseq (positioned-comment (lgtm-comment-thread-linearize-with-depth
+                                    threads comment-manager 0 thread))
+      (let* ((comment (aref positioned-comment 1))
+             (is-selected (equal (lgtm-comment-ref comment) selected-ref))
+             (face (if is-selected 'lgtm-selected-comment-face 'lgtm-default-comment-face)))
+        (when lines
+          (push (propertize "\n" 'face 'lgtm-default-comment-face) lines))
+        (when is-selected
+          (setq selected-line (length lines)))
+        (dolist (line (lgtm--render-comment-lines
+                       comment (+ indent (* tab-width (aref positioned-comment 0))) face))
+          (push line lines))))
+    (cons (nreverse lines) selected-line)))
+
+(defun lgtm--thread-summary-line (comment-manager threads thread indent)
+  "Return a one-line summary of THREAD of THREADS, indented by INDENT.
+
+The comments are read from COMMENT-MANAGER.  This is how threads that
+are not selected are shown when `lgtm-comment-thread-display' is
+`collapsed'."
+  (let* ((comments (lgtm-comment-thread-linearize-with-depth threads comment-manager 0 thread))
+         (root (aref (seq-first comments) 1))
+         (replies (1- (length comments)))
+         (first-line (car (split-string (string-trim (lgtm-comment-content root)) "\n"))))
+    (propertize (concat (make-string indent ?\s)
+                        "▸ " (lgtm-comment-author root)
+                        (if (lgtm-comment-is-published root) "" " [DRAFT]")
+                        ": " (truncate-string-to-width first-line 60 nil nil "…")
+                        (cond ((= replies 1) "  [1 reply]")
+                              ((> replies 1) (format "  [%d replies]" replies))
+                              (t ""))
+                        "\n")
+                'face 'lgtm-default-comment-face)))
+
+(defun lgtm--window-lines (lines offset max-lines)
+  "Return the part of LINES that an overlay of MAX-LINES lines shows.
+
+OFFSET is the index of the first line to show; it is clamped so that the
+view never extends past either end of LINES.  MAX-LINES nil shows every
+line.  Return (VISIBLE CLAMPED-OFFSET LINES-BELOW)."
+  (let* ((total (length lines))
+         (count (if max-lines (max 1 max-lines) total))
+         (offset (max 0 (min offset (- total count))))
+         (end (min total (+ offset count))))
+    (list (seq-subseq lines offset end) offset (- total end))))
+
+(defun lgtm--overlay-indicator (count where hint face)
+  "Return a line saying that COUNT lines are WHERE (above/below), plus HINT.
+It is shown with FACE."
+  (propertize (format "  ⋮ %d more line%s %s%s\n" count (if (= count 1) "" "s") where hint)
+              'face (list 'italic face)))
+
+(defun lgtm--overlay-string (lines face offset hint)
+  "Return the overlay text showing LINES from OFFSET with FACE.
+
+At most `lgtm-comment-overlay-max-lines' of LINES are shown; lines left
+out are summarized by an indicator line, the one below followed by HINT.
+Return (STRING . CLAMPED-OFFSET)."
+  (pcase-let ((`(,visible ,offset ,below)
+               (lgtm--window-lines lines offset lgtm-comment-overlay-max-lines)))
+    (cons (concat (when (> offset 0) (lgtm--overlay-indicator offset "above" "" face))
+                  (apply #'concat visible)
+                  (when (> below 0) (lgtm--overlay-indicator below "below" hint face))
+                  ;; Leave a blank line between the comment and the code.
+                  (propertize "\n" 'face face))
+          offset)))
+
+(defun lgtm--thread-overlay-text (ui-state comment-manager selected-index threads thread display indent)
+  "Return the overlay text of THREAD of THREADS, indented by INDENT.
+
+The comments are read from COMMENT-MANAGER.  SELECTED-INDEX is the
+selected comment, if any; DISPLAY is the value of
+`lgtm-comment-thread-display' in effect.  When the full selected thread
+is shown inline, its scroll position is read from (and clamped in)
+UI-STATE."
+  (let* ((root (lgtm--comment-manager-get comment-manager (lgtm--comment-thread-value thread)))
+         ;; Threads are compared by root ref: every update rebuilds the thread values
+         (is-selected (and selected-index
+                           (equal (lgtm--comment-thread-value (lgtm--selected-comment-thread selected-index))
+                                  (lgtm--comment-thread-value thread))))
+         (inline-p (memq display '(inline collapsed))))
+    (cond
+     ((and is-selected inline-p)
+      ;; The whole thread, scrollable with `lgtm-scroll-thread-forward'.
+      (let* ((selected-ref (lgtm--selected-comment-comment selected-index))
+             (lines-and-line (lgtm--thread-lines comment-manager selected-ref threads thread indent)))
+        (unless (equal selected-ref (lgtm--ui-state-inline-scroll-anchor ui-state))
+          (setf (lgtm--ui-state-inline-scroll-anchor ui-state) selected-ref
+                (lgtm--ui-state-inline-scroll-offset ui-state) (cdr lines-and-line)))
+        (let ((string-and-offset
+               (lgtm--overlay-string
+                (car lines-and-line) 'lgtm-selected-comment-face
+                (lgtm--ui-state-inline-scroll-offset ui-state)
+                (format " (%s to scroll)"
+                        (substitute-command-keys "\\<lgtm-minor-mode-map>\\[lgtm-scroll-thread-forward]")))))
+          (setf (lgtm--ui-state-inline-scroll-offset ui-state) (cdr string-and-offset))
+          (car string-and-offset))))
+     ((and (not is-selected) (eq display 'collapsed))
+      (concat (lgtm--thread-summary-line comment-manager threads thread indent)
+              (propertize "\n" 'face 'lgtm-default-comment-face)))
+     (t
+      ;; A preview of the root comment.
+      (let ((face (if is-selected 'lgtm-selected-comment-face 'lgtm-default-comment-face)))
+        (car (lgtm--overlay-string
+              (lgtm--render-comment-lines root indent face) face 0
+              (cond ((not is-selected) " (select the thread to read more)")
+                    ((eq display 'posframe) " (see the thread popup)")
+                    (t " (see the thread window)")))))))))
+
+(defun lgtm--add-comment-overlays (review buffer selected-index depth threads thread &optional no-scroll)
   "Add overlays for THREAD of THREADS in the currently-viewed file BUFFER.
 
 The comments are read from the state of REVIEW.  The SELECTED-INDEX is
 the highlighted comment, if any.  Indent the comment according to DEPTH,
-which encodes the reply structure.  Also scroll to the selected comment
-so that it is visible.
+which encodes the reply structure.
 
-The THREAD rooted at this comment is rendered in a posframe if this
-comment is selected."
-  (let* ((comment-manager (lgtm--state-comment-manager (lgtm--review-state review)))
-         (posframe-buffer (lgtm--ui-state-posframe-buffer (lgtm--review-ui review)))
+If THREAD is selected, it is also shown according to
+`lgtm-comment-thread-display', and BUFFER is scrolled to it unless
+NO-SCROLL is non-nil."
+  (let* ((ui-state (lgtm--review-ui review))
+         (comment-manager (lgtm--state-comment-manager (lgtm--review-state review)))
+         (display (lgtm--effective-thread-display))
          (root-comment (lgtm--comment-manager-get comment-manager
-                                                  (lgtm--comment-thread-value thread))))
+                                                  (lgtm--comment-thread-value thread)))
+         (is-selected (and selected-index
+                           (equal (lgtm--comment-thread-value (lgtm--selected-comment-thread selected-index))
+                                  (lgtm--comment-thread-value thread)))))
 
     ;; Install the region overlay
     (let* ((ov (lgtm--get-comment-region-overlay buffer root-comment)))
@@ -1090,50 +1252,159 @@ comment is selected."
       (overlay-put ov 'face 'ansi-color-fast-blink))
 
     ;; Install the header overlay
-    (let* ((ov (lgtm--get-comment-header-overlay buffer root-comment))
-           (timestamp (lgtm-comment-created-timestamp root-comment))
-           (time-str (if timestamp (lgtm--format-timestamp timestamp) ""))
-           (user (lgtm-comment-author root-comment))
-           (is-published (lgtm-comment-is-published root-comment))
-           ;; Threads are compared by root ref: every update rebuilds the thread values
-           (is-selected (and selected-index
-                             (equal (lgtm--comment-thread-value (lgtm--selected-comment-thread selected-index))
-                                    (lgtm--comment-thread-value thread))))
-           (content (lgtm-comment-content root-comment))
-           (header-content (concat "| " user " at " time-str (if (not is-published) " [DRAFT]") " |" "\n\n" content "\n"))
-           (comment-face (if is-selected 'lgtm-selected-comment-face 'lgtm-default-comment-face)))
+    (let ((ov (lgtm--get-comment-header-overlay buffer root-comment)))
       (overlay-put ov 'lgtm-comment-id (lgtm-comment-ref root-comment))
       (overlay-put ov 'lgtm-overlay-type 'header)
-      (when (and is-selected (posframe-workable-p))
-        (let ((selected-pos (lgtm--render-comment-thread comment-manager selected-index threads thread (get-buffer-create posframe-buffer))))
-          (posframe-show posframe-buffer
-                         :hidehandler #'posframe-hidehandler-when-buffer-switch
-                         :border-width 1
-                         :height lgtm-comment-thread-frame-height
-                         :border-color "black"
-                         :position (point))
-          ;; Scroll the contents of the posframe to ensure the active comment is visible.  We have
-          ;; to do this after showing it, as showing the frame seems to reset the point.  I.e.,
-          ;; setting the point when rendering the contents of the comment buffer seems to have no
-          ;; effect.
-          (posframe-funcall posframe-buffer #'goto-char selected-pos)))
-      (with-temp-buffer
-        (lgtm--render-string-with-comment-mode header-content (* tab-width depth))
-        (insert "\n")
-        (overlay-put ov 'before-string (propertize (buffer-substring (point-min) (point-max)) 'face comment-face)))
+      (overlay-put ov 'before-string
+                   (lgtm--thread-overlay-text ui-state comment-manager selected-index
+                                              threads thread display (* tab-width depth))))
 
+    (when is-selected
       ;; Scroll the window to the selected comment so that is visible
-      (when is-selected
-        (with-current-buffer buffer
-          (with-selected-window (get-buffer-window buffer)
-            (message "going to line %d" (lgtm-comment-file-location-start-line (lgtm--comment-file-location root-comment)))
-            (goto-line (lgtm-comment-file-location-start-line (lgtm--comment-file-location root-comment)))))))))
+      (unless no-scroll
+        (when-let* ((window (get-buffer-window buffer)))
+          (with-current-buffer buffer
+            (with-selected-window window
+              (goto-char (point-min))
+              (forward-line (1- (lgtm-comment-file-location-start-line
+                                 (lgtm--comment-file-location root-comment))))))))
+      ;; Placing the popup depends on the window layout, so do it last.
+      (lgtm--show-thread review buffer selected-index threads thread display))))
 
-(defun lgtm--init-comment-overlays (review modified-file)
+(defun lgtm--live-buffer-window (buffer)
+  "Return the window showing BUFFER on the selected frame, or nil."
+  (and (buffer-live-p buffer) (get-buffer-window buffer)))
+
+(defun lgtm--thread-frame-placement (ui-state commented-buffer)
+  "Return where to put the comment thread popup, as (WINDOW . SIDE).
+
+When both ediff panes of UI-STATE are visible, the popup covers the
+pane that is not focused, so that the code being discussed stays
+visible: SIDE is `cover'.  If neither pane is selected (e.g., the
+comment editor is), the popup covers the pane that does not show
+COMMENTED-BUFFER, the buffer of the thread.  Otherwise the popup goes on
+the right side of the visible pane: SIDE is `right'."
+  (let ((base-window (lgtm--live-buffer-window (lgtm--ui-state-base-revision-buffer ui-state)))
+        (current-window (lgtm--live-buffer-window (lgtm--ui-state-current-revision-buffer ui-state)))
+        (selected (selected-window)))
+    (if (and base-window current-window (not (eq base-window current-window)))
+        (let ((focused (if (memq selected (list base-window current-window))
+                           selected
+                         (get-buffer-window commented-buffer))))
+          (cons (if (eq focused base-window) current-window base-window) 'cover))
+      (cons (or base-window current-window selected) 'right))))
+
+(defun lgtm--thread-frame-size (window side)
+  "Return the size of the thread popup placed at SIDE of WINDOW.
+
+Return (COLUMNS . MAX-LINES); see `lgtm-comment-thread-frame-width' and
+`lgtm-comment-thread-frame-height'.  The popup always fits in WINDOW."
+  (let* ((body-width (window-body-width window))
+         (width (pcase lgtm-comment-thread-frame-width
+                  ((pred integerp) lgtm-comment-thread-frame-width)
+                  ((pred floatp) (floor (* lgtm-comment-thread-frame-width body-width)))
+                  (_ (if (eq side 'cover) body-width (/ body-width 2))))))
+    ;; Leave room for the border.
+    (cons (max 1 (min width (1- body-width)))
+          (max 1 (min lgtm-comment-thread-frame-height (1- (window-body-height window)))))))
+
+(defun lgtm--thread-frame-hide-p (ui-state review-buffer)
+  "Return non-nil if the thread popup of UI-STATE should be hidden.
+
+The popup is hidden when the selected window shows a buffer that is not
+part of the review of REVIEW-BUFFER, or when it is the pane the popup
+covers."
+  (let* ((window (selected-window))
+         (buffer (window-buffer window)))
+    (cond ((minibufferp buffer) nil)
+          ((not (buffer-live-p review-buffer)) t)
+          ((eq window (lgtm--ui-state-covered-window ui-state)) t)
+          (t (not (or (eq buffer review-buffer)
+                      (eq (buffer-local-value 'lgtm--review-buffer buffer) review-buffer)))))))
+
+(defun lgtm--show-thread-frame (ui-state commented-buffer thread-buffer selected-pos)
+  "Show THREAD-BUFFER in the thread popup of UI-STATE.
+
+COMMENTED-BUFFER is the revision buffer of the thread; see
+`lgtm--thread-frame-placement'.  The popup is scrolled to SELECTED-POS."
+  (pcase-let* ((`(,window . ,side) (lgtm--thread-frame-placement ui-state commented-buffer))
+               (`(,width . ,max-height) (lgtm--thread-frame-size window side))
+               (review-buffer (buffer-local-value 'lgtm--review-buffer thread-buffer)))
+    (setf (lgtm--ui-state-covered-window ui-state) (and (eq side 'cover) window))
+    (posframe-show thread-buffer
+                   :poshandler (lambda (info)
+                                 (pcase-let ((`(,left ,top ,right ,_bottom)
+                                              (window-inside-pixel-edges window)))
+                                   (if (eq side 'cover)
+                                       (cons left top)
+                                     (cons (max left (- right (plist-get info :posframe-width))) top))))
+                   :width width
+                   :max-height max-height
+                   :min-height 1
+                   :border-width 1
+                   :border-color "black"
+                   :hidehandler (lambda (_info) (lgtm--thread-frame-hide-p ui-state review-buffer)))
+    ;; Scroll the contents of the posframe to ensure the active comment is visible.  We have
+    ;; to do this after showing it, as showing the frame seems to reset the point.  I.e.,
+    ;; setting the point when rendering the contents of the comment buffer seems to have no
+    ;; effect.
+    (posframe-funcall thread-buffer #'goto-char selected-pos)))
+
+(defun lgtm--thread-windows (thread-buffer)
+  "Return the windows showing THREAD-BUFFER, other than in its popup."
+  (seq-remove (lambda (window) (frame-parameter (window-frame window) 'posframe-buffer))
+              (get-buffer-window-list thread-buffer nil t)))
+
+(defun lgtm--delete-thread-frame (ui-state)
+  "Delete the thread popup of UI-STATE, if any."
+  (setf (lgtm--ui-state-covered-window ui-state) nil)
+  (when-let* ((name (lgtm--ui-state-posframe-buffer ui-state)))
+    (posframe-delete-frame name)))
+
+(defun lgtm--quit-thread-windows (ui-state)
+  "Quit the windows showing the thread buffer of UI-STATE, if any."
+  (when-let* ((buffer (get-buffer (or (lgtm--ui-state-posframe-buffer ui-state) ""))))
+    (dolist (window (lgtm--thread-windows buffer))
+      (quit-window nil window))))
+
+(defun lgtm--hide-thread-display (review)
+  "Hide the selected thread of REVIEW, wherever it is shown."
+  (let ((ui-state (lgtm--review-ui review)))
+    (lgtm--delete-thread-frame ui-state)
+    (lgtm--quit-thread-windows ui-state)))
+
+(defun lgtm--show-thread (review commented-buffer selected-index threads thread display)
+  "Show THREAD of THREADS, the selected thread of REVIEW, per DISPLAY.
+
+DISPLAY is the value of `lgtm-comment-thread-display' in effect.  The
+thread is in COMMENTED-BUFFER, and SELECTED-INDEX is the selected
+comment.  When the thread is only shown inline, any popup or window
+showing a thread is hidden."
+  (let ((ui-state (lgtm--review-ui review)))
+    (if (not (memq display '(posframe side-window)))
+        (lgtm--hide-thread-display review)
+      (let* ((comment-manager (lgtm--state-comment-manager (lgtm--review-state review)))
+             (thread-buffer (get-buffer-create (lgtm--ui-state-posframe-buffer ui-state)))
+             (selected-pos (lgtm--render-comment-thread comment-manager selected-index
+                                                        threads thread thread-buffer)))
+        (pcase display
+          ('posframe
+           (lgtm--quit-thread-windows ui-state)
+           (lgtm--show-thread-frame ui-state commented-buffer thread-buffer selected-pos))
+          ('side-window
+           (lgtm--delete-thread-frame ui-state)
+           (when-let* ((window (display-buffer thread-buffer lgtm-comment-thread-window-action)))
+             (set-window-start window selected-pos)
+             (set-window-point window selected-pos))))))))
+
+(defun lgtm--init-comment-overlays (review modified-file &optional no-scroll)
   "Initialize comment overlays for the given MODIFIED-FILE file.
 
 This reads the comments from the state of REVIEW and the buffers from its
-UI state."
+UI state.  The selected thread, if any, is shown according to
+`lgtm-comment-thread-display', and its buffer is scrolled to it unless
+NO-SCROLL is non-nil.  If no thread is selected, the thread display is
+hidden."
   (let* ((state (lgtm--review-state review))
          (ui-state (lgtm--review-ui review))
          (comment-manager (lgtm--state-comment-manager state))
@@ -1149,12 +1420,69 @@ UI state."
     (seq-doseq (threads-at-loc base-threads)
       (let ((threads (aref threads-at-loc 1)))
         (seq-doseq (thread threads)
-          (lgtm--add-comment-overlays review base-buffer selected-comment 0 base-pool thread))))
+          (lgtm--add-comment-overlays review base-buffer selected-comment 0 base-pool thread no-scroll))))
 
     (seq-doseq (threads-at-loc current-threads)
       (let ((threads (aref threads-at-loc 1)))
         (seq-doseq (thread threads)
-          (lgtm--add-comment-overlays review current-buffer selected-comment 0 current-pool thread))))))
+          (lgtm--add-comment-overlays review current-buffer selected-comment 0 current-pool thread no-scroll))))
+
+    (unless selected-comment
+      (setf (lgtm--ui-state-inline-scroll-anchor ui-state) nil)
+      (lgtm--hide-thread-display review))))
+
+(defun lgtm--scroll-window-by (arg direction)
+  "Scroll the selected window by ARG lines (nil: a screen) in DIRECTION.
+DIRECTION is 1 to scroll forward and -1 to scroll backward."
+  (condition-case nil
+      (if (> direction 0) (scroll-up arg) (scroll-down arg))
+    ((beginning-of-buffer end-of-buffer) nil)))
+
+(defun lgtm--scroll-thread (arg direction)
+  "Scroll the selected thread by ARG lines (nil: a screen) in DIRECTION.
+
+DIRECTION is 1 to scroll forward and -1 to scroll backward.  This
+scrolls the thread popup or window if there is one, and otherwise the
+thread's overlay."
+  (let* ((review (lgtm--current-review))
+         (state (lgtm--review-state review))
+         (ui-state (lgtm--review-ui review))
+         (modified-file (lgtm--state-active-reviewed-file state))
+         (selected (and modified-file
+                        (lgtm--modified-file-state-selected-comment (lgtm--file-state state modified-file))))
+         (thread-buffer (get-buffer (or (lgtm--ui-state-posframe-buffer ui-state) ""))))
+    (unless selected
+      (user-error "No comment thread is selected"))
+    (pcase (lgtm--effective-thread-display)
+      ('posframe
+       (unless (and thread-buffer (get-buffer-window thread-buffer t))
+         (user-error "The comment thread is not shown"))
+       (posframe-funcall thread-buffer #'lgtm--scroll-window-by arg direction))
+      ('side-window
+       (if-let* ((window (and thread-buffer (car (lgtm--thread-windows thread-buffer)))))
+           (with-selected-window window
+             (lgtm--scroll-window-by arg direction))
+         (user-error "The comment thread is not shown")))
+      (_
+       (let ((amount (or arg (max 1 (1- (or lgtm-comment-overlay-max-lines 1))))))
+         (cl-incf (lgtm--ui-state-inline-scroll-offset ui-state) (* direction amount))
+         (lgtm--init-comment-overlays review modified-file 'no-scroll))))))
+
+(defun lgtm-scroll-thread-forward (&optional arg)
+  "Scroll the selected comment thread forward by ARG lines, or by a screen.
+
+The thread is scrolled wherever it is shown; see
+`lgtm-comment-thread-display'."
+  (interactive "P")
+  (lgtm--scroll-thread (and arg (prefix-numeric-value arg)) 1))
+
+(defun lgtm-scroll-thread-backward (&optional arg)
+  "Scroll the selected comment thread backward by ARG lines, or by a screen.
+
+The thread is scrolled wherever it is shown; see
+`lgtm-comment-thread-display'."
+  (interactive "P")
+  (lgtm--scroll-thread (and arg (prefix-numeric-value arg)) -1))
 
 (defun lgtm--initialize-ediff-view (review-buffer modified-file)
   "Initialize the ediff view of MODIFIED-FILE in REVIEW-BUFFER's review.
@@ -1326,7 +1654,6 @@ ARG is interpreted as in `ediff-scroll-horizontally'."
          (active-reviewed-file (lgtm--state-active-reviewed-file (lgtm--review-state review))))
     (when active-reviewed-file
       (lgtm--update-state review lgtm--clear-selection)
-      (posframe-delete-frame (lgtm--ui-state-posframe-buffer (lgtm--review-ui review)))
       (lgtm--init-comment-overlays review active-reviewed-file))))
 
 (defun lgtm-review-selected-modified-file ()
@@ -1593,6 +1920,10 @@ Return the top-level review buffer."
     (define-key map (kbd "C-M-p") #'lgtm-previous-comment)
     (define-key map (kbd "R") #'lgtm-reply-to-selected-comment)
     (define-key map (kbd "0") #'lgtm-clear-selected-comment)
+    (define-key map (kbd "M-<next>") #'lgtm-scroll-thread-forward)
+    (define-key map (kbd "M-<prior>") #'lgtm-scroll-thread-backward)
+    (define-key map (kbd "C-M-v") #'lgtm-scroll-thread-forward)
+    (define-key map (kbd "C-M-S-v") #'lgtm-scroll-thread-backward)
     (define-key map (kbd "v") #'lgtm-ediff-scroll-vertically)
     (define-key map (kbd "V") #'lgtm-ediff-scroll-vertically)
     (define-key map (kbd "C-v") #'lgtm-ediff-scroll-vertically)
@@ -1613,6 +1944,10 @@ Return the top-level review buffer."
   :keymap (let ((map (make-sparse-keymap)))
             (define-key map (kbd "C-c C-c") #'lgtm-complete-comment)
             (define-key map (kbd "C-c C-k") #'lgtm-quit-comment)
+            (define-key map (kbd "M-<next>") #'lgtm-scroll-thread-forward)
+            (define-key map (kbd "M-<prior>") #'lgtm-scroll-thread-backward)
+            (define-key map (kbd "C-M-v") #'lgtm-scroll-thread-forward)
+            (define-key map (kbd "C-M-S-v") #'lgtm-scroll-thread-backward)
             map))
 
 (define-minor-mode lgtm-minor-mode
@@ -1630,6 +1965,10 @@ This is active in the ediff UI to trigger review actions."
             (define-key map (kbd "C-M-p") #'lgtm-previous-comment)
             (define-key map (kbd "R") #'lgtm-reply-to-selected-comment)
             (define-key map (kbd "0") #'lgtm-clear-selected-comment)
+            (define-key map (kbd "M-<next>") #'lgtm-scroll-thread-forward)
+            (define-key map (kbd "M-<prior>") #'lgtm-scroll-thread-backward)
+            (define-key map (kbd "C-M-v") #'lgtm-scroll-thread-forward)
+            (define-key map (kbd "C-M-S-v") #'lgtm-scroll-thread-backward)
             (define-key map (kbd "n") #'lgtm-next-hunk)
             (define-key map (kbd "p") #'lgtm-previous-hunk)
 

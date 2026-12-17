@@ -417,6 +417,7 @@ The file buffer is made READ-ONLY (t or nil) before the review."
         (should (eq 'borrowed (test-review-buffers--classification root file-buffer)))
         (test-review-buffers--should-be-in-use file-buffer root)
         (test-review-buffers--add-file-comment root "a comment")
+        (test-review-buffers--select-next-thread root)
         (should (test-review-buffers--lgtm-overlays file-buffer))
         (test-review-buffers--close-file root)
         (test-review-buffers--should-be-released file-buffer read-only)
@@ -459,6 +460,7 @@ The file buffer is made READ-ONLY (t or nil) before the review."
         (test-review-buffers--open-file root "a.txt")
         (should (eq 'borrowed (test-review-buffers--classification root file-buffer)))
         (test-review-buffers--add-file-comment root "a comment")
+        (test-review-buffers--select-next-thread root)
         (kill-buffer root)
         (test-review-buffers--should-be-released file-buffer nil)
         (with-current-buffer file-buffer
@@ -1291,6 +1293,220 @@ An invalid value signals before anything is closed."
           (forward-line -1)
           (test-review-buffers--create-comment root "on line 4")
           (should (equal '(4 4) (test-review-buffers--comment-lines root "on line 4"))))))))
+
+;;; Comment thread display
+
+(defconst test-review-buffers--long-comment
+  (mapconcat (lambda (i) (format "paragraph %d" i)) (number-sequence 1 15) "\n\n")
+  "A comment that renders to many more lines than an overlay shows.")
+
+(defun test-review-buffers--header-overlays (buffer)
+  "Return the header overlays (the inline comment text) in BUFFER."
+  (seq-filter (lambda (ov) (eq 'header (overlay-get ov 'lgtm-overlay-type)))
+              (test-review-buffers--lgtm-overlays buffer)))
+
+(defun test-review-buffers--overlay-text (buffer)
+  "Return the inline comment text of the only thread in BUFFER."
+  (let ((overlays (test-review-buffers--header-overlays buffer)))
+    (should (= 1 (length overlays)))
+    (overlay-get (car overlays) 'before-string)))
+
+(defun test-review-buffers--select-next-thread (review-buffer)
+  "Select the next thread in the current revision buffer of REVIEW-BUFFER."
+  (with-current-buffer (test-review-buffers--current-buffer-of review-buffer)
+    (lgtm-next-thread)))
+
+(defun test-review-buffers--line-count (string)
+  "Return the number of lines in STRING."
+  (cl-count ?\n string))
+
+(ert-deftest test-review-buffers-window-lines ()
+  "The overlay view of a thread is clamped to the lines there are."
+  (let ((lines '("a" "b" "c" "d" "e")))
+    (should (equal '(("a" "b") 0 3) (lgtm--window-lines lines 0 2)))
+    (should (equal '(("c" "d") 2 1) (lgtm--window-lines lines 2 2)))
+    ;; Scrolling past either end stops at the end.
+    (should (equal '(("d" "e") 3 0) (lgtm--window-lines lines 10 2)))
+    (should (equal '(("a" "b") 0 3) (lgtm--window-lines lines -4 2)))
+    ;; No limit, or a limit larger than the thread, shows everything.
+    (should (equal (list lines 0 0) (lgtm--window-lines lines 3 nil)))
+    (should (equal (list lines 0 0) (lgtm--window-lines lines 3 50)))))
+
+(ert-deftest test-review-buffers-long-comment-overlay-is-capped ()
+  "A long comment is cut off in its overlay, saying how much is left out."
+  (let ((lgtm-comment-thread-display 'side-window)
+        (lgtm-comment-overlay-max-lines 6))
+    (test-review-buffers--with-repos (repo)
+      (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+        (test-review-buffers--open-file root "a.txt")
+        (test-review-buffers--add-file-comment root test-review-buffers--long-comment)
+        (test-review-buffers--select-next-thread root)
+        (let ((text (test-review-buffers--overlay-text (test-review-buffers--current-buffer-of root))))
+          ;; The shown lines, the indicator and the blank separator line.
+          (should (= 8 (test-review-buffers--line-count text)))
+          (should (string-match-p "paragraph 1\n" text))
+          (should-not (string-match-p "paragraph 15" text))
+          (should (string-match-p "more lines below (see the thread window)" text)))))))
+
+(ert-deftest test-review-buffers-short-comment-overlay-is-whole ()
+  "A comment that fits in its overlay is shown without an indicator."
+  (let ((lgtm-comment-thread-display 'side-window))
+    (test-review-buffers--with-repos (repo)
+      (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+        (test-review-buffers--open-file root "a.txt")
+        (test-review-buffers--add-file-comment root "short")
+        (test-review-buffers--select-next-thread root)
+        (let ((text (test-review-buffers--overlay-text (test-review-buffers--current-buffer-of root))))
+          (should (string-match-p "| me at .* \\[DRAFT\\] |\n\nshort\n\n\\'" text))
+          (should-not (string-match-p "more line" text)))))))
+
+(ert-deftest test-review-buffers-inline-thread-scrolls ()
+  "With `inline' display, the scroll commands move the overlay's view."
+  (let ((lgtm-comment-thread-display 'inline)
+        (lgtm-comment-overlay-max-lines 6))
+    (test-review-buffers--with-repos (repo)
+      (let* ((root (lgtm-start (test-review-buffers--conf repo "url-a")))
+             (ui-state (lgtm--review-ui (test-review-buffers--review root))))
+        (test-review-buffers--open-file root "a.txt")
+        (test-review-buffers--add-file-comment root test-review-buffers--long-comment)
+        (test-review-buffers--select-next-thread root)
+        (let ((current (test-review-buffers--current-buffer-of root)))
+          (should (string-search (format "(%s to scroll)"
+                                         (substitute-command-keys "\\<lgtm-minor-mode-map>\\[lgtm-scroll-thread-forward]"))
+                                 (test-review-buffers--overlay-text current)))
+          (with-current-buffer current
+            (lgtm-scroll-thread-forward 3))
+          (let ((text (test-review-buffers--overlay-text current)))
+            (should (= 3 (lgtm--ui-state-inline-scroll-offset ui-state)))
+            (should (string-match-p "3 more lines above" text))
+            (should (string-match-p "more lines below" text)))
+          ;; A page is one line less than the overlay shows.
+          (with-current-buffer current
+            (lgtm-scroll-thread-backward))
+          (should (= 0 (lgtm--ui-state-inline-scroll-offset ui-state)))
+          ;; Scrolling stops at the end of the thread.
+          (with-current-buffer current
+            (lgtm-scroll-thread-forward 1000))
+          (let ((text (test-review-buffers--overlay-text current)))
+            (should (string-match-p "paragraph 15" text))
+            (should-not (string-match-p "more lines below" text)))
+          ;; No other window shows the thread.
+          (should-not (get-buffer-window (lgtm--ui-state-posframe-buffer ui-state) t)))))))
+
+(ert-deftest test-review-buffers-scroll-without-selection ()
+  "Scrolling the thread with no thread selected is a user error."
+  (let ((lgtm-comment-thread-display 'inline))
+    (test-review-buffers--with-repos (repo)
+      (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+        (test-review-buffers--open-file root "a.txt")
+        (with-current-buffer (test-review-buffers--current-buffer-of root)
+          (should-error (lgtm-scroll-thread-forward) :type 'user-error))))))
+
+(ert-deftest test-review-buffers-collapsed-threads ()
+  "With `collapsed' display, only the selected thread is expanded."
+  (let ((lgtm-comment-thread-display 'collapsed))
+    (test-review-buffers--with-repos (repo)
+      (let ((root (lgtm-start (test-review-buffers--conf repo "url-a"))))
+        (test-review-buffers--open-file root "a.txt")
+        (test-review-buffers--add-file-comment root "first thread\n\nmore text")
+        (test-review-buffers--add-file-comment root "second thread")
+        (test-review-buffers--select-next-thread root)
+        (let* ((texts (mapcar (lambda (ov) (overlay-get ov 'before-string))
+                              (test-review-buffers--header-overlays
+                               (test-review-buffers--current-buffer-of root))))
+               (collapsed (seq-filter (lambda (text) (string-prefix-p "▸ " text)) texts)))
+          (should (= 2 (length texts)))
+          ;; The new comment is selected; the other thread is one line.
+          (should (equal '("▸ me [DRAFT]: first thread\n\n") collapsed))
+          (should (seq-some (lambda (text) (string-match-p "\n\nsecond thread\n" text)) texts)))))))
+
+(ert-deftest test-review-buffers-side-window-thread ()
+  "With `side-window' display, the selected thread is shown in a window."
+  (let ((lgtm-comment-thread-display 'side-window))
+    (test-review-buffers--with-repos (repo)
+      (let* ((root (lgtm-start (test-review-buffers--conf repo "url-a")))
+             (thread-buffer (get-buffer (lgtm--ui-state-posframe-buffer
+                                         (lgtm--review-ui (test-review-buffers--review root))))))
+        (test-review-buffers--open-file root "a.txt")
+        (test-review-buffers--add-file-comment root "a comment")
+        (test-review-buffers--select-next-thread root)
+        (should (get-buffer-window thread-buffer))
+        (should (string-match-p "a comment" (with-current-buffer thread-buffer (buffer-string))))
+        (with-current-buffer (test-review-buffers--current-buffer-of root)
+          (lgtm-clear-selected-comment))
+        (should-not (get-buffer-window thread-buffer))))))
+
+(ert-deftest test-review-buffers-thread-frame-placement ()
+  "The thread popup covers the pane that is not focused."
+  (test-review-buffers--with-repos (repo)
+    (let* ((root (lgtm-start (test-review-buffers--conf repo "url-a")))
+           (ui-state (lgtm--review-ui (test-review-buffers--review root))))
+      (test-review-buffers--open-file root "a.txt")
+      (let* ((base (lgtm--ui-state-base-revision-buffer ui-state))
+             (current (lgtm--ui-state-current-revision-buffer ui-state))
+             (base-window (get-buffer-window base))
+             (current-window (get-buffer-window current)))
+        (should (and base-window current-window))
+        (with-selected-window current-window
+          (should (equal (cons base-window 'cover) (lgtm--thread-frame-placement ui-state current))))
+        (with-selected-window base-window
+          (should (equal (cons current-window 'cover) (lgtm--thread-frame-placement ui-state base))))
+        ;; When neither pane is focused (e.g., the comment editor is), keep
+        ;; the commented buffer visible.
+        (with-selected-window (lgtm--ediff-control-window ui-state)
+          (should (equal (cons base-window 'cover) (lgtm--thread-frame-placement ui-state current)))
+          (should (equal (cons current-window 'cover) (lgtm--thread-frame-placement ui-state base))))))))
+
+(ert-deftest test-review-buffers-thread-frame-placement-single-pane ()
+  "With one ediff pane, the thread popup goes on its right side."
+  (test-review-buffers--with-repos (repo)
+    (let* ((root (lgtm-start (test-review-buffers--conf repo "url-a")))
+           (ui-state (lgtm--review-ui (test-review-buffers--review root))))
+      ;; b.txt is added, so lgtm hides the empty base pane.
+      (test-review-buffers--open-file root "b.txt")
+      (let* ((current (lgtm--ui-state-current-revision-buffer ui-state))
+             (current-window (get-buffer-window current)))
+        (should-not (get-buffer-window (lgtm--ui-state-base-revision-buffer ui-state)))
+        (with-selected-window current-window
+          (should (equal (cons current-window 'right) (lgtm--thread-frame-placement ui-state current))))))))
+
+(ert-deftest test-review-buffers-thread-frame-size ()
+  "The popup size follows the options and always fits in its window."
+  (let* ((window (selected-window))
+         (width (window-body-width window))
+         (height (window-body-height window)))
+    (let ((lgtm-comment-thread-frame-width nil)
+          (lgtm-comment-thread-frame-height 1000))
+      (should (equal (cons (1- width) (1- height)) (lgtm--thread-frame-size window 'cover)))
+      (should (equal (/ width 2) (car (lgtm--thread-frame-size window 'right)))))
+    (let ((lgtm-comment-thread-frame-width 0.25)
+          (lgtm-comment-thread-frame-height 5))
+      (should (equal (cons (floor (* 0.25 width)) 5) (lgtm--thread-frame-size window 'cover))))
+    (let ((lgtm-comment-thread-frame-width 10000))
+      (should (= (1- width) (car (lgtm--thread-frame-size window 'right)))))))
+
+(ert-deftest test-review-buffers-thread-frame-hide ()
+  "The popup hides outside the review and over the focused pane."
+  (test-review-buffers--with-repos (repo)
+    (let* ((root (lgtm-start (test-review-buffers--conf repo "url-a")))
+           (ui-state (lgtm--review-ui (test-review-buffers--review root)))
+           (other (generate-new-buffer " *test-other*")))
+      (unwind-protect
+          (progn
+            (test-review-buffers--open-file root "a.txt")
+            (let ((base-window (get-buffer-window (lgtm--ui-state-base-revision-buffer ui-state)))
+                  (current-window (get-buffer-window (lgtm--ui-state-current-revision-buffer ui-state))))
+              (setf (lgtm--ui-state-covered-window ui-state) base-window)
+              (with-selected-window current-window
+                (should-not (lgtm--thread-frame-hide-p ui-state root)))
+              (with-selected-window (lgtm--ediff-control-window ui-state)
+                (should-not (lgtm--thread-frame-hide-p ui-state root)))
+              (with-selected-window base-window
+                (should (lgtm--thread-frame-hide-p ui-state root)))
+              (with-selected-window current-window
+                (switch-to-buffer other)
+                (should (lgtm--thread-frame-hide-p ui-state root)))))
+        (kill-buffer other)))))
 
 (provide 'test-review-buffers)
 

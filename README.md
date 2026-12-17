@@ -97,6 +97,10 @@ The following configuration options can customized:
 - `lgtm-comment-mode-hook` is a hook called after `lgtm-comment-major-mode` is enabled in the comment editor
 - `lgtm-timestamp-format` is the format string passed to `format-time-string` to format timestamps
 - `lgtm-comment-editor-banner` is the format that should be used to render a banner in the comment editor; it can be set to `nil` to suppress the banner
+- `lgtm-review-buffer-action` is the `display-buffer` action used to show the overview UI; by default it takes over the current window
+- `lgtm-comment-thread-display` selects where the full selected comment thread is shown: `posframe` (a popup over the ediff pane that is not focused, or the right side of the only pane), `side-window` (a regular window, placed by `lgtm-comment-thread-window-action`), `inline` (expanded in place in the file), or `collapsed` (like `inline`, but other threads shrink to one line)
+- `lgtm-comment-overlay-max-lines` limits how many lines of a thread are shown in place in a file, so that long comments never fill the window
+- `lgtm-comment-thread-frame-width` and `lgtm-comment-thread-frame-height` set the width and maximum height of the thread popup
 
 The default comment major mode is the built-in `text-mode`.  You are likely to want to change it to
 `markdown-mode`.  The only reason that Markdown is not the default is to minimize dependencies.
@@ -157,6 +161,7 @@ The overview UI also inherits all of the default keybindings from `magit-section
 - `R` opens the comment editor to draft a reply to the selected comment (`lgtm-reply-to-selected-comment`)
 - `C` opens the comment editor to draft a comment that covers the lines in the file selected by the region (`lgtm-conversation-dwim`)
 - `0` resets the selected comment (`lgtm-clear-selected-comment`)
+- `M-<next>`/`C-M-v` and `M-<prior>`/`C-M-S-v` scroll the selected thread forward and backward, wherever it is shown (`lgtm-scroll-thread-forward`, `lgtm-scroll-thread-backward`)
 - `q` closes the `ediff` file review UI and cleans up the associated buffers (`lgtm-close-review-file`)
 
 The following keybindings only work if the focus is in either the base or current revision buffers:
@@ -171,10 +176,11 @@ The following keybindings only work if the `ediff` control pane is focused:
 ## Comment Editing UI
 
 The comment editor enables the `lgtm-comment-major-mode` (e.g., `markdown-mode`), including all of
-the relevant keybindings.  Beyond that, lgtm.el introduces two key bindings:
+the relevant keybindings.  Beyond that, lgtm.el introduces the following key bindings:
 
 - `C-c C-c` to create a new draft comment from the contents of the comment buffer (`lgtm-complete-comment`)
 - `C-c C-k` to cancel the creation of the comment and discard the contents of the comment buffer (`lgtm-quit-comment`)
+- `M-<next>`/`C-M-v` and `M-<prior>`/`C-M-S-v` scroll the selected thread, e.g., the one being replied to
 
 # Similar Packages
 
