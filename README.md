@@ -48,6 +48,8 @@ lgtm.el attempts to keep its dependency list small:
 - magit-section
 - ghub (for the Github adapter)
 - posframe (to render comment threads)
+- [quicksand](https://github.com/travitch/quicksand.el) (to run git in a sandbox; it needs Emacs 30.1 and, on Linux, bubblewrap)
+- (Optional) git-lfs, for repositories that use it
 - (Optional) the native emacs sqlite bindings
 
 # Features
@@ -104,6 +106,24 @@ The following configuration options can customized:
 
 The default comment major mode is the built-in `text-mode`.  You are likely to want to change it to
 `markdown-mode`.  The only reason that Markdown is not the default is to minimize dependencies.
+
+## Sandboxing
+
+Changesets are untrusted data, so lgtm.el runs git in a sandbox by default.  When it reads a
+repository, git sees only the git directory, without access to the network or your home directory.
+Only cloning, fetching, and checking out files that are in Git LFS have access to the network, and
+only to the host of the repository (and those in `lgtm-git-lfs-hosts` for Git LFS): git has no network
+of its own, but goes through a small proxy in Emacs that refuses all other hosts.
+
+- `M-x lgtm-sandbox-mode` turns the sandbox off and on.  To turn it off permanently, use `(setopt lgtm-sandbox-mode nil)`.  If the sandbox does not work, git does not run; there is no silent fallback.
+- Git does not see your configuration in the sandbox.  If a repository cannot be cloned anonymously, lgtm.el asks your git credential helper, outside of the sandbox, and passes only the credential for that host to git.  Rewriting URLs with `insteadOf` is not supported.
+- If a repository uses Git LFS and `git-lfs` is installed, files are downloaded as usual.  By default, this works for repositories on GitHub; add other hosts to `lgtm-git-lfs-hosts`.  Errors name the hosts that were refused.
+- If you need a proxy to access the network, set `https_proxy` (and `no_proxy`) in the environment of Emacs.  It must be an HTTP proxy.
+- `lgtm-git-network-timeout` limits how long cloning, fetching, and checking out may take, and `lgtm-git-max-output-size` the size of git's output.
+- `M-x quicksand-describe-profile` shows what the profiles `lgtm-git-read`, `lgtm-git-checkout`, and `lgtm-git-network` allow; they can be changed in `quicksand-profiles`.
+
+The sandbox is only for the git commands of lgtm.el.  Other packages, such as language servers, still
+run as usual on the files of the changeset, as does git when used by VC or Magit.
 
 # Concepts
 

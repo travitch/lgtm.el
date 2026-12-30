@@ -6,7 +6,7 @@
 ;; Maintainer: Tristan Ravitch <tristan@ravit.ch>
 ;; URL: https://github.com/travitch/lgtm.el
 ;; Version: 0.1.0
-;; Package-Requires: ((emacs "29.1") (ghub "4.3.0"))
+;; Package-Requires: ((emacs "30.1") (ghub "4.3.0"))
 ;; Keywords: convenience tools
 
 
@@ -39,16 +39,11 @@
 
 (require 'lgtm)
 (require 'lgtm-core)
+(require 'lgtm-git)
 
 ;;; Constants
 
 (defconst lgtm-github--pr-url-rx "^https://github.com/\\([[:alnum:]-_]+\\)/\\([[:alnum:]-_.]+\\)/pull/\\([[:digit:]]+\\)$")
-
-(defconst lgtm-github--pr-ref-rx "^refs/pull/\\([0-9]+\\)/head$")
-
-(defconst lgtm-github--remote-git-url-rx "^git@github.com:\\([^/]+\\)/\\(.*\\).git$")
-
-(defconst lgtm-github--remote-https-url-rx "^https://github.com/\\([^/]+\\)/\\(.*\\)$")
 
 (defconst lgtm-github--get-pr-info-query
   '(query
@@ -133,74 +128,15 @@ The supported format is e.g., https://github.com/travitch/bytepype/pull/1"
         (make-lgtm-github--repo-pr :repository repo :pr-num pr-number))
       nil))
 
-;; A pull request ref
-(cl-defstruct lgtm-github--pr-ref
-  (hash nil :read-only t :documentation "The hash of the PR commit")
-  (pr-number nil :read-only t :documentation "The PR number"))
-
-(defun lgtm-github--parse-pr-ref (string)
-  "Parse the STRING into a PR descriptor.
-
-The output is in the form:
-
-> <hash>  <ref-name>
-
-Ref names look like with refs/pull/$NUMBER/head."
-  (let* ((components (string-split string))
-         (hash (elt components 0))
-         (ref-name (elt components 1)))
-    (if (string-match lgtm-github--pr-ref-rx ref-name)
-        (let ((pr-number (match-string 1 ref-name)))
-          (make-lgtm-github--pr-ref :hash hash :pr-number pr-number))
-      nil)))
-
-(defun lgtm-github--get-prs ()
-  "Parse remote refs to enumerate PRs."
-  (let* ((git-output (string-trim (lgtm--process-output "git" "ls-remote" "-q")))
-         (entry-strings (string-split git-output "\n"))
-         (parsed-entries (seq-map #'lgtm-github--parse-pr-ref entry-strings)))
-    (seq-filter (lambda (p) (not (eq nil p))) parsed-entries)))
-
-(defun lgtm-github--get-current-hash ()
-  "Get the commit hash for HEAD."
-  (let ((git-output (lgtm--process-output "git" "rev-parse" "HEAD")))
-    (string-trim git-output)))
-
 (cl-defstruct lgtm-github--repository
   (owner nil :read-only t :documentation "The owner of the Github repository")
   (repo nil :read-only t :documentation "The name of the Github repository"))
 
-(defun lgtm-github--parse-origin-url (rx origin-url)
-  "Parse the ORIGIN-URL with the RX to create a repository."
-      (if (string-match rx origin-url)
-        (let ((owner (match-string 1 origin-url))
-              (repo (match-string 2 origin-url)))
-          (make-lgtm-github--repository :owner owner :repo repo))
-      nil))
-
-;; Parse 'git remote get-url origin'
-;;
-;; git@github.com:OWNER/REPO.git
-(defun lgtm-github--get-repository ()
-  "Get the owner/repo of the repository in the current directory.
-
-NOTE: This currently only works if the github remote is named `origin'.
-This assumes that the URL is in the format git@github.com:USER/REPO.git."
-  (let* ((origin-url (string-trim (lgtm--process-output "git" "remote" "get-url" "origin")))
-         (git-protocol-parse (lgtm-github--parse-origin-url lgtm-github--remote-git-url-rx origin-url)))
-    (if git-protocol-parse
-        git-protocol-parse
-      (let ((https-parse (lgtm-github--parse-origin-url lgtm-github--remote-https-url-rx origin-url)))
-        (if https-parse
-            https-parse
-          (error "Failed to parse origin URL `%s'" origin-url))))))
-
 (defun lgtm-github--get-github-username ()
   "Get the Github username configured in `git config'.
 
-Return the empty string if github.user is not set, in which case
-`git config' exits with a non-zero status."
-  (string-trim (or (ignore-errors (lgtm--process-output "git" "config" "github.user")) "")))
+Return the empty string if github.user is not set."
+  (or (lgtm--git-user-config "github.user") ""))
 
 (cl-defstruct lgtm-github--pr-info
   (id nil :read-only t :documentation "The GitHub node_id of the PR")
@@ -221,13 +157,12 @@ This is nil when there is no pending review.
 It gets updated as the review evolves, and is cleared when lgtm submits
 the review, as a submitted review is no longer pending."))
 
-(defun lgtm-github--get-pr-info (repository pr-descriptor)
-  "Query the Github API to get information for the given PR-DESCRIPTOR.
-
-Also takes a Github REPOSITORY."
-  (let* ((owner (lgtm-github--repository-owner repository))
+(defun lgtm-github--get-pr-info (pr)
+  "Query the Github API to get information for PR, a `lgtm-github--repo-pr'."
+  (let* ((repository (lgtm-github--repo-pr-repository pr))
+         (owner (lgtm-github--repository-owner repository))
          (repo (lgtm-github--repository-repo repository))
-         (pull-number (lgtm-github--pr-ref-pr-number pr-descriptor))
+         (pull-number (lgtm-github--repo-pr-pr-num pr))
          (variables `((owner . ,owner) (name . ,repo) (number . ,(string-to-number pull-number))))
          (raw-response (ghub-query lgtm-github--get-pr-info-query variables :auth 'lgtm :synchronous t))
          (narrowed-response (lgtm-github--graphql-select raw-response '((data . 0) (repository . 0) pullRequest))))
@@ -333,14 +268,15 @@ of source files."
        :created-timestamp (lgtm-github--parse-timestamp .createdAt)
        :updated-timestamp (lgtm-github--parse-timestamp .updatedAt)))))
 
-(defun lgtm-github--get-pr-comments (file-manager repository pr-descriptor)
-  "Fetch comments for the PR-DESCRIPTOR from the REPOSITORY.
+(defun lgtm-github--get-pr-comments (file-manager pr)
+  "Fetch comments for PR, a `lgtm-github--repo-pr'.
 
 The results are parsed into internal comment structures.  The FILE-MANAGER is
 required to map file names to file objects."
-  (let* ((owner (lgtm-github--repository-owner repository))
+  (let* ((repository (lgtm-github--repo-pr-repository pr))
+         (owner (lgtm-github--repository-owner repository))
          (repo (lgtm-github--repository-repo repository))
-         (pull-number (string-to-number (lgtm-github--pr-ref-pr-number pr-descriptor)))
+         (pull-number (string-to-number (lgtm-github--repo-pr-pr-num pr)))
          (arguments `((owner . ,owner) (name . ,repo) (number . ,pull-number)))
          (raw-result-file-comments (ghub-query lgtm-github--get-pr-comments-query arguments :auth 'lgtm :synchronous t))
          (narrow-result-file-comments (lgtm-github--graphql-select raw-result-file-comments '((data . 0) (repository . 0) (pullRequest . 0) reviewThreads)))
@@ -386,14 +322,14 @@ ignore the repository entirely."
       (time-convert (encode-time (parse-time-string s)) 'integer)
       nil))
 
-(defun lgtm-github--get-remote-conversations (file-manager repository pr-descriptor)
-  "Fetch comments for the given PR-DESCRIPTOR from the REPOSITORY.
+(defun lgtm-github--get-remote-conversations (file-manager pr)
+  "Fetch comments for PR, a `lgtm-github--repo-pr'.
 
 The FILE-MANAGER enables this to map the file name reported by
 the server to the internal immutable changed file reference type.
 
 Returns the model's boxed option: a list holding the list of comments."
-  (list (lgtm-github--get-pr-comments file-manager repository pr-descriptor)))
+  (list (lgtm-github--get-pr-comments file-manager pr)))
 
 (cl-defstruct lgtm-github--pending-review-comments
   "The draft comments of a pending review, as read from the server."
@@ -788,49 +724,6 @@ query constructors."
       ('lgtm-file-version-current `((path . ,path) (start_line . ,start-line) (line . ,line) (side . "RIGHT") (start_side . "RIGHT")))
       (_ (error "Invalid version for file location %s" loc)))))
 
-(defun lgtm-github--make-config (shutdown-hook)
-  "Create a lgtm config for Github repositories/PRs.
-
-The SHUTDOWN-HOOK is passed to the configuration to be called when
-LGTM exits."
-  (let* ((current-git-commit (lgtm-github--get-current-hash))
-         (username (lgtm-github--get-github-username))
-         (repository (lgtm-github--get-repository))
-         (prs (lgtm-github--get-prs))
-         (this-pr-id (seq-find (lambda (pr) (equal current-git-commit (lgtm-github--pr-ref-hash pr))) prs)))
-    ;; Note that repository and this-pr-id are just bootstrapping data.
-    ;;
-    ;; Ideally all of the functions doing real work should just take pr-info (of type lgtm-github--pr-info)
-    (message "Creating a review configuration for repository %s/%s and PR ID = %s" username repository this-pr-id)
-    (if this-pr-id
-        (let* ((pr-info (lgtm-github--get-pr-info repository this-pr-id))
-               (base-revision (lgtm-github--pr-info-base-ref pr-info))
-               (commits (lgtm--compute-change-commits default-directory base-revision))
-               (review-state-backend (if (and (fboundp 'sqlite-available-p) (sqlite-available-p) lgtm-database-file)
-                                         (lgtm--make-sqlite-review-state-backend lgtm-database-file)
-                                       (lgtm--make-no-op-review-state-backend)))
-               (git-repo (make-lgtm-repository :path default-directory
-                                               :name (format "%s/%s" (lgtm-github--repository-owner repository) (lgtm-github--repository-repo repository))
-                                               :commits commits
-                                               :base-revision (make-lgtm--git-revision :hash base-revision))))
-          (make-lgtm-configuration
-           :user username
-           :changeset-id (lgtm-github--pr-info-id pr-info)
-           :repositories (list git-repo)
-           :author (lgtm-github--pr-info-author-login pr-info)
-           :created-at (lgtm-github--pr-info-created-at pr-info)
-           :changeset-url (lgtm-github--pr-info-url pr-info)
-           :changeset-title (lgtm-github--pr-info-title pr-info)
-           :changeset-description (lgtm-github--pr-info-body pr-info)
-           :state (make-lgtm-changeset-status :status (lgtm-github--pr-info-state pr-info))
-           :review-state-backend review-state-backend
-           :get-remote-conversations-function (lambda (file-manager) (lgtm-github--get-remote-conversations file-manager repository this-pr-id))
-           :create-review-comment-function (lambda (file-manager comment) (lgtm-github--create-review-comment username file-manager pr-info comment))
-           :submit-review-function (lambda () (lgtm-github--submit-review username pr-info))
-           :approve-review-function (lambda () (lgtm-github--approve-pr username pr-info))
-           :shutdown-hook shutdown-hook))
-      (error "Could not find a PR corresponding to `%s'" current-git-commit))))
-
 (defun lgtm-github--pr-tempdir-name (pr)
   "Create a temporary dir name for the given PR."
   (let ((repo (lgtm-github--repo-pr-repository pr)))
@@ -848,23 +741,62 @@ LGTM exits."
   "Return the ref of the PR in the remote repository."
   (format "pull/%s/head" (lgtm-github--repo-pr-pr-num pr)))
 
+(defun lgtm-github--make-config (pr pr-info shutdown-hook)
+  "Create a lgtm config for PR, checked out in `default-directory'.
+
+PR is a `lgtm-github--repo-pr', and PR-INFO the `lgtm-github--pr-info'
+that describes it.
+
+The SHUTDOWN-HOOK is passed to the configuration to be called when
+LGTM exits."
+  (let* ((username (lgtm-github--get-github-username))
+         (base-revision (lgtm-github--pr-info-base-ref pr-info))
+         (commits (lgtm--compute-change-commits default-directory base-revision))
+         (review-state-backend (if (and (fboundp 'sqlite-available-p) (sqlite-available-p) lgtm-database-file)
+                                   (lgtm--make-sqlite-review-state-backend lgtm-database-file)
+                                 (lgtm--make-no-op-review-state-backend)))
+         (git-repo (make-lgtm-repository :path default-directory
+                                         :name (format "%s/%s" (lgtm-github--pr-info-owner pr-info) (lgtm-github--pr-info-repository-name pr-info))
+                                         :commits commits
+                                         :base-revision (make-lgtm--git-revision :hash base-revision))))
+    (make-lgtm-configuration
+     :user username
+     :changeset-id (lgtm-github--pr-info-id pr-info)
+     :repositories (list git-repo)
+     :author (lgtm-github--pr-info-author-login pr-info)
+     :created-at (lgtm-github--pr-info-created-at pr-info)
+     :changeset-url (lgtm-github--pr-info-url pr-info)
+     :changeset-title (lgtm-github--pr-info-title pr-info)
+     :changeset-description (lgtm-github--pr-info-body pr-info)
+     :state (make-lgtm-changeset-status :status (lgtm-github--pr-info-state pr-info))
+     :review-state-backend review-state-backend
+     :get-remote-conversations-function (lambda (file-manager) (lgtm-github--get-remote-conversations file-manager pr))
+     :create-review-comment-function (lambda (file-manager comment) (lgtm-github--create-review-comment username file-manager pr-info comment))
+     :submit-review-function (lambda () (lgtm-github--submit-review username pr-info))
+     :approve-review-function (lambda () (lgtm-github--approve-pr username pr-info))
+     :shutdown-hook shutdown-hook)))
+
 ;;;###autoload
 (defun lgtm-github-review-pr (url)
   "Pull the PR from the given URL and review it."
   (interactive "MURL: ")
-  (let ((pr (lgtm-github--parse-pr-url url)))
-    (if pr
-        (let* ((temp-dir (make-temp-file (lgtm-github--pr-tempdir-name pr) t))
-               (clone-url (lgtm-github--pr-clone-url pr))
-               (ref (lgtm-github--pr-ref pr))
-               (shutdown-hook (lambda () (delete-directory temp-dir t))))
-          (let ((default-directory temp-dir))
-            (lgtm--process-output "git" "clone" "--end-of-options" clone-url ".")
-            (lgtm--process-output "git" "fetch" "--end-of-options" "origin" (format "%s:%s" ref ref))
-            (lgtm--process-output "git" "switch" "--end-of-options" ref)
-            (let ((conf (lgtm-github--make-config shutdown-hook)))
-              (lgtm-start conf))))
-      (error "Unsupported PR URL %s" url))))
+  (let* ((pr (or (lgtm-github--parse-pr-url url)
+                 (error "Unsupported PR URL %s" url)))
+         (pr-info (lgtm-github--get-pr-info pr))
+         (temp-dir (make-temp-file (lgtm-github--pr-tempdir-name pr) t))
+         (default-directory temp-dir)
+         (conf nil))
+    (unwind-protect
+        (progn
+          (lgtm-git-clone (lgtm-github--pr-clone-url pr) temp-dir
+                          (lgtm-github--pr-ref pr)
+                          (lgtm-github--pr-info-base-ref pr-info))
+          (setq conf (lgtm-github--make-config
+                      pr pr-info (lambda () (delete-directory temp-dir t)))))
+      ;; From then on, the shutdown hook does it.
+      (unless conf
+        (delete-directory temp-dir t)))
+    (lgtm-start conf)))
 
 (provide 'lgtm-github)
 

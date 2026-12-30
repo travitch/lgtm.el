@@ -8,6 +8,8 @@
 (keywords "git" "code-review")
 
 (files "lgtm.el"
+       "lgtm-git.el"
+       "lgtm-relay.el"
        "lgtm-core.el"
        "lgtm-core-lean.el"
        "lgtm-github.el")
@@ -17,8 +19,10 @@
 (source "gnu")
 (source "melpa")
 
-(depends-on "emacs" "29.1")
+(depends-on "emacs" "30.1")
 (depends-on "ghub")
 (depends-on "magit-section")
 (depends-on "posframe")
+;; Not in an archive yet: built from its GitHub repository.
+(depends-on "quicksand" :repo "travitch/quicksand.el" :fetcher 'github)
 

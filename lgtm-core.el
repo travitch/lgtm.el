@@ -7,7 +7,7 @@
 ;; Maintainer: Tristan Ravitch <tristan@ravit.ch>
 ;; URL: https://github.com/travitch/lgtm.el
 ;; Version: 0.1.0
-;; Package-Requires: ((emacs "29.1") (magit-section "4.3.5"))
+;; Package-Requires: ((emacs "30.1") (quicksand "0.1.0") (magit-section "4.3.5"))
 ;; Keywords: convenience tools, git, code review
 
 ;; This file is not part of GNU Emacs.
@@ -27,7 +27,7 @@
 
 ;;; Commentary:
 
-;; These are core functions with no external dependencies that are fairly easy to test.
+;; These are core functions with few external dependencies that are fairly easy to test.
 ;;
 ;; The data model (comments, threads, files, the review `lgtm--state') and its
 ;; operations are extracted from the verified Lean model into
@@ -46,6 +46,7 @@
 (require 'subr-x)
 
 (require 'lgtm-core-lean)
+(require 'lgtm-git)
 
 ;;; Variables
 
@@ -235,41 +236,6 @@ new state."
     (`[lgtm-comment-location-file-location ,floc] floc)
     (_ nil)))
 
-;;; * Running subprocesses
-
-(defun lgtm--process-insert (program &rest args)
-  "Run PROGRAM with ARGS in `default-directory', inserting its output at point.
-
-PROGRAM is run directly, not through a shell: each element of ARGS is
-passed as one argument, so it is never subject to shell word splitting,
-quoting or expansion.  Only the standard output of PROGRAM is inserted.
-Signal an error containing the standard error of PROGRAM if it exits
-with a non-zero status.
-
-Arguments that come from outside lgtm (e.g., revisions or file names
-from a changeset) can still be parsed as options by PROGRAM if they start
-with a dash; callers must guard against that in the way PROGRAM supports
-\(e.g., \"--end-of-options\" for git)."
-  (let ((stderr-file (make-nearby-temp-file "lgtm-stderr")))
-    (unwind-protect
-        (let ((status (apply #'process-file program nil (list t stderr-file) nil args)))
-          (unless (eql status 0)
-            (error "Command `%s' failed (%s): %s"
-                   (mapconcat #'identity (cons program args) " ")
-                   status
-                   (string-trim (with-temp-buffer
-                                  (insert-file-contents stderr-file)
-                                  (buffer-string))))))
-      (delete-file stderr-file))))
-
-(defun lgtm--process-output (program &rest args)
-  "Run PROGRAM with ARGS in `default-directory' and return its standard output.
-
-See `lgtm--process-insert', which this calls."
-  (with-temp-buffer
-    (apply #'lgtm--process-insert program args)
-    (buffer-string)))
-
 ;;; * Comments
 
 (defun lgtm-comment-location-at-point (modified-file buffer-version)
@@ -443,7 +409,7 @@ day-to-day work, as it does not have a connection to a changeset host."
      :user (user-login-name)
      :changeset-id "default"
      :repositories (list repo)
-     :changeset-description (lgtm--process-output "git" "log" "-1"))))
+     :changeset-description (lgtm--git '("log" "-1")))))
 
 
 (defun lgtm--parse-modified-type (type-string)
@@ -461,19 +427,6 @@ that we don't want to error on."
     ("C" 'lgtm-modification-type-copied)
     (_ (error "Unsupported file modification type `%s`" type-string))))
 
-(defun lgtm--hash-of-file-at-revision (filename revision)
-  "Compute the hash of the given FILENAME at the given REVISION.
-
-Returns a `lgtm--git-revision', or nil if the file does not exist there.
-
-This currently uses git `ls-tree', which returns an output in the form:
-<mode> <type> <hash> <filename>."
-  (let* ((git-output (lgtm--process-output "git" "ls-tree" "--end-of-options" revision filename))
-         (fields (string-split git-output))
-         (hash (elt fields 2)))
-    (when hash
-      (lgtm--git-revision--create hash))))
-
 (defconst lgtm--parse-git-short-commit-rx "^\\([[:xdigit:]]+\\) \\(.*\\)")
 
 (defun lgtm--parse-git-short-commit (line)
@@ -486,42 +439,52 @@ This produces a pair (commit . commit-message)."
         (cons commit-hash message))
     (error "Could not parse short git log entry %s" line)))
 
-(defun lgtm--parse-git-file-status (repository git-modified-entry)
-  "Parse a git diff status entry.
-Parses GIT-MODIFIED-ENTRY into a `lgtm--modified-file-ref' referencing
-the containing REPOSITORY.
+(defun lgtm--parse-git-raw-diff (output)
+  "Parse OUTPUT of \"git diff --raw --no-abbrev -z\".
 
-This assumes that the working directory is set to the repository
-containing the file."
-  (let* ((elements (split-string git-modified-entry))
-         (base-revision (lgtm--git-revision-hash (lgtm-repository-base-revision repository)))
-         (repository-ref (make-lgtm--repository-ref :name (lgtm-repository-name repository)
-                                                    :path (lgtm-repository-path repository)
-                                                    :base-revision (lgtm-repository-base-revision repository))))
-    (pcase elements
-      (`(,type ,filename) (make-lgtm--modified-file-ref
-                           :repository-ref repository-ref
-                           :modification-type (lgtm--parse-modified-type type)
-                           :current-file-name filename
-                           :current-file-hash (lgtm--hash-of-file-at-revision filename "HEAD")
-                           :base-file-name filename
-                           :base-file-hash (lgtm--hash-of-file-at-revision filename base-revision)))
-      (`(,type ,base-filename ,filename) (make-lgtm--modified-file-ref
-                                          :repository-ref repository-ref
-                                          :modification-type (lgtm--parse-modified-type type)
-                                          :current-file-name filename
-                                          :current-file-hash (lgtm--hash-of-file-at-revision filename "HEAD")
-                                          :base-file-name base-filename
-                                          :base-file-hash (lgtm--hash-of-file-at-revision base-filename base-revision)))
-      (_ (error "Unhandled git modification entry `%s`" git-modified-entry)))))
+Return a list of (TYPE BASE-HASH CURRENT-HASH BASE-NAME CURRENT-NAME).
+TYPE is a `lgtm-modification-type-*' symbol.  The hashes are those of the
+contents of the file, or nil if it does not exist in that revision.
+
+Each entry is \":MODE MODE HASH HASH STATUS\", the name of the file and,
+if it was renamed or copied, its new name, all ended by null characters.
+So, names can have any other characters."
+  (let ((fields (split-string output "\0"))
+        (entries '()))
+    (cl-flet ((hash (string)
+                (unless (string-match-p "\\`0+\\'" string) string)))
+      (while (and fields (not (string-empty-p (car fields))))
+        (pcase (split-string (pop fields) " ")
+          (`(,(pred (string-prefix-p ":")) ,_ ,base-hash ,current-hash ,status)
+           (let* ((type (lgtm--parse-modified-type status))
+                  (base-name (pop fields))
+                  (current-name (if (memq type '(lgtm-modification-type-renamed
+                                                 lgtm-modification-type-copied))
+                                    (pop fields)
+                                  base-name)))
+             (push (list type (hash base-hash) (hash current-hash) base-name current-name)
+                   entries)))
+          (entry (error "Unhandled git modification entry `%s'" entry)))))
+    (nreverse entries)))
 
 (defun lgtm--compute-repository-modified-files (repository)
   "Return a list of all of the modified files in the given Git REPOSITORY."
   (let* ((default-directory (lgtm-repository-path repository))
-         (git-output (lgtm--process-output "git" "diff" "--name-status" "--end-of-options"
-                                           (format "%s..HEAD" (lgtm--git-revision-hash (lgtm-repository-base-revision repository)))))
-         (entry-list (split-string (string-trim git-output) "\n")))
-    (seq-map (lambda (it) (lgtm--parse-git-file-status repository it)) entry-list)))
+         (base-revision (lgtm-repository-base-revision repository))
+         (repository-ref (make-lgtm--repository-ref :name (lgtm-repository-name repository)
+                                                    :path (lgtm-repository-path repository)
+                                                    :base-revision base-revision))
+         (git-output (lgtm--git (list "diff" "--raw" "--no-abbrev" "-z" "--end-of-options"
+                                      (format "%s..HEAD" (lgtm--git-revision-hash base-revision))))))
+    (seq-map (pcase-lambda (`(,type ,base-hash ,current-hash ,base-name ,current-name))
+               (make-lgtm--modified-file-ref
+                :repository-ref repository-ref
+                :modification-type type
+                :current-file-name current-name
+                :current-file-hash (and current-hash (lgtm--git-revision--create current-hash))
+                :base-file-name base-name
+                :base-file-hash (and base-hash (lgtm--git-revision--create base-hash))))
+             (lgtm--parse-git-raw-diff git-output))))
 
 (defun lgtm--compute-change-commits (repository-dir base-revision)
   "Return a list of commits in the changeset.
@@ -531,8 +494,8 @@ the current revision on disk and the BASE-REVISION (a hash string).
 Each commit is a vector [`lgtm--git-revision' message], as stored in
 `lgtm-repository-commits'."
   (let* ((default-directory repository-dir)
-         (git-output (lgtm--process-output "git" "log" "--oneline" "--no-decorate" "--no-abbrev-commit"
-                                           "--end-of-options" (format "%s..HEAD" base-revision)))
+         (git-output (lgtm--git (list "log" "--oneline" "--no-decorate" "--no-abbrev-commit"
+                                      "--end-of-options" (format "%s..HEAD" base-revision))))
          (entry-list (split-string (string-trim git-output) "\n")))
     (seq-map (lambda (entry)
                (let ((commit (lgtm--parse-git-short-commit entry)))
@@ -578,12 +541,13 @@ This diff is meant to be used in the main UI as a preview of the change."
     (string-trim
      (pcase (lgtm--modified-file-ref-modification-type modified-file)
        ((or 'lgtm-modification-type-deleted 'lgtm-modification-type-added)
-        (lgtm--process-output "git" "diff" "--end-of-options" base-revision "--" real-base-filename))
+        (lgtm--git (list "--literal-pathspecs" "diff" "--no-ext-diff" "--no-textconv"
+                         "--end-of-options" base-revision "HEAD" "--" real-base-filename)))
        ;; Diff the two blobs directly.  This is equivalent to the range
        ;; BASE:OLD..HEAD:NEW, but cannot be misparsed if a name contains "..".
-       (_ (lgtm--process-output "git" "diff" "--end-of-options"
-                                (format "%s:%s" base-revision real-base-filename)
-                                (format "HEAD:%s" current-filename)))))))
+       (_ (lgtm--git (list "diff" "--no-ext-diff" "--no-textconv" "--end-of-options"
+                           (format "%s:%s" base-revision real-base-filename)
+                           (format "HEAD:%s" current-filename))))))))
 
 (defun lgtm--format-modified-file (state modified-file)
   "Create the top-level description for MODIFIED-FILE.
@@ -615,8 +579,8 @@ is a pair of (commit-hash, commit-message).  Limits the query to MAX-COUNT
 entries for efficiency."
   (let* ((default-directory repository-path)
          ;; We use --no-abbrev-commit to get full-length commit hashes
-         (git-output (lgtm--process-output "git" "log" (format "--max-count=%d" max-count)
-                                           "--oneline" "--no-decorate" "--no-abbrev-commit"))
+         (git-output (lgtm--git (list "log" (format "--max-count=%d" max-count)
+                                      "--oneline" "--no-decorate" "--no-abbrev-commit")))
          (entry-list (split-string (string-trim git-output) "\n")))
     (seq-map #'lgtm--parse-git-short-commit entry-list)))
 

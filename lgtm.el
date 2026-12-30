@@ -7,7 +7,7 @@
 ;; Maintainer: Tristan Ravitch <tristan@ravit.ch>
 ;; URL: https://github.com/travitch/lgtm.el
 ;; Version: 0.1.0
-;; Package-Requires: ((emacs "29.1") (magit-section "4.3.5") (ghub "5.0.0") (posframe "1.5"))
+;; Package-Requires: ((emacs "30.1") (quicksand "0.1.0") (magit-section "4.3.5") (ghub "5.0.0") (posframe "1.5"))
 ;; Keywords: convenience tools, code review, git
 
 ;; This file is not part of GNU Emacs.
@@ -597,7 +597,7 @@ REVIEW-BUFFER defaults to the top-level buffer of the current review."
 The BUFFER is populated with the contents of the given FILE at the given
 REVISION from git REPOSITORY-REF."
   (let ((default-directory (lgtm--repository-ref-path repository-ref)))
-    (lgtm--process-insert "git" "show" "--end-of-options" (format "%s:%s" revision file))))
+    (insert (lgtm--git-file-contents revision file))))
 
 (defun lgtm--enable-mode (base-buffer current-buffer)
   "Deduce the mode for the BASE-BUFFER based on the CURRENT-BUFFER."
